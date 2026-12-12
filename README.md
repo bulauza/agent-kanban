@@ -310,7 +310,7 @@ The same commands update to the latest version. You can also update from the app
 | --- | --- |
 | [Screen and usage](docs/usage.md) | How to use each feature: approval, questions, spec check, task scheduler, skills, chat, btw, merge / PR, Issue status, notifications, conflicts, and more |
 | [Agents and orchestration](docs/agents.md) | Differences between Claude Code / Codex / Antigravity / Gemini / Cursor / OpenCode / Copilot / Amp / Pi / Droid, Pipeline and competition |
-| [Settings](docs/settings.md) | The settings screen opened from the top-bar menu, and its items |
+| [Settings](docs/settings.md) | The settings screen opened from the top-bar menu, and its items Experimental Dev Containers separate dependencies for Codex tasks. Use trusted projects only. Host scripts and auxiliary AI calls still run on the host. |
 | [Integrations](docs/integrations.md) | Setting up GitLab, Linear, Jira, and Slack, and what they can and cannot do |
 | [Remote control](docs/remote.md) | How to operate the board from another PC over an SSH tunnel, and how to fix a connection that fails |
 | [Use from your phone](docs/mobile.md) | How to operate the board from a phone browser from anywhere (Cloudflare Tunnel), and how to fix a connection that fails |

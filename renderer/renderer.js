@@ -5391,7 +5391,9 @@ function renderSettingsView() {
         </div>
         <label class="check" id="sIssueCommentsRow"><input type="checkbox" id="sIssueComments" ${s.issueComments !== false ? 'checked' : ''} /> ${I18n.forHost(tr('タスクの開始・PR の作成・完了を Issue にコメントする'), s.codeHost)}</label>
         <div id="sGithubPanel"><div id="ghPanel" class="gh-panel">${tr('gh（GitHub CLI）を確認しています…')}</div></div></div>`,
-    permission: `<label class="field">${tr('<span>権限モード</span>')}
+    permission: `<label class="check"><input type="checkbox" id="sExecutionBackend" ${s.executionBackend === 'devcontainer' ? 'checked' : ''} /> ${tr('このプロジェクトで Dev Container を使う（実験的・Codex のみ）')}</label>
+      <small>${tr('タスクごとに依存関係を分けます。信頼できないコードからの隔離は保証されません。セットアップ・後片付け・実行スクリプトと補助 AI 呼び出しはホストで動きます。プロジェクト全体は隔離されません。')}</small>
+      <label class="field">${tr('<span>権限モード</span>')}
         <select id="sMode">${PERMISSION_MODES.map(([v, l]) => `<option value="${v}" ${v === s.permissionMode ? 'selected' : ''}>${esc(tr(l))}</option>`).join('')}</select>
         <small>${tr('自動で許可されない操作は、カードに「承認待ち」として表示されます。')} ${tr('「すべて自動で許可する」を選んでも、Issue から作ったタスクと Slack から頼んだタスク（そのサブタスクも）は、ファイル編集は自動・コマンドは承認で動かします。外の人が書いた指示から、承認なしでコマンドが動くのを防ぐためです。')}</small></label>
       <label class="field">${tr('<span>Claude Code に最初から許可しておくツール（カンマか改行で区切る）</span>')}
@@ -6044,6 +6046,7 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らないので、変えていなければエラーにしない）
         ...(String($('sPortStart').value) !== String(s.portStart || 20000) ? { portStart: $('sPortStart').value } : {}),
         ...(String($('sPortCount').value) !== String(s.portCount || 10) ? { portCount: $('sPortCount').value } : {}),
+        executionBackend: $('sExecutionBackend').checked ? 'devcontainer' : 'host',
         permissionMode: $('sMode').value,
         allowedTools: $('sAllowed').value,
         maxParallel: $('sMax').value,

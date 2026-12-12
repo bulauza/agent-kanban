@@ -43,7 +43,7 @@ test('節の分け方: 欄が決めた節にある', () => {
   const block = body.slice(body.indexOf('const sections = {'), body.indexOf('// 描き直しても'));
   const parts = block.split(/^ {4}(?=\w+: `)/m).slice(1);
   const of = (id) => parts.find((p) => p.includes(`id="${id}"`))?.split(':')[0];
-  const want = { sMax: 'general', updPanel: 'update', sBase: 'branch', sBranchRule: 'branch', sSetupScript: 'branch', sTeardownScript: 'branch', sRunScript: 'branch', sPortStart: 'branch', sPortCount: 'branch', sShared: 'share', sSharedSave: 'share', sIssueSync: 'issue', sIssueComments: 'issue', ghPanel: 'issue', sMode: 'permission', sAllowed: 'permission', sSkill: 'task', sSubtaskMerge: 'task', sDefaultAgent: 'task', sClaude: 'agents', sCustomList: 'custom', sRelayList: 'orchestration', sCompeteList: 'orchestration' };
+  const want = { sMax: 'general', updPanel: 'update', sBase: 'branch', sBranchRule: 'branch', sSetupScript: 'branch', sTeardownScript: 'branch', sRunScript: 'branch', sPortStart: 'branch', sPortCount: 'branch', sShared: 'share', sSharedSave: 'share', sIssueSync: 'issue', sIssueComments: 'issue', ghPanel: 'issue', sExecutionBackend: 'permission', sMode: 'permission', sAllowed: 'permission', sSkill: 'task', sSubtaskMerge: 'task', sDefaultAgent: 'task', sClaude: 'agents', sCustomList: 'custom', sRelayList: 'orchestration', sCompeteList: 'orchestration' };
   for (const [id, section] of Object.entries(want)) assert.strictEqual(of(id), section, id);
   assert.doesNotMatch(block, /class="s-section/, '節の見出しに置き換えた');
 });
@@ -266,9 +266,9 @@ test('チームで共有している項目には、共有中か上書き中か�
   const body = fnSource('renderSettingsView');
   for (const m of ids.matchAll(/(\w+): '(\w+)'/g)) assert.match(body, new RegExp(`id="${m[2]}"`), `${m[1]} の欄 #${m[2]}`);
   // 共有できる項目は、どれも印の付け先がある（codeHost・pushAfterMerge は設定画面の欄ではない）
-  const { REPO_SETTING_KEYS } = require('../src/store.js');
+  const { SHARED_KEYS } = require('../src/store.js');
   const named = new Set([...ids.matchAll(/(\w+): '/g)].map((m) => m[1]));
-  const missing = REPO_SETTING_KEYS.filter((k) => !named.has(k) && !['codeHost', 'competeCustomAgents', 'pushAfterMerge', 'relayFlow', 'relayFlowId'].includes(k));
+  const missing = SHARED_KEYS.filter((k) => !named.has(k) && !['pushAfterMerge', 'relayFlow', 'relayFlowId'].includes(k));
   assert.deepStrictEqual(missing, []);
 });
 

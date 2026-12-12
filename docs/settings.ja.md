@@ -78,6 +78,25 @@ GitLab・Linear・Jira・Slack の接続先とトークンを入れます。ど�
 | 権限モード | `acceptEdits`（ファイル編集は自動、コマンドは承認）がおすすめ。`default` にすると、すべての操作をカードで承認します。`bypassPermissions`（すべて自動で許可）を選んでも、Issue から作ったタスクと Slack から頼んだタスク（そのサブタスクも）は `acceptEdits` で動きます。Issue の本文や Slack のメッセージは外の人が書けるので、そこから承認なしでコマンドが動かないようにするためです |
 | Claude Code に最初から許可しておくツール | `--allowedTools` に渡します。例: `Bash(npm test:*), WebSearch` |
 
+### Dev Container
+
+「権限」でプロジェクトごとに有効にする実験機能です。既定はホストで、チーム共有設定からは変更できません。通常の Git worktree の Codex タスクだけが対象です。会話・完了後の会話・Git 管理外・他のエージェント・添付・Compose・`bypassPermissions` はエラーになります。失敗してもホストで再実行しません。
+
+**信頼できるプロジェクト専用です。** 実行ごとにコンテナを作成・削除し、依存関係を分けます。信頼できないコードからの隔離は保証されません。セットアップ・後片付け・実行スクリプト、補助 AI 呼び出し（`askOnce`）、コミットはホストで動きます。起動前に `initializeCommand`、特権、docker.sock、ホストネットワークを簡易チェックします。毎回、変更された設定、マウント、イメージ、Features、ライフサイクル処理を確認してください。
+
+Docker と Dev Containers CLI を PATH に置き、Git と Codex が入ったイメージを worktree の devcontainer.json に指定します。ホストの認証情報はコピーしません。初回はプロジェクトのルートで、下の YOUR_TRUSTED_IMAGE をそのイメージに置き換え、コンテナと同じユーザーでログインします。ボリュームに書き込めるよう所有者を合わせてください。ボリューム名にはアプリの repoPath の文字列をそのまま使います。WSL などで異なる場合は process.cwd() をその文字列に置き換えます。
+
+```sh
+# Run from the project root
+volume=$(node -e 'console.log("kanban-codex-" + require("node:crypto").createHash("sha256").update(process.cwd()).digest("hex").slice(0,24))')
+docker run --rm -it --mount "type=volume,source=$volume,target=/kanban-codex" \
+  -e CODEX_HOME=/kanban-codex --entrypoint codex YOUR_TRUSTED_IMAGE login --device-auth
+```
+
+同一プロジェクトの全実行が認証・セッション用ボリュームを共有します。同時書き込みやホストからの会話の引き継ぎは未確認です。ホストのプローブは使わず、default / acceptEdits は app-server を直接起動し、失敗時はエラーにします。plan は exec です。
+
+相対パスを前提とする CLI の worktree オプションは使わず、一時設定で Git 共通ディレクトリを読み取り専用にし、GIT_DIR と GIT_WORK_TREE を指定します。他のブランチの情報も読めます。ステージ・コミットなどの書き込みは失敗する場合があります。実 Docker、独自のマウント、ファイル所有者、双方向通信、WSL（同じディストリビューション内で実行）は未検証です。強制終了時には agent-kanban.run ラベルのコンテナが残ることがあります。
+
 ## タスクの既定
 
 | 項目 | 説明 |

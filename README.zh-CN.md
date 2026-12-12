@@ -310,7 +310,7 @@ irm https://raw.githubusercontent.com/kazuya83/worktree-kanban/main/install.ps1 
 | --- | --- |
 | [画面与用法](docs/usage.md) (English) | 各项功能的用法：批准、提问、规格确认、任务调度、技能、对话、btw、合并 / PR、Issue 状态、通知、冲突等 |
 | [智能体与编排](docs/agents.md) (English) | Claude Code / Codex / Antigravity / Gemini / Cursor / OpenCode / Copilot / Amp / Pi / Droid 的差异，Pipeline 与竞争 |
-| [设置](docs/settings.md) (English) | 从顶栏菜单打开的设置画面和各个项目 |
+| [设置](docs/settings.md) (English) | 从顶栏菜单打开的设置画面和各个项目 实验性 Dev Container 可为每个 Codex 任务分离依赖项。脚本和辅助 AI 调用仍在主机上运行，请仅用于可信项目。 |
 | [集成](docs/integrations.md) (English) | 设置 GitLab、Linear、Jira 和 Slack，以及能做和不能做的事 |
 | [远程操作](docs/remote.md) (English) | 通过 SSH 隧道从另一台电脑操作看板的步骤，以及连不上时的处理方法 |
 | [从手机使用](docs/mobile.md) (English) | 从任何地方用手机浏览器操作看板的步骤（Cloudflare Tunnel），以及连不上时的处理方法 |
