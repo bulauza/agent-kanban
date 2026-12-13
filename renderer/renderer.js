@@ -5392,7 +5392,7 @@ function renderSettingsView() {
         <label class="check" id="sIssueCommentsRow"><input type="checkbox" id="sIssueComments" ${s.issueComments !== false ? 'checked' : ''} /> ${I18n.forHost(tr('タスクの開始・PR の作成・完了を Issue にコメントする'), s.codeHost)}</label>
         <div id="sGithubPanel"><div id="ghPanel" class="gh-panel">${tr('gh（GitHub CLI）を確認しています…')}</div></div></div>`,
     permission: `<label class="check"><input type="checkbox" id="sExecutionBackend" ${s.executionBackend === 'devcontainer' ? 'checked' : ''} /> ${tr('このプロジェクトで Dev Container を使う（実験的・Codex のみ）')}</label>
-      <small>${tr('タスクごとに依存関係を分けます。信頼できないコードからの隔離は保証されません。セットアップ・後片付け・実行スクリプトと補助 AI 呼び出しはホストで動きます。プロジェクト全体は隔離されません。')}</small>
+      <small>${tr('信頼できるリポジトリでのみ有効にしてください。コンテナが隔離境界となり、内部では Codex のサンドボックスが無効になります。plan は使用できず、acceptEdits では承認の確認が減る場合があります。コンテナ内のコードはプロジェクトのログイン用ボリュームにアクセスできます。セットアップ・後片付け・実行スクリプトと補助 AI 呼び出しはホストで動きます。')}</small>
       <label class="field">${tr('<span>権限モード</span>')}
         <select id="sMode">${PERMISSION_MODES.map(([v, l]) => `<option value="${v}" ${v === s.permissionMode ? 'selected' : ''}>${esc(tr(l))}</option>`).join('')}</select>
         <small>${tr('自動で許可されない操作は、カードに「承認待ち」として表示されます。')} ${tr('「すべて自動で許可する」を選んでも、Issue から作ったタスクと Slack から頼んだタスク（そのサブタスクも）は、ファイル編集は自動・コマンドは承認で動かします。外の人が書いた指示から、承認なしでコマンドが動くのを防ぐためです。')}</small></label>

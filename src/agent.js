@@ -3851,8 +3851,8 @@ class AgentManager extends EventEmitter {
     const rs = this.store.repoSettings(c.repoPath);
     if (validateBackend(rs.executionBackend) === 'host') return this.launchTask(c, rs);
     if (agentOf(c) !== 'codex') throw DevContainer.unsupported(agentLabel(agentOf(c)));
+    providers.codexPolicy(c.readOnly ? 'plan' : this.cardPermissionMode(c) || rs.permissionMode, true);
     if (isChat(c) || c.afterDone || isNoGit(c)) throw new Error(tr('Dev Container には通常の Git worktree タスクが必要です'));
-    if ((this.cardPermissionMode(c) || rs.permissionMode) === 'bypassPermissions') throw DevContainer.unsupported('bypassPermissions');
     if (c.pendingAttachments?.length || c.attachments?.length || this.attachDirOf(c)) throw new Error(tr('Dev Container では添付ファイルを使用できません'));
 
     const execution = new DevContainer.Execution(c.repoPath);
@@ -3977,7 +3977,7 @@ class AgentManager extends EventEmitter {
         const model = modelOf(c, s);
         rpcModel = rpcKind === 'acp' && providers.rpcSessionModel(agent) ? model : null;
         args = providers.rpcArgs(agent, { mode, model: rpcModel ? null : model, includeDirs: attachDir ? [attachDir] : [], variant: rpcVariant });
-      } else args = providers.buildArgs(agent, { mode, model: modelOf(c, s), sessionId, prompt: spoken, includeDirs: attachDir ? [attachDir] : [] });
+      } else args = providers.buildArgs(agent, { mode, devcontainer: !!execution, model: modelOf(c, s), sessionId, prompt: spoken, includeDirs: attachDir ? [attachDir] : [] });
     }
 
     if (agent !== 'claude') this.log(c, 'system', c.sessionId ? tr('{label} で動かします（会話 {id} の続き）', { label, id: c.sessionId.slice(0, 8) }) : tr('{label} で動かします', { label }));
@@ -4012,6 +4012,7 @@ class AgentManager extends EventEmitter {
         model: modelOf(c, s),
         sessionModel: rpcModel,
         sessionId: c.sessionId || null,
+        devcontainer: !!execution,
         cwd: execution?.workspace || wsl.parseWslPath(cwd)?.linux || cwd,
         prompt: spoken,
         version: APP_VERSION,

@@ -25,6 +25,19 @@ function setup(t, env = {}, settings = {}) {
   execFileSync('git', ['init', '-q', '-b', 'main', repo], { stdio: 'ignore' });
   execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-qm', 'init'], { cwd: repo, stdio: 'ignore' });
   const bin = (name, script, pre = '') => {
+    if (process.platform === 'win32') {
+      const shim = file(name + '.cmd');
+      const entry = path.join(__dirname, script);
+      fs.writeFileSync(shim, `@echo off\r\n"${process.execPath}" "${entry}" ${pre} %*\r\n`);
+      // Execution.command resolves the npm shim to Node directly, including
+      // when the same fake handles Docker cleanup.
+      if (name === 'devcontainer') {
+        const pkg = file('node_modules/@devcontainers/cli');
+        fs.mkdirSync(pkg, { recursive: true });
+        fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ bin: { devcontainer: entry } }));
+      }
+      return shim;
+    }
     fs.writeFileSync(file(name), `#!/bin/sh\nexec "${process.execPath}" "${path.join(__dirname, script)}" ${pre} "$@"\n`, { mode: 0o755 });
     return file(name);
   };
@@ -75,7 +88,7 @@ test('host task stays on host with another project selected', async (t) => {
   agents.start(c.id);
   await wait(() => c.status === 'review', c);
   assert.deepEqual(read('calls'), []);
-  assert.equal(read('agents').at(-1).args[0], 'exec');
+  assert.ok(read('agents').at(-1).args.includes('sandbox_mode=read-only'));
 });
 
 test('Codex approvals, remote cwd, permissions, environment and cleanup', async (t) => {
@@ -85,17 +98,22 @@ test('Codex approvals, remote cwd, permissions, environment and cleanup', async 
   switchRepoSettings(store.settings, file('other'));
   assert.equal(store.settings.executionBackend, 'host');
   agents.start(c.id);
-  for (const tool of ['Bash', 'Edit']) {
-    await wait(() => c.permissions[0]?.toolName === tool, c);
-    agents.answerPermission(c.id, c.permissions[0].id, 'allow');
-  }
+  await wait(() => c.permissions[0]?.toolName === 'Bash', c);
+  agents.answerPermission(c.id, c.permissions[0].id, 'allow');
+  await wait(() => c.permissions[0]?.toolName === 'Edit', c);
   const config = JSON.parse(fs.readFileSync(file(live()[0])));
-  assert.match(config.runArgs.at(-1), /target=\/kanban-git,readonly/);
+  const mount = config.runArgs.find(a => a.endsWith('target=/workspace/mock/.git,readonly'));
+  const pointer = mount.match(/source=(.*),target=/)[1];
+  assert.equal(fs.readFileSync(pointer, 'utf8'), `gitdir: ${agents.executions.get(c.id).gitDir}\n`);
+  assert.doesNotMatch(fs.readFileSync(path.join(c.worktreePath, '.git'), 'utf8'), /^gitdir: \/kanban-git\//);
+  assert.match(config.runArgs.find(a => a.includes('target=/kanban-git')), /target=\/kanban-git,readonly/);
+  agents.answerPermission(c.id, c.permissions[0].id, 'allow');
   await wait(() => c.status === 'review', c);
+  assert.equal(fs.existsSync(pointer), false);
   const { params } = read('rpc').find((m) => m.method === 'thread/start');
   assert.equal(params.cwd, '/workspace/mock');
   assert.equal(params.approvalPolicy, 'untrusted');
-  assert.equal(params.sandbox, 'workspace-write');
+  assert.equal(params.sandbox, 'danger-full-access');
   const exec = read('calls').find(([op]) => op === 'exec');
   assert.ok(exec.includes('MCP_TOOL_TIMEOUT=86400000'));
   assert.ok(exec.includes('CODEX_HOME=/kanban-codex'));
@@ -120,7 +138,7 @@ for (const flow of ['ask', 'btw']) test('app-server ' + flow, async (t) => {
 
 for (const env of [{ FAKE_UP: 'fail' }, { AGENT_KANBAN_DEVCONTAINER: '/missing/devcontainer' }]) {
   test('failed startup advances queue ' + JSON.stringify(env), async (t) => {
-    const { start, live, read, agents } = setup(t, env, { maxParallel: 1, permissionMode: 'plan' });
+    const { start, live, read, agents } = setup(t, env, { maxParallel: 1, permissionMode: 'acceptEdits' });
     const a = start();
     const b = start();
     agents.on('changed', (id) => {
@@ -131,9 +149,16 @@ for (const env of [{ FAKE_UP: 'fail' }, { AGENT_KANBAN_DEVCONTAINER: '/missing/d
     await wait(() => a.status === 'failed');
     assert.match(a.error, /up failed|ENOENT/);
     assert.match(a.pendingPrompt, /hello/);
+    for (const tool of ['Bash', 'Edit']) {
+      await wait(() => b.permissions[0]?.toolName === tool, b);
+      agents.answerPermission(b.id, b.permissions[0].id, 'allow');
+    }
     await wait(() => b.status === 'review', b);
+    const { params } = read('rpc').find(m => m.method === 'thread/start');
+    assert.equal(params.sandbox, 'danger-full-access');
+    assert.equal(params.approvalPolicy, 'on-request');
     assert.equal(read('agents').length, 1);
-    assert.ok(read('calls').some((args) => args.includes('codex') && args.includes('exec')));
+    assert.ok(read('calls').some((args) => args.includes('codex') && args.includes('app-server')));
     assert.deepEqual(live(), []);
   });
 }
@@ -205,6 +230,19 @@ test('shutdown while preparing preserves the unsent follow-up on restart', async
 
 test('WSL tooling stays in the worktree distro', async (t) => {
   const { repo, file, bin, read, live } = setup(t);
+  if (process.platform === 'win32') {
+    // No real WSL share or bash on Windows. Inspect the generated wsl.exe
+    // invocation without opening a UNC path or running a .cmd via execFile.
+    const execution = new Execution(repo);
+    execution.w = { distro: 'DevTest' };
+    execution.cwd = '/linked tree';
+    for (const op of ['read-configuration', 'up', 'exec', 'ps', 'rm']) {
+      const { args } = execution.command(['ps', 'rm'].includes(op) ? 'docker' : 'devcontainer', [op]);
+      assert.deepEqual(args.slice(0, 5), ['-d', 'DevTest', '--cd', '/linked tree', '--exec']);
+      assert.equal(args.at(-1), op);
+    }
+    return;
+  }
   process.env.AGENT_KANBAN_WSL = bin('wsl', 'fake-wsl.js');
   process.env.FAKE_WSL_LOG = file('wsl.log');
   const cwd = file('linked tree');
@@ -228,4 +266,45 @@ test('WSL tooling stays in the worktree distro', async (t) => {
     assert.equal(c.cwd, cwd);
   }
   assert.ok(calls.some((c) => c.rest.includes('PORT=3210')));
+});
+
+test('deny capability, security, device and host namespace overrides', () => {
+  audit({ securityOpt: [], capAdd: [], runArgs: ['--ipc=private'] });
+  for (const key of ['securityOpt', 'capAdd']) assert.throws(() => audit({ [key]: ['x'] }), new RegExp(key));
+  for (const flag of ['security-opt', 'cap-add', 'device', 'pid', 'ipc', 'uts', 'userns']) {
+    for (const runArgs of [[`--${flag}=host`], [`--${flag}`, 'host']]) {
+      assert.throws(() => audit({ runArgs }), new RegExp(flag));
+    }
+  }
+});
+
+test('merged configuration is checked before up', async (t) => {
+  const { agents, create, read } = setup(t, { FAKE_MERGED: '{"capAdd":["NET_ADMIN"]}' });
+  await assert.rejects(agents.launch(create()), /capAdd/);
+  assert.deepEqual(read('calls').map(a => a[0]), ['read-configuration']);
+});
+
+test('plan and read-only stages fail before container setup', async (t) => {
+  const { agents, create, read, store } = setup(t);
+  const parent = Object.assign(create(), { permissionMode: 'plan' });
+  for (const c of [parent, Object.assign(create(), { readOnly: true, noGit: true }),
+    Object.assign(create(), { relay: { branchOf: { parent: parent.id } } })]) {
+    await assert.rejects(agents.launch(c), /plan/);
+  }
+  store.settings.permissionMode = 'plan';
+  await assert.rejects(agents.launch(create()), /plan/);
+  assert.deepEqual(read('calls'), []);
+});
+
+test('container exec and resume preserve approval policy', () => {
+  const { buildArgs } = require('../src/providers');
+  for (const [mode, policy] of [['default', 'untrusted'], ['acceptEdits', 'on-request']]) {
+    for (const sessionId of [null, 'abc']) {
+      const args = buildArgs('codex', { mode, sessionId, devcontainer: true });
+      assert.ok(args.includes('sandbox_mode=danger-full-access'));
+      assert.ok(args.includes('approval_policy=' + policy));
+      assert.ok(!buildArgs('codex', { mode, sessionId }).includes('sandbox_mode=danger-full-access'));
+    }
+  }
+  for (const mode of ['plan', 'bypassPermissions']) assert.throws(() => buildArgs('codex', { mode, devcontainer: true }), /Dev Container/);
 });

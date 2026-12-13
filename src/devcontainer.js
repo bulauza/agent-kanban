@@ -20,7 +20,14 @@ function audit(config) {
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw unsupported('devcontainer.json');
   if ('dockerComposeFile' in config || 'service' in config) throw unsupported('Docker Compose');
   if ('initializeCommand' in config) throw unsupported('initializeCommand');
+  for (const key of ['securityOpt', 'capAdd']) {
+    if (config[key] != null && (!Array.isArray(config[key]) || config[key].length)) throw unsupported(key);
+  }
   const args = (config.runArgs || []).join(' ');
+  const option = args.match(/(?:^|\s)(--(?:security-opt|cap-add|device))(?=[=\s]|$)/i);
+  if (option) throw unsupported(option[1]);
+  const namespace = args.match(/(?:^|\s)(--(?:pid|ipc|uts|userns))[=\s]+host\b/i);
+  if (namespace) throw unsupported(namespace[1] + '=host');
   if (config.privileged || /(?:^|\s)--privileged\b/i.test(args)) throw unsupported('privileged');
   if (/docker\.sock/i.test(JSON.stringify([config.mounts, config.workspaceMount, args]))) throw unsupported('docker.sock');
   if (/--net(?:work)?[=\s]+host\b/i.test(args)) throw unsupported('--network=host');
@@ -75,9 +82,9 @@ class Execution {
     this.cwd = this.w?.linux || cwd;
     if (this.w) this.shellPath = await wsl.shellPath(this.w.distro);
     const workspace = ['--workspace-folder', this.cwd, '--id-label', this.label];
-    const info = JSON.parse(await this.run(this.cli, ['read-configuration', ...workspace]));
+    const info = JSON.parse(await this.run(this.cli, ['read-configuration', '--include-merged-configuration', ...workspace]));
     audit(info.configuration);
-    if (info.mergedConfiguration) audit(info.mergedConfiguration);
+    audit(info.mergedConfiguration);
 
     // Absolute worktree pointers break inside the container. Mount the common
     // directory read-only and point Git at this worktree's administrative dir.
@@ -93,6 +100,15 @@ class Execution {
     const config = { ...info.configuration };
     delete config.configFilePath;
     config.runArgs = [...(config.runArgs || []), '--mount', `type=bind,source=${common},target=${GIT},readonly`];
+    // Codex also reads .git directly, ignoring GIT_DIR. Only the default
+    // workspace layout reliably puts the checkout root at workspaceFolder.
+    const folder = info.workspace?.workspaceFolder;
+    if (!config.workspaceMount && !config.workspaceFolder && folder?.startsWith('/') && !/[,"\r\n$]/.test(folder)) {
+      const pointer = path.join(this.temp, 'gitfile');
+      fs.writeFileSync(pointer, `gitdir: ${this.gitDir}\n`, { mode: 0o644 });
+      const source = this.w ? wsl.toLinux(pointer) : pointer;
+      config.runArgs.push('--mount', `type=bind,source=${source},target=${folder}/.git,readonly`);
+    }
     fs.writeFileSync(override, JSON.stringify(config), { mode: 0o600 });
     this.options = [...workspace, '--override-config', this.w ? wsl.toLinux(override) : override];
     this.started = true;

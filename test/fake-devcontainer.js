@@ -10,7 +10,9 @@ const state = (name) => path.join(dir, name);
 fs.appendFileSync(state('calls'), JSON.stringify(args) + '\n');
 switch (args[0]) {
   case 'read-configuration':
-    console.log(JSON.stringify({ configuration: JSON.parse(process.env.FAKE_CONFIG || '{}') }));
+    console.log(JSON.stringify({ workspace: { workspaceFolder: '/workspace/mock' },
+      configuration: JSON.parse(process.env.FAKE_CONFIG || '{}'),
+      mergedConfiguration: args.includes('--include-merged-configuration') ? JSON.parse(process.env.FAKE_MERGED || '{}') : undefined }));
     break;
   case 'up':
     fs.writeFileSync(state(label), fs.readFileSync(option('--override-config')));
