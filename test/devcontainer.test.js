@@ -52,7 +52,7 @@ function setup(t, env = {}, settings = {}) {
   t.after(async () => {
     await agents.shutdown();
     process.env = saved;
-    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
   const create = () => agents.createTask({ title: 'dc', prompt: 'hello', agent: 'codex' })[0];
   const start = () => {

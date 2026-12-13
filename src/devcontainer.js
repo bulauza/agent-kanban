@@ -148,7 +148,8 @@ class Execution {
       const ids = await this.run(this.docker, ['ps', '-aq', '--filter', 'label=' + this.label], true);
       if (ids) await this.run(this.docker, ['rm', '-f', ...ids.split(/\s+/)], true);
     } finally {
-      if (this.temp) fs.rmSync(this.temp, { recursive: true, force: true });
+      // Windows can hold the override briefly after the CLI exits.
+      if (this.temp) fs.rmSync(this.temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   }
 }
