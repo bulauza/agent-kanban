@@ -65,6 +65,24 @@ function setup(t, env = {}, settings = {}) {
   return { agents, store, repo, create, start, live, read, file, bin };
 }
 
+test('safe.directory uses the remote workspace and preserves existing Git config', () => {
+  const execution = new Execution('/repo');
+  execution.workspace = '/workspace/project A';
+  const defaults = execution.remoteEnv();
+  assert.equal(defaults.GIT_CONFIG_COUNT, '1');
+  assert.equal(defaults.GIT_CONFIG_KEY_0, 'safe.directory');
+  assert.equal(defaults.GIT_CONFIG_VALUE_0, execution.workspace);
+
+  const env = execution.remoteEnv({
+    GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.fileMode', GIT_CONFIG_VALUE_0: 'false',
+  });
+  assert.equal(env.GIT_CONFIG_COUNT, '2');
+  assert.equal(env.GIT_CONFIG_KEY_0, 'core.fileMode');
+  assert.equal(env.GIT_CONFIG_VALUE_0, 'false');
+  assert.equal(env.GIT_CONFIG_KEY_1, 'safe.directory');
+  assert.equal(env.GIT_CONFIG_VALUE_1, execution.workspace);
+});
+
 test('project default, unknown backend and shared settings', () => {
   assert.equal(pickRepoSettings({}).executionBackend, 'host');
   assert.throws(() => pickRepoSettings({ executionBackend: 'other' }), /other/);
@@ -116,6 +134,9 @@ test('Codex approvals, remote cwd, permissions, environment and cleanup', async 
   assert.equal(params.sandbox, 'danger-full-access');
   const exec = read('calls').find(([op]) => op === 'exec');
   assert.ok(exec.includes('MCP_TOOL_TIMEOUT=86400000'));
+  assert.ok(exec.includes('GIT_CONFIG_COUNT=1'));
+  assert.ok(exec.includes('GIT_CONFIG_KEY_0=safe.directory'));
+  assert.ok(exec.includes('GIT_CONFIG_VALUE_0=/workspace/mock'));
   assert.ok(exec.includes('CODEX_HOME=/kanban-codex'));
   assert.ok(read('calls').flat().some((s) => s.includes(volumeName(repo))));
   assert.deepEqual(live(), []);

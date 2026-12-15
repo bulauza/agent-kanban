@@ -3695,6 +3695,15 @@ function updateBtwTab(c) {
       : tr('{v} では、承認のやりとりができる起動のしかたで動いているときは、実行中のエージェントに渡します（Codex は作業を止めずに、ACP の CLI は今の作業を止めて続きから）。それ以外は、今の作業のあと追加指示として送ります', { v: (agentLabel(a)) });
 }
 
+function btwHelp(c) {
+  if (c.rpcKind === 'codex') return tr('Codex は今の作業を止めずにメッセージを受け取ります。');
+  if (c.rpcKind === 'acp') return tr('エージェントは今の作業を一度止め、メッセージを受け取ってから作業を再開します。');
+  const nonClaude = agentOf(c) !== 'claude';
+  return nonClaude
+    ? tr('{v} では、作業の途中にはメッセージを差し込めません。実行中に送ると今の作業は続け、終わったあとに「追加指示」として送ります。待機中なら、開始するときの指示に付け足します。', { v: (agentLabel(agentOf(c))) })
+    : tr('エージェントの作業を止めずに、メッセージを送れます（例:「テストも書いて」「その API は使わないで」）。Claude Code は今の作業の途中で読み、そのまま反映します。');
+}
+
 // btw のタブの下に出す案内（実行中か・質問の返事を待っているかで変わる）
 function btwHint(c) {
   const live = c.status === 'running' || c.status === 'queued';
@@ -3705,7 +3714,7 @@ function btwHint(c) {
       ? (c.status === 'todo' ? tr('開始すると送れるようになります') : tr('作業が終わったあとは、下の「追加指示」を使ってください'))
       : c.status === 'queued'
         ? tr('待機中なので、開始するときの指示に付け足します')
-        : nonClaude
+        : nonClaude && !c.rpcKind
           ? tr('今の作業は続け、終わったあとに追加指示として送ります')
           : tr('送ると、すぐに実行中のエージェントに届きます');
 }
@@ -3739,10 +3748,7 @@ async function renderDetailBody() {
     BrowserView.render(c);
   } else if (state.tab === 'btw') {
     const live = c.status === 'running' || c.status === 'queued';
-    const nonClaude = agentOf(c) !== 'claude';
-    const help = nonClaude
-      ? tr('{v} では、作業の途中にはメッセージを差し込めません。実行中に送ると今の作業は続け、終わったあとに「追加指示」として送ります。待機中なら、開始するときの指示に付け足します。', { v: (agentLabel(agentOf(c))) })
-      : tr('エージェントの作業を止めずに、メッセージを送れます（例:「テストも書いて」「その API は使わないで」）。Claude Code は今の作業の途中で読み、そのまま反映します。');
+    const help = btwHelp(c);
     const hint = btwHint(c);
     body.innerHTML = tr('<div class="pad btw">\n      <p class="muted small">{help}</p>\n      <div id="btwList" class="btw-list">{v}</div>\n      <div class="composer">\n        <textarea id="btwInput" rows="3" placeholder="{v2}" {v3}></textarea>\n        <button class="composer-send" id="btwSend" title="送信（Ctrl/⌘ + Enter）" aria-label="送信" {v3}>{v4}</button>\n      </div>\n      <div class="btw-actions"><span class="muted small">{hint}</span></div>\n    </div>', { help, v: (btwListHtml(c)), v2: (live ? tr('btw: …（Ctrl/⌘ + Enter で送信）') : tr('エージェントが実行中のときに送れます')), v3: (live ? '' : 'disabled'), v4: (icon('send')), hint });
     const send = async () => {
@@ -7026,6 +7032,8 @@ api.onBoard((board) => {
         const live = c.status === 'running' || c.status === 'queued';
         if ($('btwInput') && $('btwInput').disabled === live) renderDetailBody();
         else {
+          const help = $('detailBody').querySelector('.btw > p');
+          if (help) help.textContent = btwHelp(c);
           const hint = $('detailBody').querySelector('.btw-actions span');
           if (hint) hint.textContent = btwHint(c); // 質問の返事を待っているかで変わる
         }

@@ -398,3 +398,20 @@ test('分岐・並列・合流の行き先は種別名を訳し、付けた名�
   assert.ok(!/[“”]/.test(z));
   I18n.setLanguage('ja');
 });
+
+test('btw の案内は実行中の RPC 経路に合わせる', () => {
+  const src = read('renderer/renderer.js');
+  const code = grab(src, 'btwHelp', 'renderDetailBody').replace(/async\s*$/, '');
+  const { btwHint, btwHelp } = new Function('tr', 'agentOf', 'waitingAnswer', 'agentLabel',
+    `${code}\nreturn { btwHint, btwHelp };`)((key) => key, (c) => c.agent, () => false, (a) => a);
+  const codex = { status: 'running', agent: 'codex', rpcKind: 'codex' };
+  const acp = { status: 'running', agent: 'gemini', rpcKind: 'acp' };
+  assert.match(btwHelp(codex), /止めずに/);
+  assert.match(btwHelp(acp), /一度止め.*再開/);
+  for (const c of [codex, acp, { status: 'running', agent: 'claude' }]) {
+    assert.match(btwHint(c), /実行中のエージェントに届きます/);
+  }
+  for (const agent of ['codex', 'antigravity', 'droid']) {
+    assert.match(btwHint({ status: 'running', agent }), /終わったあとに追加指示/);
+  }
+});

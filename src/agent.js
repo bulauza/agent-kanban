@@ -1031,7 +1031,9 @@ class AgentManager extends EventEmitter {
       .map((c) => {
         // checkpoints と、戻すときに一時的に持つ元の指示は渡さない（指示文が入っている）。画面は rewind だけを見る
         const { logs, finalDiff, checkpoints, rewindPrompt, rewindHandoff, ...rest } = c;
-        return { ...rest, rewind: Checkpoints.publicView(c, this.rewindContext(c)) };
+        const run = this.runs?.get(c.id);
+        const rpcKind = run && !run.finished ? run.rpcKind ?? null : null;
+        return { ...rest, rpcKind, rewind: Checkpoints.publicView(c, this.rewindContext(c)) };
       });
   }
 
@@ -4032,6 +4034,7 @@ class AgentManager extends EventEmitter {
     run.done = new Promise((r) => (run.markDone = r));
     this.runs = this.runs || new Map();
     this.runs.set(c.id, run);
+    if (run.rpcKind) this.emit('changed', c.id); // btw の案内を実際の起動経路に合わせる
 
     let buf = '';
     child.stdout.setEncoding('utf8');

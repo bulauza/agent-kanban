@@ -119,9 +119,21 @@ class Execution {
     this.workspace = result.remoteWorkspaceFolder;
   }
 
+  remoteEnv(extraEnv) {
+    const env = { ...extraEnv, CODEX_HOME: HOME, GIT_DIR: this.gitDir, GIT_WORK_TREE: this.workspace, GIT_OPTIONAL_LOCKS: '0' };
+    // Append to the command-scoped Git config supplied by the caller.
+    const count = Number(env.GIT_CONFIG_COUNT ?? 0);
+    if (Number.isSafeInteger(count) && count >= 0) {
+      env.GIT_CONFIG_COUNT = String(count + 1);
+      env[`GIT_CONFIG_KEY_${count}`] = 'safe.directory';
+      env[`GIT_CONFIG_VALUE_${count}`] = this.workspace;
+    }
+    return env;
+  }
+
   spawn(args, extraEnv) {
     if (this.cancelled) throw new Error(tr('停止されました'));
-    const env = { ...extraEnv, CODEX_HOME: HOME, GIT_DIR: this.gitDir, GIT_WORK_TREE: this.workspace, GIT_OPTIONAL_LOCKS: '0' };
+    const env = this.remoteEnv(extraEnv);
     const flags = Object.entries(env).flatMap(([key, value]) => ['--remote-env', key + '=' + value]);
     const cmd = this.command(this.cli, ['exec', ...this.options, ...flags, 'codex', ...args]);
     const child = spawn(cmd.file, cmd.args, { windowsHide: true, cwd: this.w ? undefined : this.cwd });
