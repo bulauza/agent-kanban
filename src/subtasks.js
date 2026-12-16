@@ -5,7 +5,9 @@
 // - すべてマージしたら、親のエージェントが仕上げ（テスト・つなぎの直し）をしてからレビューに回す
 //
 // 親のカード: c.subtasks = {
-//   items: [{ key, title, prompt, after: [key], issue?: c.issue と同じ形, cardId?, state, report?, branch?, costUsd? }],
+//   items: [{ key, title, prompt, after: [key], issue?: c.issue と同じ形, delegate?, model?, cardId?, state, report?, branch?, costUsd? }],
+//     delegate?: このサブタスクを任せるエージェント（「codex」などの ID か「custom:<ID>」。省略は親と同じエージェント）
+//     model?: 任せるエージェントのモデル（ふつうのエージェントのときだけ。省略は設定のもの）
 //     state: pending（まだ始めていない）/ running（サブタスクのカードがある）
 //            review（「取り込む」で親のブランチにマージした。完了へドラッグされるのを待っている）
 //            merged（親のブランチにマージして完了） / done（取り込まずに完了にした） / skipped（破棄された）
@@ -40,6 +42,10 @@ function cleanMergeMode(v) {
   return MERGE_MODES.includes(v) ? v : 'auto';
 }
 
+function cleanRef(v) {
+  return typeof v === 'string' ? v.trim().slice(0, 100) : '';
+}
+
 function cleanKey(v, i) {
   const k = String(v ?? '').trim().replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30);
   return k || `s${i + 1}`;
@@ -64,6 +70,11 @@ function cleanItems(list) {
     const item = { key, title: title || truncate(prompt.split('\n')[0], 60), prompt: prompt || title, after: Array.isArray(x.after) ? x.after.map((a) => String(a ?? '').trim()).filter(Boolean) : [] };
     const issue = cleanIssue(x.issue);
     if (issue) item.issue = issue;
+    // 任せるエージェント（エージェントの返事では agent、アプリの中では delegate）
+    const delegate = cleanRef(x.delegate ?? x.agent);
+    if (delegate) item.delegate = delegate;
+    const model = cleanRef(x.model);
+    if (model && delegate) item.model = model;
     out.push(item);
     if (out.length >= MAX_SUBTASKS) break;
   }
@@ -168,6 +179,72 @@ const SUBTASK_FOLLOW_PROMPT = [
 function withFollowProposeNote(message, { hadSubtasks = false } = {}) {
   const extra = hadSubtasks ? '\n前に分けたサブタスクは、すべて終わっています。今回の指示の分だけを提案してください。' : '';
   return `${message}\n\n---\n\n${SUBTASK_FOLLOW_PROMPT}${extra}`;
+}
+
+// ---------- 作業の委託（「ここは codex-astra でやって」） ----------
+
+// 名前を比べやすい形にする（大文字・小文字、空白・ハイフン・アンダーバーの違いを無視する）
+function normName(v) {
+  return String(v || '')
+    .toLowerCase()
+    .normalize('NFKC')
+    .replace(/[\s_\-‐－ー・.]+/g, ' ')
+    .trim();
+}
+
+/**
+ * 指示の中に出てくる、委託できるエージェントの名前
+ * @param {string} text
+ * @param {Array<{ ref: string, names: string[] }>} choices
+ * @returns {string[]} 出てきたエージェントの ref
+ */
+function mentionedAgents(text, choices) {
+  const src = ` ${normName(text)} `;
+  const out = [];
+  for (const ch of Array.isArray(choices) ? choices : []) {
+    const hit = (ch.names || []).some((n) => {
+      const k = normName(n);
+      if (!k) return false;
+      // 英数字の名前は、単語の途中（「api」の中の「pi」など）では合わせない
+      if (/^[a-z0-9 ]+$/.test(k)) return new RegExp(`(^|[^a-z0-9])${k.replace(/ /g, ' ?')}(?=$|[^a-z0-9])`).test(src);
+      return src.includes(k);
+    });
+    if (hit && !out.includes(ch.ref)) out.push(ch.ref);
+  }
+  return out;
+}
+
+/**
+ * 委託の指示（エージェントの名前が出てくる指示に付ける）
+ * @param {Array<{ ref: string, label: string, detail?: string }>} choices 委託できるエージェント
+ * @param {{ follow?: boolean }} opts follow: 追加の指示に付ける
+ */
+function buildDelegateNote(choices, { follow = false } = {}) {
+  const lines = [
+    '# 作業の委託',
+    '',
+    `${follow ? '上の追加の指示' : 'このタスクの指示'}の中に、作業の一部または全部を特定のエージェントでやってほしいという指定（例:「ここは codex-astra でやって」「この部分は claude-opus に任せて」）があるときは、その作業を指定のエージェントに委託してください。`,
+    'エージェントの名前が出てくるだけで、そのエージェントに作業をさせる指定ではないとき（エージェントについての機能を作る、など）は、この節は無視して、いつもどおり進めてください。',
+    '',
+    '委託は、サブタスクの仕組みで行います（委託したエージェントが、このタスクのブランチから分けたブランチで作業し、終わったらこのブランチにマージします。すべてマージしたら、あなたが全体を仕上げます）。委託するときは、ファイルを変えずに次の形で返事をして、そこで止まってください。ユーザーがはっきり頼んだ委託なので、確認の質問はせず、アプリがすぐに動かし始めます。',
+    `1. 1行目に \`${SUBTASK_MARKER}\` とだけ書く（ユーザーには表示されません）`,
+    '2. どの作業をどのエージェントに委託するかを短く説明する（質問では終えないでください）',
+    `3. 返事のいちばん最後に、\`\`\`${SUBTASK_LANG} のコードブロックで JSON を付ける。形: [{"key": "api", "title": "短い名前", "prompt": "このサブタスクでやることの詳しい指示（これだけ読んで作業できるように）", "after": ["先に終わっている必要があるサブタスクの key"], "agent": "下の一覧の ID"}]`,
+    '   - 指定されたエージェントの作業ごとにサブタスクを作り、agent に下の一覧の ID を書く（タスク全体を任せるなら、サブタスクは1個でかまいません）',
+    '   - 指定のない残りの作業は、agent を付けないサブタスクにする（あなたと同じエージェントが作業します）。小さな残りは、最後の仕上げで行ってもかまいません',
+    '   - 「claude-opus」のように、エージェントとモデルを合わせた名前で指定され、一覧に同じ名前がないときは、agent にそのエージェントの ID、"model" にモデル（例: "opus"）を書く',
+    '   - 指定された名前に当たるものが一覧にないときは、委託せずに、どのエージェントに任せるかをユーザーに質問してください',
+    `   - サブタスクは 1〜${MAX_SUBTASKS - 4} 個。並列に進められるものは after を空にし、前の結果を使うものは after でつなぐ`,
+    '- 仕様が詰まっていないときは、仕様の確認の質問が先です（答えが来て仕様が詰まってから委託してください）',
+    '',
+    '## 委託できるエージェント',
+  ];
+  for (const ch of choices) lines.push(`- ID: \`${ch.ref}\` — ${ch.label}${ch.detail ? `（${ch.detail}）` : ''}`);
+  return lines.join('\n');
+}
+
+function withDelegateNote(prompt, choices, opts) {
+  return `${prompt}\n\n---\n\n${buildDelegateNote(choices, opts)}`;
 }
 
 const roundOf = (x) => (x && Number.isInteger(x.round) && x.round > 0 ? x.round : 1);
@@ -367,4 +444,8 @@ module.exports = {
   describeOrder,
   quoteName,
   joinQuoted,
+  normName,
+  mentionedAgents,
+  buildDelegateNote,
+  withDelegateNote,
 };

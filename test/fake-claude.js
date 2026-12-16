@@ -161,6 +161,13 @@ async function turn(prompt, sessionId) {
     out({ type: 'result', subtype: 'success', is_error: false, result: '順番を決めました。', session_id: sessionId, total_cost_usd: 0, duration_ms: 10 });
     return;
   }
+  // [delegate] があれば（作業の委託を頼まれていれば）、1つを codex-astra に、1つを自分で（agent なし）やるサブタスクにして止まる
+  if (prompt.includes('[delegate]') && prompt.includes('# 作業の委託')) {
+    const items = [{ key: 'api', title: 'API', prompt: 'API を作る', after: [], agent: 'Codex Astra' }, { key: 'ui', title: '画面', prompt: '画面を作る', after: ['api'] }];
+    out({ type: 'assistant', message: { content: [{ type: 'text', text: `[[SUBTASKS]]\nAPI は codex-astra に任せます。\n\n\`\`\`subtasks\n${JSON.stringify(items)}\n\`\`\`` }] } });
+    out({ type: 'result', subtype: 'success', is_error: false, result: 'API は codex-astra に任せます。', session_id: sessionId, total_cost_usd: 0, duration_ms: 10 });
+    return;
+  }
   // [split-me] があれば（サブタスクの提案を頼まれていれば）、2つのサブタスクを提案して止まる
   if (prompt.includes('[split-me]') && prompt.includes('[[SUBTASKS]]')) {
     const items = [{ key: 'api', title: 'API', prompt: 'API を作る [same-file]', after: [] }, { key: 'ui', title: '画面', prompt: '画面を作る [same-file]', after: [] }];

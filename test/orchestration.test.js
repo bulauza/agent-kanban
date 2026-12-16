@@ -1029,3 +1029,41 @@ test('チェックポイント: マージ途中の追加指示ではコミット
   assert.strictEqual(execFileSync('git', ['show', 'HEAD:conflict.txt'], { cwd: wt, encoding: 'utf8' }), 'branch\n');
   assert.strictEqual(c.checkpoints[1].commit, head, '起動直前の HEAD を記録する');
 });
+
+test('追加の指示でエージェント・モデルを替える: CLI が替わると新しい会話で引き継ぎ文を付け、モデルだけなら同じ会話で続ける', async () => {
+  const { agents, calls, store } = setup();
+  store.settings.customAgents = [{ id: 'rev', name: 'レビュー係', agent: 'antigravity', model: 'rev-model', instruction: '厳しくレビューする' }];
+  const [c] = agents.createTask({ title: 'sw', prompt: '最初の作業 README を直す', agent: 'claude' });
+  agents.start(c.id);
+  await waitFor(() => c.status === 'review');
+  assert.throws(() => agents.send(c.id, 'x', null, null, { agent: 'droid' }), /使わない設定/);
+  assert.strictEqual(c.agent, 'claude', 'エラーのときは何も変えない');
+  agents.send(c.id, '続きをアンチグラビティで', null, null, { agent: 'antigravity' });
+  await waitFor(() => c.status === 'review' && calls().some((x) => x.kind === 'antigravity'));
+  assert.strictEqual(c.agent, 'antigravity');
+  assert.match(c.sessionId, /^agy-conv-/);
+  const first = calls().filter((x) => x.kind === 'antigravity')[0].args;
+  assert.ok(!first.includes('--conversation'), 'CLI が替わったら新しい会話');
+  const diff = await agents.diff(c.id);
+  assert.match(diff, /## 引き継ぎ/);
+  assert.match(diff, /最初の作業 README を直す/);
+  assert.match(diff, /## ここまでのやりとり/);
+  assert.match(diff, /git diff main\.\.\.HEAD/);
+  assert.ok(c.logs.some((l) => l.kind === 'system' && /Claude Code から Antigravity CLI に替えて続けます/.test(l.text)));
+  // 同じ CLI でモデルだけ替える: 同じ会話の続き
+  const sid = c.sessionId;
+  agents.send(c.id, 'モデルを替えて続き', null, null, { model: 'fast-1' });
+  await waitFor(() => c.status === 'review' && calls().filter((x) => x.kind === 'antigravity').length === 2);
+  const second = calls().filter((x) => x.kind === 'antigravity')[1].args;
+  assert.strictEqual(second[second.indexOf('--conversation') + 1], sid);
+  assert.ok(second.includes('fast-1'));
+  assert.strictEqual(c.model, 'fast-1');
+  // 同じ CLI のカスタムエージェントに替える: 会話は続け、プロフィールを伝える。モデルはカスタムエージェントのもの
+  agents.send(c.id, 'レビューして', null, null, { agent: 'custom:rev' });
+  await waitFor(() => c.status === 'review' && calls().filter((x) => x.kind === 'antigravity').length === 3);
+  assert.strictEqual(c.persona.name, 'レビュー係');
+  assert.strictEqual(c.model, 'rev-model');
+  assert.strictEqual(c.sessionId, sid);
+  // 何も替えない指定は、ふつうの追加指示
+  assert.strictEqual(agents.planSwitch(c, 'custom:rev', undefined), null);
+});
