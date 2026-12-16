@@ -1233,6 +1233,7 @@ body.resizing-row { cursor: row-resize; user-select: none; }
 .sub-row { padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; gap: 4px; }
 .sub-row-head { display: flex; align-items: center; gap: 6px; }
 .sub-row-head .sub-title { flex: 1; min-width: 0; }
+.sub-row-head .sub-agent { max-width: 40%; flex: none; }
 .sub-row textarea { width: 100%; resize: vertical; }
 .sub-merge select { max-width: 100%; }
 .sub-flow a, .sub-box .rf-list a, .progress .rf-wait a { color: var(--accent); }

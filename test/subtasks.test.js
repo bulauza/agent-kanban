@@ -127,6 +127,51 @@ test('サブタスク: 提案を受けて分け、同じファイルのコンフ
   assert.ok(!/<<<<<<<|>>>>>>>/.test(shared));
 });
 
+test('委託: 指示に出てくるエージェントの名前を見つけ、名前・ID から動かすエージェントを決める', () => {
+  const choices = [
+    { ref: 'custom:x1', names: ['Codex Astra'] },
+    { ref: 'claude', names: ['claude', 'Claude Code', 'Claude'] },
+    { ref: 'pi', names: ['pi', 'Pi'] },
+  ];
+  assert.deepStrictEqual(Subtasks.mentionedAgents('ここは codex-astra でやって、UI は claude-opus で', choices), ['custom:x1', 'claude']);
+  assert.deepStrictEqual(Subtasks.mentionedAgents('API を直す', choices), [], '単語の途中（api の pi）では合わせない');
+  const items = Subtasks.cleanItems([{ key: 'a', title: 'A', prompt: 'a', agent: 'codex-astra', model: 'x' }, { key: 'b', title: 'B', prompt: 'b', model: 'x' }]);
+  assert.strictEqual(items[0].delegate, 'codex-astra');
+  assert.strictEqual(items[0].model, 'x');
+  assert.ok(!('model' in items[1]), '任せる先がなければモデルは持たない');
+  const note = Subtasks.buildDelegateNote([{ ref: 'custom:x1', label: 'カスタムエージェント「Codex Astra」', detail: 'Codex CLI' }]);
+  assert.ok(note.includes('[[SUBTASKS]]') && note.includes('`custom:x1`'));
+
+  const { agents } = setup({ enabledAgents: ['claude', 'codex'], customAgents: [{ id: 'x1', name: 'codex-astra', agent: 'codex', model: 'gpt-astra' }, { id: 'x2', name: 'off', agent: 'gemini' }] });
+  const r = agents.resolveDelegate('Codex Astra');
+  assert.deepStrictEqual([r.ref, r.agent, r.model, r.persona.name], ['custom:x1', 'codex', 'gpt-astra', 'codex-astra']);
+  assert.deepStrictEqual(Object.values(agents.resolveDelegate('claude', undefined, 'opus')).slice(0, 3), ['claude', 'claude', 'opus']);
+  assert.strictEqual(agents.resolveDelegate('Codex CLI').agent, 'codex');
+  assert.strictEqual(agents.resolveDelegate('off'), null, '元の CLI を使わない設定のカスタムエージェントは任せない');
+  assert.strictEqual(agents.resolveDelegate('gemini'), null, '使わない設定のエージェントは任せない');
+  assert.strictEqual(agents.resolveDelegate('nobody'), null);
+});
+
+test('委託: 「ここは codex-astra でやって」で、その作業をサブタスクにして指定のエージェントで動かし、確認なしで始める', async () => {
+  // 偽の CLI は claude なので、カスタムエージェント codex-astra の元も claude にする（モデル・プロフィールが写ることを見る）
+  const { agents, store, g } = setup({ customAgents: [{ id: 'astra', name: 'codex-astra', agent: 'claude', model: 'astra-model' }] });
+  const [p] = agents.createTask({ title: '委託する作業', prompt: 'API は codex-astra でやって。画面は自分で [delegate]', agent: 'claude' });
+  agents.start(p.id);
+  await waitFor(() => p.subtasks && p.subtasks.items.some((x) => x.cardId));
+  assert.strictEqual(p.subtaskProposal, null, '提案にせず、すぐに動かし始める');
+  assert.strictEqual(p.subtasks.items[0].delegate, 'custom:astra', '名前は ID にそろえる');
+  assert.ok(!p.subtasks.items[1].delegate);
+  const kid = store.card(p.subtasks.items[0].cardId);
+  assert.deepStrictEqual([kid.agent, kid.model, kid.persona && kid.persona.name], ['claude', 'astra-model', 'codex-astra']);
+  assert.ok(p.logs.some((l) => /指定されたエージェントに作業を任せます/.test(l.text)));
+  await waitFor(() => p.subtasks.phase === 'done' && p.status === 'review', 30000);
+  assert.deepStrictEqual(p.subtasks.items.map((x) => x.state), ['merged', 'merged']);
+  assert.ok(g('log', '--oneline', p.branch).length > 0);
+  // 名前が出てこない指示では、委託の指示を付けない
+  const [q] = agents.createTask({ title: 'ふつう', prompt: 'README を直す', agent: 'claude' });
+  assert.ok(!agents.firstPrompt(q).includes('# 作業の委託'));
+});
+
 test('subtasks: 2回目以降のサブタスクは新しい回として足し、key を前の回と重ならないようにする', () => {
   const st = { items: [{ key: 'api', title: 'API', prompt: 'a', after: [], state: 'merged' }, { key: 'ui', title: '画面', prompt: 'u', after: ['api'], state: 'merged' }], phase: 'done' };
   assert.strictEqual(Subtasks.currentRound(st), 1);

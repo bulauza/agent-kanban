@@ -1588,6 +1588,8 @@ class AgentManager extends EventEmitter {
     if (c.subtasks && c.subtasks.phase === 'plan') body = Subtasks.withPlanNote(c.subtasks.items, body);
     // 提案は、開発を始める前の相談（仕様の確認）の一部として頼む
     else if (inSpecCheck(c) && this.canHaveSubtasks(c) && !c.subtasks) body = Subtasks.withProposeNote(body);
+    // 指示にエージェントの名前が出てくれば、その作業を指定のエージェントに委託してもらう（「ここは codex-astra でやって」）
+    if (this.canHaveSubtasks(c) && !c.readOnly && (!c.subtasks || c.subtasks.phase === 'done')) body = this.withDelegate(c, c.prompt, body);
     if (c.readOnly) body = withReadOnlyNote(body);
     if (!isChat(c)) body = withProgressNote(body, this.requireTodos(c));
     const p = this.skillPrompt(c, c.skill, providers.withPersona(c.persona, inSpecCheck(c) ? withSpecCheck(body) : body));
@@ -1860,6 +1862,69 @@ class AgentManager extends EventEmitter {
   // ---------- サブタスク ----------
   // 親のタスクのブランチから分けた worktree でサブタスクを動かし、終わったものから親のブランチにマージする（src/subtasks.js）
 
+  // ---------- 作業の委託 ----------
+  // 指示で「ここは codex-astra でやって」のようにエージェントを指定されたら、その作業をサブタスクにして、指定のエージェントで動かす
+
+  // 委託できるエージェント: 使うエージェントと、元の CLI が使う設定のカスタムエージェント
+  delegateChoices(repoPath) {
+    const s = this.store.settings;
+    const plain = providers.enabledAgents(s).map((a) => {
+      const model = providers.agentModel(s, a);
+      return { ref: a, agent: a, names: [a, agentLabel(a), agentShort(a)], label: agentLabel(a), detail: model ? `モデル: ${model}` : '' };
+    });
+    const custom = this.customAgents(repoPath)
+      .filter((ca) => providers.isEnabled(s, ca.agent))
+      .map((ca) => ({
+        ref: `custom:${ca.id}`,
+        agent: ca.agent,
+        names: [ca.name],
+        label: `カスタムエージェント「${ca.name}」`,
+        detail: [agentLabel(ca.agent), ca.model ? `モデル: ${ca.model}` : '', ca.description ? truncate(ca.description, 200) : ''].filter(Boolean).join('・'),
+      }));
+    // カスタムエージェントの名前を先に見る（「codex-astra」を Codex より先に当てる）
+    return [...custom, ...plain];
+  }
+
+  // 指示にエージェントの名前が出てくれば、委託の指示を付ける（付けたら、返事のサブタスクを確かめずに動かし始める）
+  withDelegate(c, text, body, opts) {
+    const choices = this.delegateChoices(c.repoPath);
+    if (!Subtasks.mentionedAgents(text, choices).length) return body;
+    c.delegating = true;
+    return Subtasks.withDelegateNote(body, choices, opts);
+  }
+
+  /**
+   * サブタスクの delegate（エージェントの返事の agent）を、動かすエージェントにする
+   * 「codex」などの ID・「custom:<ID>」のほか、名前（「codex-astra」「Codex CLI」）でもよい
+   * @returns {{ ref: string, agent: string, model: string, persona: object|null, name: string }|null} 見つからない・使わない設定なら null
+   */
+  resolveDelegate(ref, repoPath, model = '') {
+    const v = String(ref || '').trim();
+    if (!v) return null;
+    const s = this.store.settings;
+    const cas = this.customAgents(repoPath);
+    const k = Subtasks.normName(v);
+    const ca = providers.isCustomRef(v) ? providers.findCustomAgent(cas, v) : cas.find((x) => Subtasks.normName(x.name) === k) || null;
+    if (ca) return providers.isEnabled(s, ca.agent) ? { ref: `custom:${ca.id}`, agent: ca.agent, model: ca.model || '', persona: providers.personaOf(ca), name: ca.name } : null;
+    const a = providers.AGENT_IDS.find((id) => [id, agentLabel(id), agentShort(id)].some((n) => Subtasks.normName(n) === k));
+    if (!a || !providers.isEnabled(s, a)) return null;
+    return { ref: a, agent: a, model: cleanModel(model), persona: null, name: agentShort(a) };
+  }
+
+  // 返事のサブタスクの delegate を、ID（「codex」「custom:<ID>」）にそろえる。見つからないものは外して（親と同じエージェントにして）ログに出す
+  cleanDelegates(c, items) {
+    return items.map((x) => {
+      if (!x.delegate) return x;
+      const d = this.resolveDelegate(x.delegate, c.repoPath, x.model);
+      const { delegate, model, ...rest } = x;
+      if (!d) {
+        this.log(c, 'system', tr('サブタスク「{title}」を任せる「{name}」が、使えるエージェントに見つからないので、{who} で動かします', { title: x.title, name: delegate, who: whoShort(agentOf(c), c.persona) }));
+        return rest;
+      }
+      return { ...rest, delegate: d.ref, ...(d.persona || !d.model ? {} : { model: d.model }) };
+    });
+  }
+
   // サブタスクに分けられるタスクか（git のふつうのタスク。Pipeline・競争・会話・サブタスク自身は分けない）
   canHaveSubtasks(c) {
     return !!c && !isChat(c) && !isNoGit(c) && !c.relay && !c.compete && !c.subtaskOf && !c.afterDone;
@@ -1889,6 +1954,17 @@ class AgentManager extends EventEmitter {
     c.lastSubtasksMarked = false;
     if (!this.canHaveSubtasks(c) || c.specState === 'pending') return null;
     const st = c.subtasks;
+    // 委託: ユーザーが指示でエージェントを指定した。確かめずに（1個でも）動かし始める
+    const delegating = !!c.delegating;
+    if (!(c.awaitingReply && !plan)) delete c.delegating; // 質問で止まったときは、答えてもらってから委託できるように残す
+    if (delegating && plan && (!st || st.phase === 'done') && c.worktreePath && !c.readOnly) {
+      const list = this.cleanDelegates(c, plan);
+      if (list.some((x) => x.delegate)) {
+        this.applySubtasks(c, list, this.defaultSubtaskMerge(c));
+        this.log(c, 'system', tr('指示で指定されたエージェントに作業を任せます（{v}）', { v: list.map((x) => tr('「{title}」→ {who}', { title: x.title, who: this.delegateName(c, x) })).join(tr('・')) }));
+        return 'started';
+      }
+    }
     if (st && st.phase === 'plan') {
       if (!plan && c.awaitingReply) return null; // 質問で止まった: 答えてもらってから
       st.items = Subtasks.applyPlan(st.items, plan);
@@ -1900,7 +1976,7 @@ class AgentManager extends EventEmitter {
     }
     // サブタスクがまだないとき、または前の回のサブタスクがすべて終わったあと（追加の指示で、もう一度分けるとき）
     if ((!st || st.phase === 'done') && plan && plan.length >= 2) {
-      c.subtaskProposal = { items: plan, at: Date.now() };
+      c.subtaskProposal = { items: this.cleanDelegates(c, plan), at: Date.now() };
       return 'proposed';
     }
     return null;
@@ -1956,22 +2032,8 @@ class AgentManager extends EventEmitter {
       }
       if (!this.store.card(id) || !c.subtaskProposal) return;
       const mode = Subtasks.cleanMergeMode(merge || this.defaultSubtaskMerge(c));
-      const note = truncate(c.lastText || '', 4000);
-      let added;
-      if (c.subtasks && c.subtasks.phase === 'done') {
-        // 前の回のサブタスクがすべて終わったあとの、追加の指示での分け方: 前の回は残したまま、新しい回として足す
-        const next = Subtasks.nextRound(c.subtasks, list);
-        added = next.items;
-        c.subtasks = { ...c.subtasks, items: [...c.subtasks.items, ...added], merge: mode, phase: 'run', note, round: next.round };
-        delete c.subtasks.auto;
-      } else {
-        added = list.map((x) => ({ ...x, state: 'pending' }));
-        c.subtasks = { items: added, merge: mode, phase: 'run', note };
-      }
-      c.subtaskProposal = null;
-      c.awaitingReply = false;
-      this.log(c, 'user', c.subtasks.merge === 'review' ? tr('サブタスクに分けて進めます（{n} 個・終わったら確かめてからマージ）', { n: list.length }) : tr('サブタスクに分けて進めます（{n} 個・終わったら自動でマージ）', { n: list.length }));
-      this.log(c, 'system',tr('サブタスク {length} 個を動かし始めます（{v}）。それぞれ、このブランチ {branch} から分けた worktree で動かし、終わったものからこのブランチにマージします', { length: list.length, v: Subtasks.describeOrder(added), branch: c.branch }));
+      this.log(c, 'user', mode === 'review' ? tr('サブタスクに分けて進めます（{n} 個・終わったら確かめてからマージ）', { n: list.length }) : tr('サブタスクに分けて進めます（{n} 個・終わったら自動でマージ）', { n: list.length }));
+      this.applySubtasks(c, this.cleanDelegates(c, list), mode);
       this.changed(c);
     } catch (err) {
       this.changed(c);
@@ -1980,6 +2042,32 @@ class AgentManager extends EventEmitter {
       this.accepting.delete(id);
     }
     await this.advanceSubtasks(id);
+  }
+
+  // 決まったサブタスクを親のカードに入れて、動かせる状態にする（動かし始めるのは advanceSubtasks）
+  applySubtasks(c, list, mode) {
+    const note = truncate(c.lastText || '', 4000);
+    let added;
+    if (c.subtasks && c.subtasks.phase === 'done') {
+      // 前の回のサブタスクがすべて終わったあとの、追加の指示での分け方: 前の回は残したまま、新しい回として足す
+      const next = Subtasks.nextRound(c.subtasks, list);
+      added = next.items;
+      c.subtasks = { ...c.subtasks, items: [...c.subtasks.items, ...added], merge: mode, phase: 'run', note, round: next.round };
+      delete c.subtasks.auto;
+    } else {
+      added = list.map((x) => ({ ...x, state: 'pending' }));
+      c.subtasks = { items: added, merge: mode, phase: 'run', note };
+    }
+    c.subtaskProposal = null;
+    c.awaitingReply = false;
+    this.log(c, 'system',tr('サブタスク {length} 個を動かし始めます（{v}）。それぞれ、このブランチ {branch} から分けた worktree で動かし、終わったものからこのブランチにマージします', { length: list.length, v: Subtasks.describeOrder(added), branch: c.branch }));
+  }
+
+  // サブタスクを動かすエージェントの呼び名（任せる先がなければ親と同じ）
+  delegateName(p, item) {
+    const d = item.delegate ? this.resolveDelegate(item.delegate, p.repoPath, item.model) : null;
+    if (!d) return whoShort(agentOf(p), p.persona);
+    return item.model && !d.persona ? `${d.name}（${item.model}）` : d.name;
   }
 
   // サブタスクの提案に「分けずに進める」と答える
@@ -2013,6 +2101,10 @@ class AgentManager extends EventEmitter {
 
   // サブタスクを始める: 親のブランチから分けた worktree のカードを作って動かす（ボードには出さず、親のカードにまとめて出す）
   startSubtask(p, item) {
+    // 任せるエージェントが決まっていれば、そのエージェント（カスタムエージェントなら CLI・モデル・プロフィール）で動かす
+    const d = item.delegate ? this.resolveDelegate(item.delegate, p.repoPath, item.model) : null;
+    if (item.delegate && !d) this.log(p, 'system', tr('サブタスク「{title}」を任せる「{name}」が見つからないか、使わない設定になっているので、{who} で動かします', { title: item.title, name: item.delegate, who: whoShort(agentOf(p), p.persona) }));
+    const who = d ? { agent: d.agent, model: d.model, persona: d.persona } : { agent: agentOf(p), model: p.model, persona: p.persona };
     const card = {
       id: crypto.randomBytes(4).toString('hex'),
       title: `${p.title} › ${item.title}`,
@@ -2024,9 +2116,9 @@ class AgentManager extends EventEmitter {
       alwaysAllow: [],
       logs: [],
       sessions: [],
-      agent: agentOf(p),
-      ...(p.model ? { model: p.model } : {}),
-      ...(p.persona ? { persona: p.persona } : {}),
+      agent: who.agent,
+      ...(who.model ? { model: who.model } : {}),
+      ...(who.persona ? { persona: who.persona } : {}),
       skill: null,
       flowBase: p.branch,
       subtaskOf: { parent: p.id, key: item.key },
@@ -2036,7 +2128,8 @@ class AgentManager extends EventEmitter {
     this.store.cards.push(card);
     item.cardId = card.id;
     item.state = 'running';
-    this.log(p, 'system',tr('サブタスク「{title}」を始めます', { title: item.title }));
+    if (d) this.log(p, 'system', tr('サブタスク「{title}」を {who} に任せて始めます', { title: item.title, who: this.delegateName(p, item) }));
+    else this.log(p, 'system',tr('サブタスク「{title}」を始めます', { title: item.title }));
     const check = p.subtasks.merge === 'review' || item.manual;
     this.log(card, 'system', check ? tr('「{title}」のサブタスクです。ブランチ {branch} から分けた worktree で動かし、終わったら、確かめてから（「取り込む」を押してから）親のブランチにマージします', { title: p.title, branch: p.branch }) : tr('「{title}」のサブタスクです。ブランチ {branch} から分けた worktree で動かし、終わったら親のブランチにマージします', { title: p.title, branch: p.branch }));
     this.changed(card);
@@ -2814,7 +2907,9 @@ class AgentManager extends EventEmitter {
     const propose = !noPropose && !answering && !inSpecCheck(c) && this.canFollowWithSubtasks(c);
     const body = this.withAttachments(c, notes + (inSpecCheck(c) ? `${message.trim()}\n\n${SPEC_FOLLOW_NOTE}` : message.trim()), atts);
     // 追加指示で続けるときも、もう一度レビュー待ちになるまでの進み具合を報告してもらう（カード・進捗タブの「あと約○分」）
-    this.enqueue(c, this.skillPrompt(c, skill, body), atts, { progressFollow: !isChat(c), subtaskFollow: propose });
+    // 追加の指示でエージェントを指定されたら（「ここは codex-astra でやって」）、その作業を委託してもらう
+    const delegate = !noPropose && !isChat(c) && this.canFollowWithSubtasks(c) && Subtasks.mentionedAgents(message, this.delegateChoices(c.repoPath)).length > 0;
+    this.enqueue(c, this.skillPrompt(c, skill, body), atts, { progressFollow: !isChat(c), subtaskFollow: propose, delegateFollow: delegate });
   }
 
   // 開始前のタスクの添付ファイルを足す・外す（合わせて、最初に作るときと同じ上限まで）
@@ -2966,6 +3061,8 @@ class AgentManager extends EventEmitter {
     else delete c.progressFollow;
     if (opts && opts.subtaskFollow) c.subtaskFollow = true;
     else delete c.subtaskFollow;
+    if (opts && opts.delegateFollow) c.delegateFollow = true;
+    else delete c.delegateFollow;
     c.pendingAttachments = atts && atts.length ? atts : null;
     c.interrupted = null;
     c.awaitingReply = false;
@@ -3900,7 +3997,13 @@ class AgentManager extends EventEmitter {
     delete c.progressFollow;
     const subtaskFollow = !!c.subtaskFollow && !chat && !afterDone && !!chromeCmd.prompt && this.canFollowWithSubtasks(c);
     delete c.subtaskFollow;
-    const followed = subtaskFollow ? Subtasks.withFollowProposeNote(chromeCmd.prompt, { hadSubtasks: !!c.subtasks }) : chromeCmd.prompt;
+    const delegateFollow = !!c.delegateFollow && !chat && !afterDone && !!chromeCmd.prompt && this.canFollowWithSubtasks(c);
+    delete c.delegateFollow;
+    let followed = subtaskFollow ? Subtasks.withFollowProposeNote(chromeCmd.prompt, { hadSubtasks: !!c.subtasks }) : chromeCmd.prompt;
+    if (delegateFollow) {
+      c.delegating = true;
+      followed = Subtasks.withDelegateNote(followed, this.delegateChoices(c.repoPath), { follow: true });
+    }
     const spoken = withReplyLanguage(progressFollow ? withProgressFollowNote(followed, this.requireTodos(c)) : followed);
     let args;
     let rpcKind = null;

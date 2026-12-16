@@ -1781,9 +1781,32 @@ function subtaskApproveHtml(c) {
   if (!subtaskNeedsCheck(c)) return '';
   return tr('<div class="d-actions"><button class="btn primary" data-sact="approve" data-sid="{id}">{v}親のタスクに取り込む</button><small class="muted">差分タブで変更を確かめてから取り込んでください。直してほしいときは、下の欄から追加の指示を送れます。</small></div>', { id: (esc(c.id)), v: (icon('merge')) });
 }
+// サブタスクを任せるエージェントを選ぶ欄（空は親と同じエージェント。使うエージェントと、元の CLI が使う設定のカスタムエージェント）
+function subAgentSelectHtml(x) {
+  const on = enabledAgents();
+  const cur = x.delegate || '';
+  const opts = [`<option value="">${esc(tr('親と同じエージェント'))}</option>`];
+  for (const a of on) opts.push(`<option value="${esc(a)}"${cur === a ? ' selected' : ''}>${esc(agentLabel(a))}${cur === a && x.model ? esc(tr('（{model}）', { model: x.model })) : ''}</option>`);
+  for (const ca of customAgents().filter((ca) => on.includes(ca.agent))) {
+    const ref = `${CUSTOM_PREFIX}${ca.id}`;
+    opts.push(`<option value="${esc(ref)}"${cur === ref ? ' selected' : ''}>${esc(whoLabel(ca.agent, ca))}</option>`);
+  }
+  // 今は選べないもの（消した・使わない設定にした）も、選んだままなら残しておく
+  if (cur && !on.includes(cur) && !customAgents().some((ca) => `${CUSTOM_PREFIX}${ca.id}` === cur && on.includes(ca.agent))) opts.push(`<option value="${esc(cur)}" selected>${esc(cur)}</option>`);
+  return `<select class="sub-agent" title="${esc(tr('このサブタスクを任せるエージェント'))}" data-delegate="${esc(cur)}" data-model="${esc(x.model || '')}">${opts.join('')}</select>`;
+}
+// まだ始めていないサブタスクを任せるエージェントの呼び名（任せる先がなければ空）
+function delegateShort(x) {
+  if (!x || !x.delegate) return '';
+  if (isCustomRef(x.delegate)) {
+    const ca = findCustomAgent(x.delegate);
+    return ca ? ca.name : '';
+  }
+  return x.model ? tr('{name}（{model}）', { name: agentShort(x.delegate), model: x.model }) : agentShort(x.delegate);
+}
 // サブタスクの一覧を編集する欄（提案を直す・開始前に決める）
 function subRowHtml(x, title = new Map(), showAfter = false) {
-  return tr('<div class="sub-row" data-key="{v}" data-after="{v2}" data-issue="{v3}">\n      <div class="sub-row-head"><input class="sub-title" placeholder="サブタスクの名前" value="{v4}" />{v5}<button class="icon" type="button" data-sact="remove" title="このサブタスクを外す">✕</button></div>\n      <textarea class="sub-prompt" rows="3" placeholder="このサブタスクでやること">{v6}</textarea>\n      {v7}\n    </div>', { v: (esc(x.key || '')), v2: (esc(JSON.stringify(x.after || []))), v3: (esc(x.issue ? JSON.stringify(x.issue) : '')), v4: (esc(x.title || '')), v5: (x.issue ? `<span class="muted small">${esc(IssueRef.keyOf(x.issue))}</span>` : ''), v6: (esc(x.prompt || '')), v7: (showAfter && x.after && x.after.length ? tr('<small class="muted">{v} のあとに始めます</small>', { v: quoteNames(x.after.map((a) => esc(title.get(a) || a))) }) : '') });
+  return tr('<div class="sub-row" data-key="{v}" data-after="{v2}" data-issue="{v3}">\n      <div class="sub-row-head"><input class="sub-title" placeholder="サブタスクの名前" value="{v4}" />{v5}<button class="icon" type="button" data-sact="remove" title="このサブタスクを外す">✕</button></div>\n      <textarea class="sub-prompt" rows="3" placeholder="このサブタスクでやること">{v6}</textarea>\n      {v7}\n    </div>', { v: (esc(x.key || '')), v2: (esc(JSON.stringify(x.after || []))), v3: (esc(x.issue ? JSON.stringify(x.issue) : '')), v4: (esc(x.title || '')), v5: (x.issue ? `<span class="muted small">${esc(IssueRef.keyOf(x.issue))}</span>` : '') + subAgentSelectHtml(x), v6: (esc(x.prompt || '')), v7: (showAfter && x.after && x.after.length ? tr('<small class="muted">{v} のあとに始めます</small>', { v: quoteNames(x.after.map((a) => esc(title.get(a) || a))) }) : '') });
 }
 function subEditorHtml(items, { showAfter = false } = {}) {
   const title = new Map(items.map((x) => [x.key, x.title]));
@@ -1801,7 +1824,11 @@ function subRowsFrom(root) {
         /* 読めなければ無し */
       }
       const keep = new Set([...root.querySelectorAll('.sub-row')].map((x) => x.dataset.key).filter(Boolean));
-      return { key: r.dataset.key || `n${i + 1}`, title: r.querySelector('.sub-title').value.trim(), prompt: r.querySelector('.sub-prompt').value.trim(), after: after.filter((a) => keep.has(a)), ...(issue ? { issue } : {}) };
+      const sel = r.querySelector('.sub-agent');
+      const delegate = sel ? sel.value : '';
+      // モデルは、任せる先を変えなかったときだけ引き継ぐ（「claude-opus」の opus など）
+      const model = sel && delegate && delegate === sel.dataset.delegate ? sel.dataset.model : '';
+      return { key: r.dataset.key || `n${i + 1}`, title: r.querySelector('.sub-title').value.trim(), prompt: r.querySelector('.sub-prompt').value.trim(), after: after.filter((a) => keep.has(a)), ...(issue ? { issue } : {}), ...(delegate ? { delegate } : {}), ...(model ? { model } : {}) };
     })
     .filter((x) => x.title || x.prompt);
 }
@@ -1875,7 +1902,7 @@ function subtaskChartHtml(c) {
       const x = byNode.get(n.id);
       if (!x) return {};
       const k = x.cardId && x.state === 'running' ? card(x.cardId) : null;
-      const who = k ? whoShort(agentOf(k), k.persona) : x.agent ? agentShort(x.agent) : '';
+      const who = k ? whoShort(agentOf(k), k.persona) : x.agent ? agentShort(x.agent) : delegateShort(x);
       return { title: x.title, sub: who, tip: [who, k && k.lastMessage ? plainText(k.lastMessage) : ''].filter(Boolean).join('\n') };
     },
   });
