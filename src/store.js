@@ -279,6 +279,7 @@ const DEFAULT_SETTINGS = {
   autoUpdate: false, // 新しい版が出たら、実行中・待機中のタスクがないときに自動で入れ替えて起動し直す
   updatePending: null, // 更新のために終了したときの { from, to, at }（次の起動で、更新できたかを知らせる）
   // ---- エージェント ----
+  skillsOffAgents: [], // スキルを選べないようにするエージェント（ここにないエージェントは、タスク・会話でスキルを選べる）
   enabledAgents: DEFAULT_ENABLED_AGENTS, // 使うエージェント（チェックを付けたものだけ、コマンド・モデルを設定してタスクや会話で選べる）
   defaultAgent: 'claude', // 新しいタスク・会話で最初から選んでおくもの（プロジェクトごと。claude / codex / antigravity / gemini / cursor / opencode / copilot / amp / pi / droid か、このプロジェクトのカスタムエージェント「custom:<ID>」・Pipeline「relay:<ID>」・競争「compete:<ID>」。会話では Pipeline・競争のときは使うエージェントの先頭）
   codexPath: 'codex',

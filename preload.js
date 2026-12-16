@@ -95,7 +95,7 @@ contextBridge.exposeInMainWorld('api', {
   resetColumns: () => call('columns:reset'),
   compareCompetitors: (id) => call('compete:compare', id),
   suggestSkills: (id) => call('card:suggestSkills', { id }),
-  listSkills: () => call('skills:list'),
+  listSkills: (agent) => call('skills:list', agent ? { agent } : undefined),
   readNotifications: (ids) => call('notifications:read', { ids }),
   clearNotifications: (ids) => call('notifications:clear', { ids }),
   actNotification: (id) => call('notifications:act', { id }),
