@@ -77,7 +77,7 @@ contextBridge.exposeInMainWorld('api', {
   dismissInterrupted: (id) => call('card:dismissInterrupted', id),
   markSeen: (id) => call('card:markSeen', id),
   stop: (id) => call('card:stop', id),
-  send: (id, message, skill, attachments) => call('card:send', { id, message, skill, attachments }),
+  send: (id, message, skill, attachments, opts) => call('card:send', { id, message, skill, attachments, ...(opts || {}) }),
   rewind: (id, checkpointId) => call('card:rewind', { id, checkpointId }),
   adoptCompetitor: (id) => call('compete:adopt', id),
   setSubtasks: (id, p) => call('subtasks:set', { ...(p || {}), id }),

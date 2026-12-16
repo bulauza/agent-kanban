@@ -559,6 +559,34 @@ function promptWithSkill(agent, skill, prompt, info) {
 // }
 
 // 担当の呼び名（カスタムエージェントなら「名前（CLI）」）
+// 追加の指示でエージェント（CLI）を替えたときの引き継ぎ文。前の会話は新しいエージェントに引き継げないので、要点だけを短く渡す
+// （変更の中身は貼らずに git のコマンドで示し、やりとりは新しい方から上限まで）
+const SWITCH_HISTORY_LIMIT = 6000;
+function buildSwitchHandoff(c, from) {
+  const chat = isChat(c);
+  const to = whoLabel(agentOf(c), c.persona);
+  const lines = [
+    '## 引き継ぎ',
+    `この${chat ? '会話' : 'タスク'}は、ここまで ${from} が${chat ? '答えていました' : '作業していました'}。ここからは、あなた（${to}）が引き継ぎます。前のエージェントとの会話の中身は引き継がれないので、下のまとめを読んでから、最後の「追加の指示」を進めてください。`,
+  ];
+  if (!chat && c.prompt) lines.push('', '## タスクの指示', truncate(String(c.prompt).trim(), 4000));
+  const hist = Checkpoints.handoffText(c.logs, { max: SWITCH_HISTORY_LIMIT });
+  if (hist) lines.push('', hist.trim());
+  const todos = c.todos && Array.isArray(c.todos.items) ? c.todos.items : [];
+  if (todos.length) {
+    const mark = { completed: '[x]', in_progress: '[~]' };
+    lines.push('', `## 前のエージェントの TODO（[x] 完了・[~] 作業中・[ ] まだ）`, ...todos.map((t) => `- ${mark[t.status] || '[ ]'} ${t.text}`));
+  }
+  if (!chat && !isNoGit(c) && c.worktreePath) {
+    const base = c.baseBranch || 'ベース';
+    lines.push('', '## 作業の場所', `このフォルダ（git worktree・ブランチ ${c.branch || ''}・ベース ${base}）です。ここまでの変更は、\`git log ${base}..HEAD\`・\`git diff ${base}...HEAD\`・\`git status\` で確かめてください（必要なところだけ読めば足ります）。`);
+  } else if (!chat && isNoGit(c)) {
+    lines.push('', '## 作業の場所', 'このフォルダ（git では管理していません）です。ここまでの変更は、フォルダにそのまま残っています。');
+  }
+  lines.push('', '---', '', '## 追加の指示', '');
+  return lines.join('\n');
+}
+
 function whoLabel(agent, persona) {
   return persona && persona.name ? `${persona.name}（${agentLabel(agent)}）` : agentLabel(agent);
 }
@@ -2857,7 +2885,8 @@ class AgentManager extends EventEmitter {
     this.enqueue(c, this.firstPrompt(c), c.attachments);
   }
 
-  send(id, message, skill, files, { noPropose = false } = {}) {
+  // opts.agent / opts.model: この追加の指示から、エージェント（「codex」「custom:<ID>」）・モデルを替える（省けば今のまま）
+  send(id, message, skill, files, { noPropose = false, agent: nextAgent, model: nextModel } = {}) {
     const c = this.must(id);
     this.assertNotRewinding(c);
     if (!message || !message.trim()) throw new Error(tr('追加指示を入力してください'));
@@ -2894,22 +2923,89 @@ class AgentManager extends EventEmitter {
     if (c.conflict && (c.conflict.subtask || c.conflict.join) && c.status !== 'done') return this.sendConflictFollow(c, message.trim(), skill, files);
     if (c.relay && c.relay.waiting) throw new Error(c.conflict ? tr('合流でのコンフリクトを、上の「コンフリクト」の欄から解消してください') : tr('Pipelineの並列の枝が終わるのを待っています。直したいときは、枝のタスクに追加指示を送ってください'));
     if (c.subtasks && c.subtasks.phase === 'run') throw new Error(c.conflict ? tr('サブタスクのマージでのコンフリクトを、上の「コンフリクト」の欄から解消してください') : tr('サブタスクが終わるのを待っています。直したいときは、サブタスクに追加指示を送ってください'));
+    // エージェント・モデルを替える（替えられないときはここでエラーにして、何も変えない）
+    const next = this.planSwitch(c, nextAgent, nextModel);
     const answering = !!c.subtaskProposal || !!c.awaitingReply; // 提案・質問への答え（このときはもう一度提案してもらわない）
     if (c.subtaskProposal) c.subtaskProposal = null; // 提案に文章で答えた: 提案は閉じて、エージェントに任せる
     skill = cleanSkill(skill);
     const parsed = attachments.parseAttachments(files);
     const atts = attachments.saveAttachments(this.attachRoot, c.id, parsed);
     if (c.status === 'done' && !isChat(c)) return this.sendAfterDone(c, message.trim(), skill, atts, parsed);
+    // 引き継ぎ文は、この指示をログに足す前のやりとりから作る
+    const handoff = next ? this.applySwitch(c, next) : '';
     this.log(c, 'user', message.trim(), userLogExtra(skill, atts, parsed));
     // 仕様の確認中の答えには、続けて判断してもらうための一言を添える
     const notes = this.takeShellNotes(c);
     // 同じカードで続けて会話するときも、大きな指示ならサブタスクに分けて進められるようにする（前の回のサブタスクが終わっていれば、新しい回として足す）
     const propose = !noPropose && !answering && !inSpecCheck(c) && this.canFollowWithSubtasks(c);
-    const body = this.withAttachments(c, notes + (inSpecCheck(c) ? `${message.trim()}\n\n${SPEC_FOLLOW_NOTE}` : message.trim()), atts);
+    const body = this.withAttachments(c, handoff + notes + (inSpecCheck(c) ? `${message.trim()}\n\n${SPEC_FOLLOW_NOTE}` : message.trim()), atts);
     // 追加指示で続けるときも、もう一度レビュー待ちになるまでの進み具合を報告してもらう（カード・進捗タブの「あと約○分」）
     // 追加の指示でエージェントを指定されたら（「ここは codex-astra でやって」）、その作業を委託してもらう
     const delegate = !noPropose && !isChat(c) && this.canFollowWithSubtasks(c) && Subtasks.mentionedAgents(message, this.delegateChoices(c.repoPath)).length > 0;
     this.enqueue(c, this.skillPrompt(c, skill, body), atts, { progressFollow: !isChat(c), subtaskFollow: propose, delegateFollow: delegate });
+  }
+
+  /**
+   * 追加の指示でのエージェント・モデルの替え方を決める（まだカードは変えない）
+   * @param {string|undefined} ref 「codex」などの ID か「custom:<ID>」。空なら今のエージェントのまま
+   * @param {string|undefined} model 省けば今のまま（エージェントを替えたときは、そのエージェントの設定のモデル）。空文字なら設定のモデル
+   * @returns {{ agent: string, model: string, persona: object|null }|null} 替えないときは null
+   */
+  planSwitch(c, ref, model) {
+    const r = typeof ref === 'string' ? ref.trim() : '';
+    if (!r && model === undefined) return null;
+    if (c.status === 'done' && !isChat(c)) throw new Error(tr('完了したタスクでは、エージェントを替えられません'));
+    if (c.relay && !c.relay.done) throw new Error(tr('Pipelineの途中では、エージェントを替えられません（工程ごとのエージェントで動きます）'));
+    let agent = agentOf(c);
+    let persona = c.persona || null;
+    let m = c.model || '';
+    if (r) {
+      if (providers.isCustomRef(r)) {
+        const ca = this.customAgent(r, c.repoPath);
+        agent = ca.agent;
+        persona = providers.personaOf(ca);
+        m = ca.model || '';
+      } else {
+        this.assertEnabled(r);
+        if (r !== agent || persona) m = '';
+        agent = r;
+        persona = null;
+      }
+    }
+    if (model !== undefined && model !== null) m = cleanModel(model);
+    const same = agent === agentOf(c) && (persona ? persona.id : '') === (c.persona ? c.persona.id : '') && m === (c.model || '');
+    return same ? null : { agent, model: m, persona };
+  }
+
+  // 決めたエージェント・モデルにカードを替える。CLI が替わるときは新しい会話で始めるので、引き継ぎ文を返す
+  applySwitch(c, next) {
+    const fromAgent = agentOf(c);
+    const from = whoLabel(fromAgent, c.persona);
+    const fromModel = modelOf(c, this.store.settings);
+    const cliChanged = next.agent !== fromAgent;
+    const personaChanged = (next.persona ? next.persona.id : '') !== (c.persona ? c.persona.id : '');
+    // 引き継ぎ文は、替える前の TODO から作る
+    const handoff = cliChanged ? buildSwitchHandoff({ ...c, agent: next.agent, persona: next.persona }, from) : '';
+    c.agent = next.agent;
+    if (next.model) c.model = next.model;
+    else delete c.model;
+    if (next.persona) c.persona = next.persona;
+    else delete c.persona;
+    const toModel = modelOf(c, this.store.settings);
+    const to = `${whoLabel(c.agent, c.persona)}${toModel ? ` / ${toModel}` : ''}`;
+    const was = `${from}${fromModel ? ` / ${fromModel}` : ''}`;
+    if (cliChanged) {
+      // 前の CLI の会話は使えないので、新しい会話で始める（前の会話は c.sessions に残る）
+      c.sessionId = null;
+      c.forkNext = false;
+      delete c.todos;
+      delete c.progressReport;
+      this.log(c, 'system', tr('{from} から {to} に替えて続けます。新しい会話で始め、ここまでのやりとりの要点を引き継ぎます', { from: was, to }));
+      return handoff;
+    }
+    this.log(c, 'system', tr('{from} から {to} に替えて、同じ会話の続きから進めます', { from: was, to }));
+    // 同じ CLI でカスタムエージェントだけ替えたときは、新しいプロフィールを伝える
+    return personaChanged ? `${providers.personaNote(c.persona) || '## あなたのプロフィール\nここからは、特別なプロフィールなしで進めてください。'}\n\n---\n\n` : '';
   }
 
   // 開始前のタスクの添付ファイルを足す・外す（合わせて、最初に作るときと同じ上限まで）

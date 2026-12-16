@@ -1265,6 +1265,8 @@ async function select(id, { subFrom = null } = {}) {
   $('followInput').value = '';
   followAttach.clear();
   state.followSkill = null;
+  state.followAgent = null; // 追加の指示で替えるエージェント・モデルも、開き直したら今のままに戻す
+  state.followModel = null;
   // 質問への回答はチャットの最後に、承認はログの最後に出すので、そのときはそのタブで開く
   const need = hasChatActions(card(id)) ? 'chat' : hasLogActions(card(id)) ? 'log' : null;
   if (need && state.tab !== need) setTab(need);
@@ -3929,8 +3931,85 @@ function waitingAnswer(c) {
 function drawFollowSkill() {
   const c = card(state.selected);
   const can = canSendFollow(c);
-  // 質問への返事として渡すときは、スキルは使わない
-  renderSkillSlot('followSkill', state.followSkill, (v) => ((state.followSkill = v), drawFollowSkill()), { disabled: !can || waitingAnswer(c), agent: c ? agentOf(c) : null });
+  drawFollowAgent(c);
+  // 質問への返事として渡すときは、スキルは使わない。スキルの一覧は、この指示を任せるエージェントのもの
+  renderSkillSlot('followSkill', state.followSkill, (v) => ((state.followSkill = v), drawFollowSkill()), { disabled: !can || waitingAnswer(c), agent: c ? followAgentOf(c) : null });
+}
+
+// ---- 追加の指示で、エージェント・モデルを替える ----
+// state.followAgent: 選んだエージェント（「codex」「custom:<ID>」。null は今のまま） / state.followModel: 入れたモデル（null は今のまま）
+// カードの今のエージェント（カスタムエージェントなら「custom:<ID>」）
+function cardAgentRef(c) {
+  return c.persona && c.persona.id ? `${CUSTOM_PREFIX}${c.persona.id}` : agentOf(c);
+}
+function followAgentRef(c) {
+  return state.followAgent || cardAgentRef(c);
+}
+// この指示を任せるエージェントの CLI
+function followAgentOf(c) {
+  const ref = followAgentRef(c);
+  if (!isCustomRef(ref)) return ref;
+  const ca = findCustomAgent(ref);
+  return ca ? ca.agent : agentOf(c);
+}
+// 追加の指示でエージェントを替えられるか（Pipelineの途中・完了したタスク・質問への返事・バックグラウンド待ちでは替えない）
+function canSwitchFollowAgent(c) {
+  if (!c || !canSendFollow(c) || waitingAnswer(c) || waitingBackground(c)) return false;
+  if (c.status === 'done' && !isChat(c)) return false;
+  if (c.relay && !c.relay.done) return false;
+  return !(c.subtasks && c.subtasks.phase === 'run');
+}
+function drawFollowAgent(c) {
+  const slot = $('followAgent');
+  if (!slot) return;
+  if (!canSwitchFollowAgent(c)) {
+    slot.innerHTML = '';
+    return;
+  }
+  // 選んでいる・入力しているあいだは描き直さない（入力中の文字を消さない）
+  if (slot.contains(document.activeElement) && slot.dataset.card === c.id) return;
+  slot.dataset.card = c.id;
+  const on = enabledAgents();
+  const cur = cardAgentRef(c);
+  const sel = followAgentRef(c);
+  const opt = (v, label) => `<option value="${esc(v)}"${v === sel ? ' selected' : ''}>${esc(v === cur ? tr('{name}（今のまま）', { name: label }) : label)}</option>`;
+  const plain = AGENTS.filter(([a]) => on.includes(a) || a === cur).map(([a, l]) => opt(a, l)).join('');
+  const cas = customAgents().filter((ca) => on.includes(ca.agent) || `${CUSTOM_PREFIX}${ca.id}` === cur);
+  const custom = cas.length ? `<optgroup label="${esc(tr('カスタムエージェント'))}">${cas.map((ca) => opt(`${CUSTOM_PREFIX}${ca.id}`, whoLabel(ca.agent, ca))).join('')}</optgroup>` : '';
+  // 今のカスタムエージェントが消えていても、今のままを選べるようにする
+  const lost = isCustomRef(cur) && !cas.some((ca) => `${CUSTOM_PREFIX}${ca.id}` === cur) ? opt(cur, whoLabel(agentOf(c), c.persona)) : '';
+  const model = state.followModel !== null && state.followModel !== undefined ? state.followModel : sel === cur ? c.model || '' : '';
+  const hint = settingsModel(followAgentOf(c));
+  slot.innerHTML = `<label class="fa-field" title="${esc(tr('この追加の指示から、エージェントを替えられます。替えると、ここまでのやりとりの要点を引き継いで続けます'))}">${icon('bot')}<select id="followAgentSel">${lost}${plain}${custom}</select></label>
+    <input id="followModel" class="fa-model" autocomplete="off" spellcheck="false" value="${esc(model)}" placeholder="${esc(hint ? tr('モデル（空なら {model}）', { model: hint }) : tr('モデル（空なら設定の既定）'))}" title="${esc(tr('この追加の指示から使うモデル'))}" />`;
+  $('followAgentSel').onchange = (e) => {
+    const v = e.target.value;
+    state.followAgent = v === cur ? null : v;
+    // エージェントを替えたら、モデルはそのエージェントのもの（カスタムエージェントなら、そのモデル）にする
+    const ca = isCustomRef(v) ? findCustomAgent(v) : null;
+    state.followModel = v === cur ? null : ca ? ca.model || '' : '';
+    slot.dataset.card = '';
+    drawFollowSkill();
+  };
+  $('followModel').oninput = (e) => {
+    state.followModel = e.target.value;
+  };
+}
+// 送るときに付けるエージェント・モデルの指定（替えないなら空）
+function followSwitchOpts(c) {
+  if (!canSwitchFollowAgent(c)) return {};
+  const out = {};
+  if (state.followAgent && state.followAgent !== cardAgentRef(c)) out.agent = state.followAgent;
+  const m = state.followModel === null || state.followModel === undefined ? null : String(state.followModel).trim();
+  if (out.agent) out.model = m || '';
+  else if (m !== null && m !== (c.model || '')) out.model = m;
+  return out;
+}
+function resetFollowAgent() {
+  state.followAgent = null;
+  state.followModel = null;
+  const slot = $('followAgent');
+  if (slot) slot.dataset.card = '';
 }
 
 // 入力欄で Ctrl/⌘ + Enter を押したら送る（Claude Desktop のように）。
@@ -3957,11 +4036,13 @@ async function sendFollow() {
   const msg = $('followInput').value.trim();
   if (!c || !msg) return;
   const files = followAttach.list();
-  const ok = await run(() => api.send(c.id, msg, waitingAnswer(c) ? null : state.followSkill, files.length ? files : undefined).then(() => true));
+  const sw = followSwitchOpts(c);
+  const ok = await run(() => api.send(c.id, msg, waitingAnswer(c) ? null : state.followSkill, files.length ? files : undefined, Object.keys(sw).length ? sw : undefined).then(() => true));
   if (ok) {
     $('followInput').value = '';
     followAttach.clear();
     state.followSkill = null; // スキルはその1回だけ
+    resetFollowAgent(); // 替えたエージェントは、カードの今のエージェントになる
     drawFollowSkill();
   }
 }
