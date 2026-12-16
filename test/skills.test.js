@@ -50,3 +50,51 @@ test('プロジェクト・自分用・プラグインのスキルを集める',
     else process.env.CLAUDE_CONFIG_DIR = before;
   }
 });
+
+test('エージェントごとに、そのエージェントの置き場所・共通の .agents/skills・Claude Code の置き場所からスキルを集める', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ak-skill-agent-'));
+  const repo = path.join(tmp, 'repo');
+  const home = path.join(tmp, 'home');
+  const cfg = path.join(home, '.claude');
+  skill(path.join(repo, '.claude', 'skills'), 'deploy', 'name: deploy\ndescription: Claude 用');
+  skill(path.join(repo, '.codex', 'skills'), 'deploy', 'name: deploy\ndescription: Codex 用（Codex ではこちらが優先）');
+  skill(path.join(repo, '.agents', 'skills'), 'common', 'name: common\ndescription: どのエージェントでも');
+  skill(path.join(home, '.gemini', 'skills'), 'gem', 'name: gem\ndescription: Gemini の自分用');
+  skill(path.join(cfg, 'skills'), 'notes', 'name: notes\ndescription: Claude の自分用');
+  const codexHome = process.env.CODEX_HOME;
+  delete process.env.CODEX_HOME;
+  try {
+    const codex = Object.fromEntries(listSkills(repo, { configDir: cfg, agent: 'codex' }).map((s) => [s.name, s]));
+    assert.deepStrictEqual(Object.keys(codex).sort(), ['common', 'deploy', 'notes']);
+    assert.strictEqual(codex.deploy.native, 'codex');
+    assert.strictEqual(codex.deploy.rel, '.codex/skills/deploy/SKILL.md');
+    assert.strictEqual(codex.common.native, 'shared');
+    assert.strictEqual(codex.notes.native, 'claude');
+    const gemini = listSkills(repo, { configDir: cfg, agent: 'gemini' }).map((s) => s.name).sort();
+    assert.deepStrictEqual(gemini, ['common', 'deploy', 'gem', 'notes']);
+    // Claude Code（agent なし）には、ほかのエージェントの置き場所のスキルは出さない
+    const claude = Object.fromEntries(listSkills(repo, { configDir: cfg }).map((s) => [s.name, s]));
+    assert.deepStrictEqual(Object.keys(claude).sort(), ['common', 'deploy', 'notes']);
+    assert.strictEqual(claude.deploy.native, 'claude');
+  } finally {
+    if (codexHome !== undefined) process.env.CODEX_HOME = codexHome;
+  }
+});
+
+test('スキルを止めたエージェントと、スキルの渡し方', () => {
+  const { skillsEnabledFor } = require('../src/skills');
+  const { promptWithSkill } = require('../src/agent');
+  assert.strictEqual(skillsEnabledFor({}, 'codex'), true);
+  assert.strictEqual(skillsEnabledFor({ skillsOffAgents: ['codex'] }, 'codex'), false);
+  assert.strictEqual(skillsEnabledFor({ skillsOffAgents: ['codex'] }, 'claude'), true);
+  // Claude Code の置き場所のスキルは /名前、それ以外は SKILL.md の場所を添える
+  assert.strictEqual(promptWithSkill('claude', 'deploy', 'x', { native: 'claude', path: '/a/SKILL.md' }), '/deploy x');
+  assert.match(promptWithSkill('claude', 'common', 'x', { native: 'shared', rel: '.agents/skills/common/SKILL.md' }), /`\.agents\/skills\/common\/SKILL\.md`[\s\S]*\n\nx$/);
+  assert.match(promptWithSkill('codex', 'deploy', 'x', { native: 'claude', rel: '.claude/skills/deploy/SKILL.md' }), /`\.claude\/skills\/deploy\/SKILL\.md` を読み/);
+  assert.match(promptWithSkill('codex', 'notes', 'x', { native: 'claude', path: '/home/u/.claude/skills/notes/SKILL.md' }), /\/home\/u\/\.claude\/skills\/notes\/SKILL\.md/);
+  // 見つからなければ、そのエージェントが読む場所を並べる
+  const fallback = promptWithSkill('gemini', 'tools:lint', 'x');
+  assert.match(fallback, /\.gemini\/skills\/lint\/SKILL\.md/);
+  assert.match(fallback, /\.claude\/skills\/lint\/SKILL\.md/);
+  assert.strictEqual(promptWithSkill('codex', null, 'x'), 'x');
+});

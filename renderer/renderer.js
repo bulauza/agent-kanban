@@ -2256,7 +2256,7 @@ function bindPromptEdit(c) {
   if (!box) return;
   box.innerHTML = tr('<section class="pg-sec">\n      <div class="pg-sec-head"><b>開始する前に編集</b></div>\n      <label class="field"><span>タイトル</span><input id="editTitle" value="{title}" /></label>\n      <div class="field"><span>最初の指示</span><div id="editSkill" class="skill-slot"></div><textarea id="editPrompt" rows="10">{prompt}</textarea><div id="editAttachNow"></div><div id="editAttach" class="attach-bar"></div></div>\n      <button class="btn primary" id="saveEdit">保存</button>\n    </section>\n    <div id="subEditSlot"></div>', { title: (esc(c.title)), prompt: (esc(c.prompt)) });
   let editSkill = c.skill || null;
-  const drawEditSkill = () => renderSkillSlot('editSkill', editSkill, (v) => ((editSkill = v), drawEditSkill()), { disabled: false });
+  const drawEditSkill = () => renderSkillSlot('editSkill', editSkill, (v) => ((editSkill = v), drawEditSkill()), { disabled: false, agent: agentOf(c) });
   drawEditSkill();
   // 付いている添付ファイル（× で外す。保存したときに外れる）と、新しく足す添付ファイル
   // 一覧は保存したあとにホストから届いた内容で描き直す（renderProgress から _sync で呼ぶ）
@@ -3903,7 +3903,7 @@ function drawFollowSkill() {
   const c = card(state.selected);
   const can = canSendFollow(c);
   // 質問への返事として渡すときは、スキルは使わない
-  renderSkillSlot('followSkill', state.followSkill, (v) => ((state.followSkill = v), drawFollowSkill()), { disabled: !can || waitingAnswer(c) });
+  renderSkillSlot('followSkill', state.followSkill, (v) => ((state.followSkill = v), drawFollowSkill()), { disabled: !can || waitingAnswer(c), agent: c ? agentOf(c) : null });
 }
 
 // 入力欄で Ctrl/⌘ + Enter を押したら送る（Claude Desktop のように）。
@@ -4218,12 +4218,13 @@ function newTask(opts = {}) {
         updateModelField('n', v);
       });
       let skill = state.board.settings.defaultSkill || null;
-      const drawSkill = () => renderSkillSlot('nSkill', skill, (v) => ((skill = v), drawSkill()));
+      const drawSkill = () => renderSkillSlot('nSkill', skill, (v) => ((skill = v), drawSkill()), { agent: () => skillAgentOf($('nAgent').value) });
       drawSkill();
+      $('nAgent').addEventListener('change', drawSkill);
       const att = attachField({ box: $('nAttach'), input: $('nPrompt'), drop: $('nPrompt').closest('.field'), initial: opts.attachments });
       const submit = async () => {
         const files = att.list();
-        const id = await runBusy(tr('タスクを作成しています…'), () => api.createCard({ title: $('nTitle').value, prompt: $('nPrompt').value, autoStart: $('nStart').checked, session: readSessionField('n'), skill, agent: $('nAgent').value, model: readModelField('n', $('nAgent').value), fromChat: from ? from.id : undefined, attachments: files.length ? files : undefined, readOnly: $('nReadOnly').checked || undefined, cycleIds: CycleView.readField('n') }));
+        const id = await runBusy(tr('タスクを作成しています…'), () => api.createCard({ title: $('nTitle').value, prompt: $('nPrompt').value, autoStart: $('nStart').checked, session: readSessionField('n'), skill: skillsOnFor(skillAgentOf($('nAgent').value)) ? skill : null, agent: $('nAgent').value, model: readModelField('n', $('nAgent').value), fromChat: from ? from.id : undefined, attachments: files.length ? files : undefined, readOnly: $('nReadOnly').checked || undefined, cycleIds: CycleView.readField('n') }));
         if (id) {
           closeModal();
           opts.onCreated?.(id);
@@ -4313,12 +4314,13 @@ function newChat() {
         updateModelField('c', v);
       });
       let skill = null;
-      const drawSkill = () => renderSkillSlot('cSkill', skill, (v) => ((skill = v), drawSkill()));
+      const drawSkill = () => renderSkillSlot('cSkill', skill, (v) => ((skill = v), drawSkill()), { agent: () => skillAgentOf($('cAgent').value) });
       drawSkill();
+      $('cAgent').addEventListener('change', drawSkill);
       const att = attachField({ box: $('cAttach'), input: $('cMsg'), drop: $('cMsg').closest('.field') });
       const submit = async () => {
         const files = att.list();
-        const id = await runBusy(tr('会話を始めています…'), () => api.createChat({ message: $('cMsg').value, title: $('cTitle').value, session: firstAgentOf($('cAgent').value) === 'claude' ? readSessionField('c') : { mode: 'new' }, skill, agent: $('cAgent').value, model: readModelField('c', $('cAgent').value), attachments: files.length ? files : undefined }));
+        const id = await runBusy(tr('会話を始めています…'), () => api.createChat({ message: $('cMsg').value, title: $('cTitle').value, session: firstAgentOf($('cAgent').value) === 'claude' ? readSessionField('c') : { mode: 'new' }, skill: skillsOnFor(skillAgentOf($('cAgent').value)) ? skill : null, agent: $('cAgent').value, model: readModelField('c', $('cAgent').value), attachments: files.length ? files : undefined }));
         if (id) {
           closeModal();
           selectNew(id);
@@ -4337,16 +4339,34 @@ function newChat() {
 // スキルは1つだけ選べる。選んだスキルは、指示の入力欄の上にラベルで出す
 
 const SKILL_SRC = { project: tr('プロジェクト'), user: tr('自分用'), plugin: tr('プラグイン') };
-let skillCache = null;
-async function getSkills(force) {
-  if (!skillCache || force) skillCache = (await api.listSkills().catch(() => [])) || [];
-  return skillCache;
+// スキルの置き場所が、Claude Code 以外のエージェントのものなら、そのエージェントの名前を添える
+const skillOwnerLabel = (s) => (s.native === 'shared' ? tr('共通') : s.native && s.native !== 'claude' ? agentShort(s.native) : '');
+const skillCache = new Map();
+async function getSkills(force, agent) {
+  const key = agent || '';
+  if (!skillCache.has(key) || force) skillCache.set(key, (await api.listSkills(agent || undefined).catch(() => [])) || []);
+  return skillCache.get(key);
+}
+// スキルを選べるか（設定でそのエージェントのスキルを止めていないか）。agent がなければ選べる
+function skillsOnFor(agent, s = state.board.settings || {}) {
+  return !agent || !(Array.isArray(s.skillsOffAgents) ? s.skillsOffAgents : []).includes(agent);
+}
+// エージェントを選ぶ欄の値から、スキルを渡す相手（Pipelineは最初の工程・カスタムエージェントは元の CLI・競争は決めない）
+function skillAgentOf(v) {
+  if (isCompeteRef(v)) return null;
+  return firstAgentOf(v) || null;
 }
 
 // 入力欄の上のラベル。value はスキル名（なければ null）
+// opts.agent: スキルを渡すエージェント（関数でもよい）。そのエージェントのスキルを止めていれば、選べないことを出す
 function renderSkillSlot(slotId, value, onChange, opts = {}) {
   const el = $(slotId);
   if (!el) return;
+  const agent = typeof opts.agent === 'function' ? opts.agent() : opts.agent || null;
+  if (!skillsOnFor(agent)) {
+    el.innerHTML = `<span class="muted small" title="${esc(tr('「設定」の「使うエージェント」で変えられます'))}">${icon('zap')}${tr('{agent} ではスキルを使わない設定です', { agent: esc(agentShort(agent)) })}</span>`;
+    return;
+  }
   if (opts.disabled) {
     el.innerHTML = value ? `<span class="skill-chip off">${icon('zap')}/${esc(value)}</span>` : '';
     return;
@@ -4356,21 +4376,41 @@ function renderSkillSlot(slotId, value, onChange, opts = {}) {
     : `<button type="button" class="btn small ghost skill-pick">${icon('zap')}${tr('スキルを選ぶ')}</button>`;
   const x = el.querySelector('.chip-x');
   if (x) x.onclick = () => onChange(null);
-  el.querySelector('.skill-pick').onclick = () => openSkillPicker(value, onChange);
+  el.querySelector('.skill-pick').onclick = () => openSkillPicker(value, onChange, agent);
 }
 
-// カードの一覧から1つ選ぶ
-async function openSkillPicker(current, onPick) {
+// スキルを置く場所の説明（そのエージェントが読む場所。agent がなければ Claude Code と共通の場所）
+const OWN_SKILL_DIRS = {
+  codex: ['.codex/skills', '~/.codex/skills'],
+  antigravity: ['.agent/skills', '~/.gemini/antigravity/skills'],
+  gemini: ['.gemini/skills', '~/.gemini/skills'],
+  cursor: ['.cursor/skills', '~/.cursor/skills'],
+  opencode: ['.opencode/skills', '~/.config/opencode/skills'],
+  copilot: ['.github/skills', '~/.copilot/skills'],
+  amp: ['~/.config/amp/skills'],
+  pi: ['.pi/skills', '~/.pi/agent/skills'],
+  droid: ['.factory/skills', '~/.factory/skills'],
+};
+function skillDirsHint(agent) {
+  const dirs = [...((agent && OWN_SKILL_DIRS[agent]) || []), '.agents/skills', '~/.agents/skills', '.claude/skills', '~/.claude/skills'];
+  return dirs.map((d) => `<code>${esc(d)}/&lt;${esc(tr('名前'))}&gt;/SKILL.md</code>`).join(' ');
+}
+
+// カードの一覧から1つ選ぶ。agent: スキルを渡すエージェント（そのエージェントで使えるスキルだけを出す）
+async function openSkillPicker(current, onPick, agent) {
   const box = $('skillPickerBox');
   box.innerHTML = `<div class="muted pad">${tr('スキルを読み込んでいます…')}</div>`;
   $('skillPicker').classList.remove('hidden');
-  const skills = await getSkills(true);
+  const skills = await getSkills(true, agent);
   const close = () => $('skillPicker').classList.add('hidden');
-  const cardHtmlFor = (s) => `
-    <button type="button" class="skill-card ${s.name === current ? 'selected' : ''}" data-skill="${esc(s.name)}">
-      <span class="sk-top"><b class="sk-name">/${esc(s.name)}</b><span class="sk-src src-${s.source}">${SKILL_SRC[s.source] || s.source}</span></span>
+  const cardHtmlFor = (s) => {
+    const owner = skillOwnerLabel(s);
+    return `
+    <button type="button" class="skill-card ${s.name === current ? 'selected' : ''}" data-skill="${esc(s.name)}" title="${esc(s.rel || s.path || '')}">
+      <span class="sk-top"><b class="sk-name">/${esc(s.name)}</b><span class="sk-src src-${s.source}">${SKILL_SRC[s.source] || s.source}${owner ? ` · ${esc(owner)}` : ''}</span></span>
       <span class="sk-desc">${esc(s.description || tr('（説明なし）'))}</span>
     </button>`;
+  };
   const render = (q) => {
     const k = q.trim().toLowerCase();
     const list = k ? skills.filter((s) => (s.name + ' ' + s.description).toLowerCase().includes(k)) : skills;
@@ -4378,12 +4418,17 @@ async function openSkillPicker(current, onPick) {
       `<button type="button" class="skill-card none ${!current ? 'selected' : ''}" data-skill=""><span class="sk-top"><b class="sk-name">${tr('スキルなし')}</b></span><span class="sk-desc">${tr('スキルを使わずに、指示だけで実行します')}</span></button>` +
       (list.map(cardHtmlFor).join('') || `<div class="muted pad">${tr('見つかりません')}</div>`);
   };
+  const how = !agent
+    ? `${tr('1つだけ選べます。選んだスキルは、Claude Code には指示の先頭に ')}<code>${tr('/スキル名')}</code>${tr(' として、ほかのエージェントには SKILL.md の場所を添えて渡します。')}`
+    : agent === 'claude'
+      ? `${tr('1つだけ選べます。Claude Code には指示の先頭に ')}<code>${tr('/スキル名')}</code>${tr(' として渡します（Claude Code の置き場所にないスキルは、SKILL.md の場所を添えて渡します）。')}`
+      : tr('1つだけ選べます。{agent} には、選んだスキルの SKILL.md の場所を添えて、読んで手順に従うように渡します（Claude Code 用のスキルもそのまま使えます）。', { agent: esc(agentShort(agent)) });
   box.innerHTML = `
-    <div class="sk-head"><h2>${tr('スキルを選ぶ')}</h2><button type="button" class="icon" id="skClose">✕</button></div>
-    <p class="muted small">${tr('1つだけ選べます。選んだスキルは、Claude Code には指示の先頭に ')}<code>${tr('/スキル名')}</code>${tr(' として、ほかのエージェントには SKILL.md の場所を添えて渡します。')}</p>
+    <div class="sk-head"><h2>${agent ? tr('スキルを選ぶ（{agent}）', { agent: esc(agentShort(agent)) }) : tr('スキルを選ぶ')}</h2><button type="button" class="icon" id="skClose">✕</button></div>
+    <p class="muted small">${how}</p>
     <input id="skSearch" placeholder="${esc(tr('名前や説明で絞り込む'))}" autocomplete="off" />
     <div class="skill-grid" id="skGrid"></div>
-    ${skills.length ? '' : `<p class="muted small">${tr('使えるスキルが見つかりません。<code>.claude/skills/&lt;名前&gt;/SKILL.md</code>（このリポジトリ）か <code>~/.claude/skills/</code> に置くと、ここに出ます。')}</p>`}`;
+    ${skills.length ? '' : `<p class="muted small">${tr('使えるスキルが見つかりません。次の場所に置くと、ここに出ます: ')}${skillDirsHint(agent)}</p>`}`;
   render('');
   $('skSearch').oninput = (e) => render(e.target.value);
   $('skSearch').focus();
@@ -4623,12 +4668,13 @@ function openIssueModal(prefill = '') {
         updateModelField('n', v);
       });
       let skill = state.board.settings.defaultSkill || null;
-      const drawSkill = () => renderSkillSlot('nSkill', skill, (v) => ((skill = v), drawSkill()));
+      const drawSkill = () => renderSkillSlot('nSkill', skill, (v) => ((skill = v), drawSkill()), { agent: () => skillAgentOf($('nAgent').value) });
       drawSkill();
+      $('nAgent').addEventListener('change', drawSkill);
       const submit = async () => {
         $('nOk').disabled = true;
         $('nOk').textContent = tr('Issue を読み込んでいます…');
-        const ok = await createFromIssues($('nNumbers').value, $('nExtra').value, $('nStart').checked, readSessionField('n'), skill, $('nAgent').value, readModelField('n', $('nAgent').value));
+        const ok = await createFromIssues($('nNumbers').value, $('nExtra').value, $('nStart').checked, readSessionField('n'), skillsOnFor(skillAgentOf($('nAgent').value)) ? skill : null, $('nAgent').value, readModelField('n', $('nAgent').value));
         if (ok) return closeModal();
         $('nOk').disabled = false;
         $('nOk').textContent = tr('Issue からタスクを作成');
@@ -4813,7 +4859,10 @@ function agentConfigHtml(a, s, body) {
   const on = enabledAgents(s).includes(a);
   return `<div class="agent-cfg ${on ? 'on' : ''}" data-agent="${a}">
     <label class="check agent-cfg-head"><input type="checkbox" class="sUse" value="${a}" ${on ? 'checked' : ''} /> ${agentIcon(a)}${tr('<b>{v1}</b> を使う', { v1: esc(agentLabel(a)) })}</label>
-    <div class="agent-cfg-body" ${on ? '' : 'hidden'}>${body}</div></div>`;
+    <div class="agent-cfg-body" ${on ? '' : 'hidden'}>${body}
+      <label class="check"><input type="checkbox" class="sSkillOn" value="${a}" ${skillsOnFor(a, s) ? 'checked' : ''} /> ${tr('タスク・会話でスキルを選べるようにする')}</label>
+      <small class="muted">${a === 'claude' ? tr('Claude Code には「/スキル名」で渡します。') : tr('SKILL.md の場所を添えて、読んで手順に従うように渡します（Claude Code 用のスキルも使えます）。')}${tr('スキルを探す場所: ')}${skillDirsHint(a === 'claude' ? null : a)}</small>
+    </div></div>`;
 }
 
 // ---------------- RC設定（遠隔操作） ----------------
@@ -6063,6 +6112,8 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         ...Object.fromEntries(EXTRA_AGENT_CFG.flatMap(([a, cmd]) => [[`${a}Path`, $(`s_${a}Path`).value.trim() || cmd], [`${a}Model`, $(`s_${a}Model`).value.trim()]])),
         defaultAgent: $('sDefaultAgent').value,
         enabledAgents: on,
+        // スキルを選べないようにしたエージェント（使わないエージェントのチェックも覚えておく）
+        skillsOffAgents: [...document.querySelectorAll('.sSkillOn')].filter((cb) => !cb.checked).map((cb) => cb.value),
         customAgents: cas,
         // 競争の一覧（使わない設定にしたエージェントの選択も覚えておく。また使う設定にしたら戻る）
         competes: comps,

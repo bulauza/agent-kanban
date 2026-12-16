@@ -83,7 +83,9 @@ When ACP cannot be used (Antigravity, Droid, versions without ACP, and Amp or Pi
 - Antigravity denies commands that are not allowed on the spot, because it cannot ask in headless mode. To let it run commands such as tests, list them under `permissions.allow` in `~/.gemini/antigravity-cli/settings.json` (for example `"command(npm test)"`), or choose "Allow everything automatically"
 - For Antigravity, start `agy` once in a terminal and sign in first. Without that, the card shows an authentication error
 - Gemini CLI stopped working for Google AI Pro / Ultra and free personal accounts on June 18, 2026 ([Google's announcement](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/)). It still works with paid API keys and Gemini Code Assist Standard / Enterprise. On a personal account, choose Antigravity CLI
-- When you choose a skill, Claude Code receives it as `/skill-name`, and other agents are told where its SKILL.md is and follow those steps
+- When you choose a skill, Claude Code receives it as `/skill-name`, and other agents are told where its SKILL.md is (the actual path that was found) and follow those steps. Skills written for Claude Code can be used by every agent as is
+- The skill picker lists the skills the selected agent can use. Besides Claude Code's folders (`.claude/skills`, `~/.claude/skills`, plugins), it also reads the shared `.agents/skills` / `~/.agents/skills` and each agent's own folder (for example `.codex/skills` / `~/.codex/skills` for Codex, `.gemini/skills` for Gemini, `.cursor/skills` for Cursor, `.github/skills` / `~/.copilot/skills` for Copilot, `.factory/skills` for Droid). When the same name exists in several places, the agent's own folder wins, then the shared folder, then Claude Code's
+- In Settings → "Agents to use", uncheck "Allow choosing a skill for tasks and conversations" for an agent to hide the skill picker for that agent. Skills are not passed to it even when a follow-up or the default skill has one
 
 ---
 

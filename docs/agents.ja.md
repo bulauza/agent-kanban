@@ -83,7 +83,9 @@ ACP を使えないとき（Antigravity・Droid、ACP に対応していない�
 - Antigravity は、許可されていないコマンドをその場で拒否します（ヘッドレスでは確認を出せないため）。テストなどのコマンドを動かしたいときは、`~/.gemini/antigravity-cli/settings.json` の `permissions.allow` に `"command(npm test)"` のように書くか、「すべて自動で許可」を選びます
 - Antigravity は、最初に一度ターミナルで `agy` を起動してログインしておきます。ログインしていないと、カードに認証のエラーが出ます
 - Gemini CLI は、2026年6月18日で Google AI Pro / Ultra と無料の個人アカウントでは使えなくなりました（[Google の案内](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/)）。有料の API キーや Gemini Code Assist の Standard / Enterprise なら引き続き使えます。個人のアカウントでは Antigravity CLI を選んでください
-- スキルを選ぶと、Claude Code には `/スキル名` で、ほかのエージェントには SKILL.md の場所を伝えて手順に従ってもらいます
+- スキルを選ぶと、Claude Code には `/スキル名` で、ほかのエージェントには SKILL.md の場所（見つかった実際の場所）を伝えて手順に従ってもらいます。Claude Code 用に書いたスキルも、どのエージェントでもそのまま使えます
+- スキルを選ぶ画面には、選んでいるエージェントで使えるスキルが出ます。Claude Code の置き場所（`.claude/skills`・`~/.claude/skills`・プラグイン）に加えて、共通の `.agents/skills`・`~/.agents/skills` と、エージェントごとの置き場所（Codex は `.codex/skills`・`~/.codex/skills`、Gemini は `.gemini/skills`、Cursor は `.cursor/skills`、Copilot は `.github/skills`・`~/.copilot/skills`、Droid は `.factory/skills` など）も読みます。同じ名前があれば、そのエージェントの置き場所 → 共通 → Claude Code の順で優先します
+- 「設定」の「使うエージェント」で、エージェントごとに「タスク・会話でスキルを選べるようにする」を外すと、そのエージェントではスキルを選べなくなります（追加指示や「最初から選んでおくスキル」があっても渡しません）
 
 ---
 

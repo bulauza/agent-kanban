@@ -122,6 +122,19 @@ test('providers: 引数（権限モード・モデル・続き）', () => {
   assert.match(promptWithSkill('codex', 'deploy', 'x'), /SKILL\.md[\s\S]*\n\nx$/);
 });
 
+test('カードのエージェントに合わせてスキルを渡し、設定で止めたエージェントには渡さない', () => {
+  const { repo, store, agents } = setup();
+  fs.mkdirSync(path.join(repo, '.claude', 'skills', 'deploy'), { recursive: true });
+  fs.writeFileSync(path.join(repo, '.claude', 'skills', 'deploy', 'SKILL.md'), '---\nname: deploy\ndescription: 出す\n---\n');
+  const claude = { agent: 'claude', repoPath: repo };
+  const codex = { agent: 'codex', repoPath: repo };
+  assert.strictEqual(agents.skillPrompt(claude, 'deploy', 'x'), '/deploy x');
+  assert.match(agents.skillPrompt(codex, 'deploy', 'x'), /`\.claude\/skills\/deploy\/SKILL\.md` を読み[\s\S]*\n\nx$/);
+  store.settings.skillsOffAgents = ['codex'];
+  assert.strictEqual(agents.skillPrompt(codex, 'deploy', 'x'), 'x');
+  assert.strictEqual(agents.skillPrompt(claude, 'deploy', 'x'), '/deploy x');
+});
+
 test('providers: Gemini の少しずつ届く発言はまとめ、Codex のイベントを共通の形に直す', () => {
   const gp = providers.createParser('gemini');
   assert.deepStrictEqual(gp.onEvent({ type: 'message', role: 'assistant', content: 'a', delta: true }), []);

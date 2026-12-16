@@ -13,7 +13,7 @@ const { buildIssuePrompt } = require('./trackers/prompt');
 const IssueRef = require('../renderer/issue-ref');
 const ghCli = require('./gh');
 const ReviewComments = require('./review-comments');
-const { withSkill } = require('./skills');
+const { withSkill, listSkills, skillsEnabledFor } = require('./skills');
 const providers = require('./providers');
 const { PERMISSION_MODES, cleanPermissionMode } = providers;
 const AgentRpc = require('./agent-rpc');
@@ -528,11 +528,22 @@ function modelOf(c, settings) {
   return (c && c.model) || providers.agentModel(settings, agentOf(c));
 }
 
-// 指示にスキルを付ける。Claude Code は「/スキル名」で呼べるが、ほかのエージェントには SKILL.md の場所を伝えて手順に従ってもらう
-function promptWithSkill(agent, skill, prompt) {
-  if (agent === 'claude' || !skill) return withSkill(skill, prompt);
-  const name = String(skill).replace(/^\//, '').split(':').pop();
-  return `（スキル「${skill}」の手順に従ってください。手順は .claude/skills/${name}/SKILL.md か ~/.claude/skills/${name}/SKILL.md に書かれています）\n\n${prompt}`;
+// 指示にスキルを付ける。
+// Claude Code は、Claude Code の置き場所（.claude/skills・~/.claude/skills・プラグイン）にあるスキルなら「/スキル名」で呼べる。
+// ほかのエージェント（と、Claude Code の置き場所にないスキル）には、SKILL.md の場所を伝えて、読んで手順に従ってもらう。
+// info: listSkills で見つけたそのスキル（{ path, rel?, native }）。見つからなければ、置きそうな場所を並べて伝える
+function promptWithSkill(agent, skill, prompt, info) {
+  if (!skill) return prompt;
+  if ((agent || 'claude') === 'claude' && (!info || info.native === 'claude')) return withSkill(skill, prompt);
+  const name = String(skill).replace(/^\//, '');
+  const where = info
+    ? `\`${info.rel || info.path}\``
+    : (() => {
+        const base = name.split(':').pop();
+        const dirs = require('./skills').skillDirsOf(agent);
+        return [...dirs.project, ...dirs.user].map((d) => `\`${d}/${base}/SKILL.md\``).join(' か ');
+      })();
+  return `（スキル「${name}」を使ってください。始める前に ${where} を読み、そこに書かれた手順に従って進めてください）\n\n${prompt}`;
 }
 
 // ---------- Pipeline（フローチャートの工程ごとに、別のエージェントへ引き継ぐ） ----------
@@ -1552,6 +1563,23 @@ class AgentManager extends EventEmitter {
     return !!c && this.store.repoSettings(c.repoPath).requireTodos === true;
   }
 
+  // カードのエージェントに合わせて、指示にスキルを付ける。
+  // 設定でそのエージェントのスキルを止めていれば付けない。スキルの SKILL.md は、そのエージェントが読む置き場所から探す
+  skillPrompt(c, skill, prompt) {
+    const agent = agentOf(c);
+    if (!skill || !skillsEnabledFor(this.store.settings, agent)) return prompt;
+    const name = String(skill).replace(/^\//, '');
+    let info = null;
+    try {
+      const repo = c.repoPath || this.store.settings.repoPath;
+      const inWsl = !!wsl.parseWslPath(repo || '');
+      info = listSkills(repo, { agent }).find((x) => x.name === name && (!inWsl || x.rel)) || null;
+    } catch {
+      info = null;
+    }
+    return promptWithSkill(agent, name, prompt, info);
+  }
+
   // 最初の指示（スキル・Pipelineの担当の説明を付けたもの）
   firstPrompt(c) {
     // 仕様の確認中は、開発を始める前に内容が足りているかを判断してもらう指示を付ける
@@ -1562,7 +1590,7 @@ class AgentManager extends EventEmitter {
     else if (inSpecCheck(c) && this.canHaveSubtasks(c) && !c.subtasks) body = Subtasks.withProposeNote(body);
     if (c.readOnly) body = withReadOnlyNote(body);
     if (!isChat(c)) body = withProgressNote(body, this.requireTodos(c));
-    const p = promptWithSkill(agentOf(c), c.skill, providers.withPersona(c.persona, inSpecCheck(c) ? withSpecCheck(body) : body));
+    const p = this.skillPrompt(c, c.skill, providers.withPersona(c.persona, inSpecCheck(c) ? withSpecCheck(body) : body));
     return c.relay && !isChat(c) ? buildRelayFirstPrompt(c, p) : p;
   }
 
@@ -2762,7 +2790,7 @@ class AgentManager extends EventEmitter {
       this.log(c, 'user', message.trim(), userLogExtra(skill, atts, parsed));
       const body = this.withAttachments(c, this.takeShellNotes(c) + message.trim(), atts);
       clearTimeout(bgRun.idleTimer);
-      this.writeMessage(bgRun, promptWithSkill(agentOf(c), skill, body), null, attachments.imageBlocks(atts));
+      this.writeMessage(bgRun, this.skillPrompt(c, skill, body), null, attachments.imageBlocks(atts));
       c.bgWaiting = false;
       this.changed(c);
       return;
@@ -2786,7 +2814,7 @@ class AgentManager extends EventEmitter {
     const propose = !noPropose && !answering && !inSpecCheck(c) && this.canFollowWithSubtasks(c);
     const body = this.withAttachments(c, notes + (inSpecCheck(c) ? `${message.trim()}\n\n${SPEC_FOLLOW_NOTE}` : message.trim()), atts);
     // 追加指示で続けるときも、もう一度レビュー待ちになるまでの進み具合を報告してもらう（カード・進捗タブの「あと約○分」）
-    this.enqueue(c, promptWithSkill(agentOf(c), skill, body), atts, { progressFollow: !isChat(c), subtaskFollow: propose });
+    this.enqueue(c, this.skillPrompt(c, skill, body), atts, { progressFollow: !isChat(c), subtaskFollow: propose });
   }
 
   // 開始前のタスクの添付ファイルを足す・外す（合わせて、最初に作るときと同じ上限まで）
@@ -2870,7 +2898,7 @@ class AgentManager extends EventEmitter {
     c.afterDone = true;
     c.afterDoneAt = Date.now();
     const notes = this.takeShellNotes(c);
-    this.enqueue(c, promptWithSkill(agentOf(c), skill, this.withAttachments(c, notes + (first ? buildAfterDonePrompt(c, message) : message), atts)), atts);
+    this.enqueue(c, this.skillPrompt(c, skill, this.withAttachments(c, notes + (first ? buildAfterDonePrompt(c, message) : message), atts)), atts);
   }
 
   /**
@@ -5648,7 +5676,7 @@ class AgentManager extends EventEmitter {
       '上の指示に沿って <<<<<<< / ======= / >>>>>>> を解消し、`git add` してから `git commit --no-edit` でマージを完了してください。終わったら、どう解消したかを短くまとめてください。',
     ].join('\n');
     const body = this.withAttachments(c, `${message}${note}`, atts);
-    this.enqueue(c, promptWithSkill(agentOf(c), cleanSkill(skill), body), atts);
+    this.enqueue(c, this.skillPrompt(c, cleanSkill(skill), body), atts);
     return { agent: true };
   }
 
