@@ -289,6 +289,17 @@ Press "+ New task", choose "Create from a GitHub Issue" in the tabs at the top, 
 ## Resolve conflicts
 When a merge conflicts, you can ask the agent to resolve it or fix it yourself. If the merge target moves on after a PR is created and the PR conflicts, you can resolve it the same way in the app and update the PR.
 
+## Early warning when tasks touch the same files
+When tasks running in parallel, before they are merged, start changing the same file, both cards show something like "auth.js overlaps with #15" and you get a notification (tasks made from an Issue are named by the Issue number, others by their title). If both change the same function, the function is named too: "login() in auth.js overlaps with #15". The check runs every 30 seconds, when an agent finishes, and after a merge. It compares each task's changes since it branched off the base branch, including uncommitted and untracked files. A parent and its subtasks, a Pipeline step and its branches, and competing tasks are expected to overlap, so they are not reported.
+
+Open the card and choose in the Chat tab:
+
+- **Make one wait**: make "This task" or the other one wait until the other is merged. If it is running, it is stopped; once the other task is merged or finished (or discarded), it continues automatically (if the other task was merged into the base branch, the agent is told to merge that in first). "Stop waiting and continue" continues right away. Sending a follow-up also stops the wait.
+- **Merge one first**: opens the "Merge…" dialog for the task you pick. Disabled while that task is running.
+- **Keep going**: hides this overlap. You are told again if more files start to overlap.
+
+Catching up with the base branch after a merge is handled by the "commits behind" notice and the "Catch up" buttons; this warning is the earlier step, while the tasks are still in progress.
+
 ## Talk to an agent without a task (💬 Conversation)
 Press "💬 Conversation" at the top to start a conversation not tied to a task (questions about this repository, lookups, advice, and so on). You can choose which of your agents to talk to. Conversations do not appear in board columns; open the list from the "💬 Conversation" button (the number on the button is the number of conversations, and a yellow count appears when any are waiting for your reply). Choose a conversation to open it in a modal at the center of the screen, and continue in the box below.
 
@@ -410,6 +421,17 @@ A task created from an Issue automatically changes the **Status in GitHub Projec
 - gh needs the **project scope**. Press "Add the Projects scope" under the same "Issue sync" to add it in the browser (or run `gh auth refresh -h github.com -s project` in a terminal)
 - You can also turn this off with "Update Issue status automatically" in Settings
 
+## See what happened while you were away
+
+Open "While you were away" from the menu at the top left to see, on one screen, what happened since you last looked at the app, in the order it needs your attention. It covers every repository open in the tabs.
+
+- At the top is a one-line summary such as "Since you last looked: 3 done, 2 waiting for you, 1 stuck on CI", with a count for each group
+- The order is **Waiting for you** (questions, permission requests, spec questions, subtask proposals → reviews) → **Stuck on CI** → **Stopped with errors** (errors, conflicts, interruptions) → **Done** → **Running**. Items that happened since you last looked are marked "New"
+- Click an item to open that task (if it belongs to another repository, the tab switches first)
+- "Mark as seen" makes the next summary count from now
+
+When you come back after 10 minutes or more away from the app (including when it starts), a banner with the same one-line summary and "View summary" appears above the board if anything new happened. The last-seen time is remembered separately on the computer and on the phone.
+
 ## Notifications (🔔 at the top right)
 
 Events such as waiting for approval, questions, waiting for an answer, waiting for review, failures, and completions collect in the bell at the top right (desktop notifications also appear). The bell shows the unread count, and pressing a notification opens that task's detail panel. "Mark all read" and "Clear all" are available too. Completions, failures, and items waiting for you can also be posted to Slack ([integrations.md](integrations.md#slack)).
@@ -465,7 +487,7 @@ When a task enters "Done", if there are **tasks with similar work** among earlie
   - Log: the agent's remarks and tool calls and results stream in real time
   - Images: click an image in Chat or Log to enlarge it, and use the button at its top right ("Download" when enlarged) to save it to a file
   - worktree: the state of the worktree. It shows the flow from base → commits → uncommitted (in progress), a list of touched files (most recently edited first, with change bars), how many commits the base branch has moved since, and the list of worktrees running in parallel in the same repository (updated automatically while running)
-  - Diff: changes from the base branch, shown GitHub-style as a file tree (folders) plus per-file diffs with line numbers. Hover over a line and press "+" to write a comment. Comments collect as drafts (you can edit and delete them), and "Send to agent" at the top sends them together as a follow-up instruction, with the file name, line number, and line attached. While the agent is working you can only write them; you can send when follow-up instructions can be sent. Drafts disappear when the app closes
+  - Diff: changes from the base branch, shown GitHub-style as a file tree (folders) plus per-file diffs with line numbers. Like a PR, the diff starts at the merge-base with the base branch, so changes brought in by merging or rebasing onto the base branch partway through do not show up. Hover over a line and press "+" to write a comment. Comments collect as drafts (you can edit and delete them), and "Send to agent" at the top sends them together as a follow-up instruction, with the file name, line number, and line attached. While the agent is working you can only write them; you can send when follow-up instructions can be sent. Drafts disappear when the app closes. Switch the box to "Ask" to ask "why was this done this way?" without changing any code (this works while the agent is working, too). The answer appears under the line; if it doesn't convince you, "Fix it" turns the question into a fix comment that carries the question and answer along
   - Guided tour (Diff tab): "Create guided tour" asks the agent to reorder the diff into the order it is best read in (what the change is for, then how it is used, then UI, settings, tests and docs) and to add a one- or two-line explanation to each file. While the tour is on, the left side lists the files as numbered steps with their explanations, the files are shown in that order with the explanation under each header, and "← Previous" / "Next →" step through them one file at a time. "Guided tour" switches between the tour order and the usual folder tree. If the diff changes after the tour was made, the tour says so and "Recreate" makes a new one. The tour is kept on the card
   - Risk markers: in a diff waiting for review, places to look at carefully are found from file paths and changed lines (high: authentication, payments, data deletion, DB migrations, secrets; medium: config files, public API shape changes such as removed or rewritten exports and routes, and large diffs of 800+ lines). The card shows e.g. "Risk: High (DB migration)" (hover for reasons and files), and the Diff tab lists the files per reason at the top (click to jump to the diff) and marks them in the file tree and file headers. Tests and docs are not judged by their contents, and lock files are skipped. The rules are fixed patterns, so some risky changes may not be caught
   - Instruction: the first instruction (editable before starting)

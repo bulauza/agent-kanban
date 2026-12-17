@@ -109,6 +109,7 @@ function send(socket, obj) {
 // クライアントからホストへ転送してよいチャンネル（遠隔のボード操作）
 const PROXY_CHANNELS = new Set([
   'board:get',
+  'away:summary',
   'env:check',
   'wsl:distros',
   // repo:choose / repo:chooseParent はホストの画面にダイアログが出て、操作側からは閉じられないので転送しない。
@@ -129,6 +130,8 @@ const PROXY_CHANNELS = new Set([
   'shared:approveScripts',
   'flaky:list',
   'flaky:dismiss',
+  'models:routing',
+  'models:detect',
   'flow:generate',
   'columns:convert',
   'columns:save',
@@ -200,6 +203,8 @@ const PROXY_CHANNELS = new Set([
   'sessions:delete',
   'card:logs',
   'card:diff',
+  'card:askDiff',
+  'card:deleteDiffQuestion',
   'card:worktree',
   'worktrees:usage',
   'worktrees:cleanup',
@@ -209,6 +214,7 @@ const PROXY_CHANNELS = new Set([
   'card:visualCompare',
   'card:diffTour',
   'card:visualCompareResult',
+  'card:agentVerifyResult',
   'card:recap',
   'card:recapResult',
   'visualCompare:login',
@@ -221,6 +227,9 @@ const PROXY_CHANNELS = new Set([
   'card:discard',
   'card:complete',
   'base:catchUp',
+  'overlap:wait',
+  'overlap:release',
+  'overlap:continue',
   'conflict:resolve',
   'conflict:complete',
   'conflict:abort',

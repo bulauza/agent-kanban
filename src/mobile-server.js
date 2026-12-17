@@ -36,6 +36,7 @@ const MAX_DEVICE_NAME = 64;
 // スマホから使ってよいチャンネル（remote.js の PROXY_CHANNELS の一部。設定やフォルダ操作は出さない）
 const MOBILE_CHANNELS = new Set([
   'board:get',
+  'away:summary',
   'repo:switchTab',
   'card:create',
   'card:update',
@@ -618,6 +619,7 @@ class MobileServer extends EventEmitter {
     if (p === '/manifest.webmanifest') return path.join(this.staticRoot, 'manifest.webmanifest');
     if (p === '/i18n.js') return path.join(this.rendererRoot, 'i18n.js');
     if (p === '/board-columns.js') return path.join(this.rendererRoot, 'board-columns.js');
+    if (p === '/away-model.js') return path.join(this.rendererRoot, 'away-model.js');
     if (p.startsWith('/assets/')) return safeJoin(path.join(this.staticRoot, 'assets'), p.slice('/assets/'.length));
     // ターミナルの画面（xterm.js は node_modules から、決まったファイルだけ返す）
     if (p === '/terminal.html') return path.join(this.staticRoot, 'terminal.html');

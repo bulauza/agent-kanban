@@ -12,6 +12,7 @@ const scheduleArg = (a, b) => (a && typeof a === 'object' ? a : { ...(b || {}), 
 
 contextBridge.exposeInMainWorld('api', {
   getBoard: () => call('board:get'),
+  awaySummary: (since) => call('away:summary', { since }),
   appInfo: () => call('app:info'),
   // 表示言語はマシンごとの設定。同期で読むのは、画面のスクリプトが言葉を決める前に必要なため
   language: ipcRenderer.sendSync('app:language'),
@@ -43,6 +44,9 @@ contextBridge.exposeInMainWorld('api', {
   // 不安定なテスト（CI のチェック）の一覧／一覧から外す
   flakyChecks: () => call('flaky:list'),
   dismissFlakyCheck: (name) => call('flaky:dismiss', name),
+  // タスクに合わせてモデルを選ぶ: モデルの段階と記録のまとめ／段階を今すぐ判定し直す（agent を省くと使うエージェントすべて）
+  modelRouting: () => call('models:routing'),
+  detectModelTiers: (agent) => call('models:detect', { agent: agent || '' }),
   saveShared: () => call('shared:save'),
   revertShared: (keys) => call('shared:revert', { keys }),
   approveSharedScripts: () => call('shared:approveScripts'),
@@ -131,6 +135,8 @@ contextBridge.exposeInMainWorld('api', {
   deleteSessions: (ids) => call('sessions:delete', { ids }),
   logs: (id) => call('card:logs', id),
   diff: (id) => call('card:diff', id),
+  askDiff: (id, input) => call('card:askDiff', { ...(input || {}), id }),
+  deleteDiffQuestion: (id, qid) => call('card:deleteDiffQuestion', { id, qid }),
   diffTour: (id) => call('card:diffTour', id),
   worktree: (id) => call('card:worktree', id),
   // 古い worktree の片付け: 一覧と大きさ（node_modules を含む）／選んだものをまとめて消す
@@ -140,6 +146,7 @@ contextBridge.exposeInMainWorld('api', {
   runScript: (id, kind) => call('card:runScript', { id, kind }),
   visualCompare: (id) => call('card:visualCompare', id),
   visualCompareResult: (id) => call('card:visualCompareResult', id),
+  agentVerifyResult: (id) => call('card:agentVerifyResult', id),
   visualCompareLogin: () => call('visualCompare:login'),
   visualCompareSetPassword: (password) => call('visualCompare:setPassword', { password }),
   // タスクの振り返り（GIF・スライド）
@@ -156,6 +163,9 @@ contextBridge.exposeInMainWorld('api', {
   discard: (id) => call('card:discard', id),
   complete: (id) => call('card:complete', id),
   catchUpBase: (id, mode) => call('base:catchUp', { id, mode }),
+  waitForOverlap: (id, withId) => call('overlap:wait', { id, withId }),
+  releaseOverlapHold: (id) => call('overlap:release', id),
+  continueOverlap: (id, withId) => call('overlap:continue', { id, withId }),
   resolveConflict: (id, mode) => call('conflict:resolve', { id, mode }),
   completeConflict: (id) => call('conflict:complete', id),
   abortConflict: (id) => call('conflict:abort', id),
