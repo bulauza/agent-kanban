@@ -80,6 +80,7 @@ if (!app.requestSingleInstanceLock({ mode: appMode })) {
 
 const { Store, languageForBoardFile, assertLanguage } = require('./src/store');
 const I18n = require('./renderer/i18n');
+const Budget = require('./renderer/budget');
 const { tr } = I18n;
 const { AgentManager } = require('./src/agent');
 const { PermissionServer } = require('./src/permission-server');
@@ -148,6 +149,7 @@ let remoteHost = null;
 let mobileServer = null; // スマホ用のサーバー（src/mobile-server.js）
 let mobileTunnel = null; // 外からスマホ用のサーバーへつなぐ Cloudflare Tunnel
 let mobilePair = null; // 画面に出したペアリングコード（{ code, expiresAt }）。QR に入れる URL を作るため
+let visualCompare = null; // 変更の前と後の画面を並べて比べる（src/visual-compare.js）
 let secretStore = null; // OS の安全な保存先に置く秘密（連携のトークン・名前付きトンネルのトークン）
 let remoteClient = null;
 let sshTunnel = null;
@@ -224,7 +226,7 @@ function guardPreviewWebviews(contents) {
   contents.on('did-attach-webview', (_e, guest) => {
     // パスワードを覚えて入れる（パスワードはメインプロセスの中だけで扱い、画面にはサイトとユーザー名だけを知らせる）
     if (browserPasswords) {
-      const watch = BrowserPasswordsLib.attach(guest, { store: browserPasswords, offer: (o) => send('browser:passwordOffer', o) });
+      const watch = BrowserPasswordsLib.attach(guest, { store: browserPasswords, offer: (o) => send('browser:passwordOffer', o), credentialFor: (url) => (visualCompare ? visualCompare.credentialForUrl(url) : null) });
       previewGuests.set(guest.id, watch);
       guest.once('destroyed', () => previewGuests.delete(guest.id));
     }
@@ -907,6 +909,34 @@ app.whenReady().then(async () => {
   agents.setPermissionEndpoint(permServer.port, permServer.token);
 
   agents.on('changed', notifyBoard);
+  // 変更の前と後の画面を並べて比べる（プロジェクトの設定で ON にしたときだけ、レビュー待ちになったら撮る）
+  {
+    const { nativeImage } = require('electron');
+    const { VisualCompare } = require('./src/visual-compare');
+    const { capturePages } = require('./src/page-capture');
+    visualCompare = new VisualCompare({
+      agents,
+      store,
+      secrets: secretStore,
+      dir: path.join(userData, 'visual-compare'),
+      capture: (o) => capturePages({ BrowserWindow, ...o }),
+      decode: (png) => {
+        const img = nativeImage.createFromBuffer(png);
+        const { width, height } = img.getSize();
+        return { width, height, data: img.toBitmap() };
+      },
+      encode: ({ width, height, data }) => nativeImage.createFromBitmap(data, { width, height }).toPNG(),
+    });
+    let vcTimer = null;
+    agents.on('changed', () => {
+      if (vcTimer) return;
+      vcTimer = setTimeout(() => {
+        vcTimer = null;
+        visualCompare.onChanged();
+      }, 200);
+    });
+    visualCompare.onChanged(); // 起動したときの状態を覚える（すでにレビュー待ちのものは撮らない）
+  }
   terminals = new TerminalManager({ which: resolveCommand, parseWslPath: wsl.parseWslPath, wslExe: wsl.wslExe() });
   // 出力は、この画面と、このマシンにつないでいる操作側（遠隔）と、許可していればスマホへ送る
   const terminalEvent = (channel, payload) => {
@@ -1504,7 +1534,9 @@ app.whenReady().then(async () => {
     return { branches, current, hasOrigin };
   });
   handle('settings:update', (patch) => {
-    const allowed = ['portStart', 'portCount', 'baseBranch', 'permissionMode', 'allowedTools', 'model', 'claudePath', 'maxParallel', 'defaultSkill', 'integration', 'issueProvider', 'issueComments', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'suggestSkillsOnDone', 'deleteSessionsOnMerge', 'specCheck', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'setupScript', 'teardownScript', 'runScript', 'defaultAgent', 'codexPath', 'codexModel', 'antigravityPath', 'antigravityModel', 'geminiPath', 'geminiModel', 'cursorPath', 'cursorModel', 'opencodePath', 'opencodeModel', 'copilotPath', 'copilotModel', 'ampPath', 'ampModel', 'piPath', 'piModel', 'droidPath', 'droidModel', 'relaySteps', 'relayFlow', 'relayFlows', 'relayFlowId', 'competeAgents', 'competeCustomAgents', 'competes', 'customAgents', 'orchestration', 'enabledAgents', 'skillsOffAgents', 'weeklyResetDay', 'weeklyResetTime', 'cycleView', 'progressScene'];
+    const allowed = ['portStart', 'portCount', 'baseBranch', 'permissionMode', 'allowedTools', 'model', 'claudePath', 'maxParallel', 'defaultSkill', 'integration', 'issueProvider', 'issueComments', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'suggestSkillsOnDone', 'deleteSessionsOnMerge', 'specCheck', 'learnNotes', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'setupScript', 'teardownScript', 'runScript', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'defaultAgent', 'codexPath', 'codexModel', 'antigravityPath', 'antigravityModel', 'geminiPath', 'geminiModel', 'cursorPath', 'cursorModel', 'opencodePath', 'opencodeModel', 'copilotPath', 'copilotModel', 'ampPath', 'ampModel', 'piPath', 'piModel', 'droidPath', 'droidModel', 'relaySteps', 'relayFlow', 'relayFlows', 'relayFlowId', 'competeAgents', 'competeCustomAgents', 'competes', 'customAgents', 'orchestration', 'enabledAgents', 'skillsOffAgents', 'budgetUsd', 'budgetMinutes', 'weeklyResetDay', 'weeklyResetTime', 'cycleView', 'progressScene'];
+    if (patch && 'budgetUsd' in patch) patch = { ...patch, budgetUsd: Budget.cleanUsd(patch.budgetUsd) };
+    if (patch && 'budgetMinutes' in patch) patch = { ...patch, budgetMinutes: Budget.cleanMinutes(patch.budgetMinutes) };
     if (patch && 'branchNamingRule' in patch) patch = { ...patch, branchNamingRule: String(patch.branchNamingRule || '').trim() };
     for (const k of ['commitTemplate', 'commitRule', 'prTemplate', 'prRule']) if (patch && k in patch) patch = { ...patch, [k]: String(patch[k] || '').replace(/\r\n/g, '\n').trim().slice(0, 20000) };
     for (const k of ['setupScript', 'teardownScript', 'runScript']) if (patch && k in patch) patch = { ...patch, [k]: cleanScript(patch[k]) };
@@ -1515,9 +1547,12 @@ app.whenReady().then(async () => {
     if (patch && 'suggestSkillsOnDone' in patch) patch = { ...patch, suggestSkillsOnDone: !!patch.suggestSkillsOnDone };
     if (patch && 'deleteSessionsOnMerge' in patch) patch = { ...patch, deleteSessionsOnMerge: !!patch.deleteSessionsOnMerge };
     if (patch && 'specCheck' in patch) patch = { ...patch, specCheck: !!patch.specCheck };
+    if (patch && 'learnNotes' in patch) patch = { ...patch, learnNotes: !!patch.learnNotes };
     if (patch && 'requireTodos' in patch) patch = { ...patch, requireTodos: !!patch.requireTodos };
     if (patch && 'ciAutoFix' in patch) patch = { ...patch, ciAutoFix: !!patch.ciAutoFix };
     if (patch && 'reviewAutoFix' in patch) patch = { ...patch, reviewAutoFix: !!patch.reviewAutoFix };
+    if (patch && 'visualCompare' in patch) patch = { ...patch, visualCompare: !!patch.visualCompare };
+    for (const [k, max] of [['visualComparePages', 2000], ['visualCompareLoginPath', 500], ['visualCompareUsername', 500]]) if (patch && k in patch) patch = { ...patch, [k]: require('./src/store').cleanVisualText(patch[k], max) };
     if (patch && 'sprintBranch' in patch) patch = { ...patch, sprintBranch: !!patch.sprintBranch };
     if (patch && 'weeklyResetDay' in patch) patch = { ...patch, weeklyResetDay: /^[0-6]$/.test(String(patch.weeklyResetDay)) ? String(patch.weeklyResetDay) : '' };
     if (patch && 'weeklyResetTime' in patch) patch = { ...patch, weeklyResetTime: /^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.weeklyResetTime)) ? String(patch.weeklyResetTime) : '00:00' };
@@ -1718,6 +1753,9 @@ app.whenReady().then(async () => {
   handle('card:resume', (id) => agents.resume(id));
   handle('card:resumeAll', () => agents.resumeAll(store.settings.repoPath));
   handle('card:dismissInterrupted', (id) => agents.dismissInterrupted(id));
+  handle('card:setBudget', ({ id, usd, minutes }) => agents.setBudget(id, { usd, minutes }));
+  handle('card:continueBudget', ({ id, usd }) => agents.continueOverBudget(id, { usd }));
+  handle('card:dismissBudget', (id) => agents.dismissBudgetHold(id));
   handle('card:markSeen', (id) => agents.markSeen(id));
   handle('card:stop', (id) => agents.stop(id));
   handle('card:send', ({ id, message, skill, attachments, agent, model }) => agents.send(id, message, skill, attachments, { agent, model }));
@@ -1727,6 +1765,8 @@ app.whenReady().then(async () => {
   handle('subtasks:set', ({ id, items, merge }) => agents.setSubtasks(id, { items, merge }));
   handle('subtasks:accept', ({ id, items, merge, createIssues }) => agents.acceptSubtasks(id, { items, merge, createIssues: !!createIssues }));
   handle('subtasks:decline', (id) => agents.declineSubtasks(id));
+  // 「学んだこと」の提案を承認して .worktree-kanban/notes.md に足す（approve: false なら見送る）
+  handle('learnings:settle', ({ id, ids, approve, texts }) => agents.settleLearnings(id, ids, { approve: approve !== false, texts: texts && typeof texts === 'object' ? texts : {} }));
   handle('subtasks:approve', (id) => agents.approveSubtask(id));
   // サブタスクだけ開始する・状態をドラッグ&ドロップで変える・残りを自動で進める。ボードのカードの列を変える
   handle('subtasks:startOne', ({ id, key }) => agents.startSubtaskOnly(id, key));
@@ -1811,6 +1851,11 @@ app.whenReady().then(async () => {
   handle('worktrees:usage', (opts = {}) => agents.worktreeUsage({ staleDays: opts.staleDays }));
   handle('worktrees:cleanup', ({ paths, staleDays } = {}) => agents.cleanupWorktrees(paths, { staleDays }));
   handle('card:scripts', (id) => agents.scriptState(id));
+  // 画面の比較: 撮り直す・結果（画像は data URL）・ログインのパスワード（今のプロジェクト。画面には有無だけを返す）
+  handle('card:visualCompare', (id) => visualCompare.start(id));
+  handle('card:visualCompareResult', (id) => visualCompare.images(id));
+  handle('visualCompare:login', () => visualCompare.loginState(store.settings.repoPath));
+  handle('visualCompare:setPassword', ({ password } = {}) => visualCompare.setPassword(store.settings.repoPath, String(password || '').slice(0, 1000)));
   handle('card:runScript', ({ id, kind }) => agents.startScriptNow(id, kind));
   handle('card:stopScript', (id) => agents.stopScriptNow(id));
   handle('card:merge', async ({ id, target, createNew, keep, push }) => {
@@ -1820,6 +1865,14 @@ app.whenReady().then(async () => {
     store.save();
     return agents.merge(id, { target, createNew, keep, push });
   });
+  // マージの順番待ち: base に追いつく → テスト（セットアップ・実行のスクリプト）→ マージ を1つずつ進める
+  handle('card:queueMerge', async ({ id, target, keep, push }) => {
+    const card = store.card(id);
+    store.setRepoSettingsByUser((card && card.repoPath) || store.settings.repoPath, { pushAfterMerge: !!push });
+    store.save();
+    return agents.queueMerge(id, { target, keep, push });
+  });
+  handle('card:unqueueMerge', (id) => agents.unqueueMerge(id));
   handle('card:pr', ({ id, base, title, body, keep }) => agents.createPullRequest(id, { base, title, body, keep }));
   // PR のタイトルと本文の下書き（PR テンプレートとドキュメントのルールに従う）
   handle('card:prDraft', ({ id, base } = {}) => agents.prDraft(id, { base }));
@@ -2102,6 +2155,8 @@ function setupUpdater(userData) {
 }
 
 app.on('window-all-closed', () => {
+  // 常駐モードには画面が無い。画面の比較で撮るための見えないウィンドウを閉じただけで終わらないように
+  if (HEADLESS) return;
   if (process.platform !== 'darwin') app.quit();
 });
 

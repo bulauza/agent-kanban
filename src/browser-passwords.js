@@ -246,10 +246,11 @@ function fillScript(cred) {
 /**
  * 内蔵ブラウザの <webview>（guest）にパスワードの見張りを付ける
  * @param {Electron.WebContents} guest
- * @param {{ store: BrowserPasswords, offer: (o: { webContentsId: number, site: string, username: string, kind: string }) => void }} p
+ * @param {{ store: BrowserPasswords, offer: (o: { webContentsId: number, site: string, username: string, kind: string }) => void, credentialFor?: (url: string) => object|null }} p
+ *   credentialFor: プロジェクトの設定で決めたログイン（画面の比較の設定。src/visual-compare.js）。あれば覚えたものより先に使う
  * @returns {{ pending: () => object|null, clear: () => void }}
  */
-function attach(guest, { store, offer }) {
+function attach(guest, { store, offer, credentialFor = null }) {
   let pending = null; // 保存するかを聞いているログイン（パスワードはここにだけ置く）
   const inject = () => {
     try {
@@ -266,7 +267,7 @@ function attach(guest, { store, offer }) {
     const site = siteKey(guest.getURL());
     if (!site || siteKey(msg.url) !== site) return;
     if (msg.kind === 'fill') {
-      const cred = store.credentialFor(site);
+      const cred = (credentialFor && credentialFor(guest.getURL())) || store.credentialFor(site);
       if (!cred || siteKey(guest.getURL()) !== site) return;
       try {
         guest.executeJavaScriptInIsolatedWorld(WORLD_ID, [{ code: fillScript(cred) }]).catch(() => {});

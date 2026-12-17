@@ -1,4 +1,4 @@
-/* global api, icon, agentIcon, NOTIF_ICON, AppView, tr, I18n, CycleView, CycleModel, TerminalView, BrowserView, BoardColumns, ColumnsEditor */
+/* global api, icon, agentIcon, NOTIF_ICON, Budget, AppView, tr, I18n, CycleView, CycleModel, TerminalView, BrowserView, BoardColumns, ColumnsEditor */
 // 言語の土台（i18n.js）が先に tr を置く。まだ無いときは原文のまま返す
 if (typeof tr !== 'function') {
   var tr = (key, vars) => (vars ? String(key ?? '').replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : key);
@@ -652,6 +652,7 @@ function cardHtml(c) {
       ${c.readOnly ? tr('<div class="card-skill-row"><span class="readonly-chip" title="ソースを変更しないタスク: worktree を作らず、ファイルを書き換えるツールを止めて動かします。確かめたら「完了にする」で完了にします">{v}ソース変更なし</span></div>', { v: (icon('lock')) }) : ''}
       ${c.skill ? tr('<div class="card-skill-row"><span class="skill-chip small" title="最初の指示で使うスキル">{v}/{skill}</span></div>', { v: (icon('zap')), skill: (esc(c.skill)) }) : ''}
       ${c.error && c.status === 'failed' ? `<div class="card-err">${icon('alert')}<span>${esc(c.error)}</span></div>` : ''}
+      ${c.mergeQueueError && !c.mergeQueue && (c.status === 'review' || c.status === 'failed') ? `<div class="card-err" title="${esc(c.mergeQueueError)}">${icon('alert')}<span>${esc(tr('マージキューから外れました: {reason}', { reason: c.mergeQueueError.split('\n')[0] }))}</span></div>` : ''}
       ${showCardSprite(c) ? spriteCanvasHtml(c, 'mini') : ''}
       ${cardEtaHtml(c)}
       ${cardTestsHtml(c)}
@@ -660,6 +661,7 @@ function cardHtml(c) {
       ${isSpecPending(c) ? tr('<div class="card-msg card-spec">{v}内容が詰まっていないので、開発を開始できません。開いて質問に答えてください</div>', { v: (icon('note')) }) : ''}
       ${hasSubtaskProposal(c) ? tr('<div class="card-msg card-spec">{v}サブタスクに分けて進めることを提案しています。開いて、サブタスクでやるかを選んでください</div>', { v: (icon('branch')) }) : ''}
       ${subtasksRunning(c) ? `<div class="card-msg card-sub${subNeedsYou(c) ? ' card-act' : ''}">${icon('branch')}<span>${esc(subPhaseText(c))}</span></div>` : ''}
+      ${c.budgetHold ? `<div class="card-msg card-act">${icon('pause')}<span>${esc(tr('予算の上限で止めました。開いて、続けるかを選んでください'))}</span></div>` : ''}
       ${isInterrupted(c) ? tr('<div class="int-quick"><button class="btn small primary" data-resume="{id}" title="中断したところから続けます">{v}再開</button></div>', { id: (c.id), v: (icon('play')) }) : ''}
       ${canCompleteNoGit(c) ? tr('<div class="int-quick"><button class="btn small primary" data-complete="{id}" title="{COMPLETE_TITLE}">{v}完了にする</button></div>', { id: (c.id), COMPLETE_TITLE, v: (icon('check')) }) : ''}
       ${questionCompactHtml(c)}
@@ -732,6 +734,26 @@ function spriteCanvasHtml(c, kind) {
   return `<canvas class="agent-sprite ${kind}" data-sprite="${kind}" data-id="${esc(c.id)}" aria-hidden="true"></canvas>`;
 }
 
+// マージキュー（マージの順番待ち）: 同じリポジトリのキューで何番目か（1から）
+function mergeQueuePos(c) {
+  if (!c || !c.mergeQueue) return 0;
+  const list = state.board.cards.filter((x) => x.mergeQueue && x.repoPath === c.repoPath).sort((a, b) => a.mergeQueue.at - b.mergeQueue.at);
+  return list.indexOf(c) + 1;
+}
+function mergeQueueText(c) {
+  const q = c.mergeQueue;
+  if (!q) return '';
+  if (q.state !== 'running') return tr('マージキュー {n} 番目', { n: mergeQueuePos(c) });
+  if (q.step === 'setup') return tr('マージキュー: テスト中（セットアップ）');
+  if (q.step === 'run') return tr('マージキュー: テスト中（実行スクリプト）');
+  if (q.step === 'merge') return tr('マージキュー: マージ中');
+  return tr('マージキュー: {target} に追いついています', { target: q.target });
+}
+function mergeQueueChipHtml(c) {
+  if (!c.mergeQueue) return '';
+  return `<span class="orch-chip mqueue${c.mergeQueue.state === 'running' ? ' active' : ''}" title="${esc(tr('順番が来たら {target} に追いついて、テスト（セットアップ・実行のスクリプト）が通ったらマージします', { target: c.mergeQueue.target }))}">${icon('merge')}${esc(mergeQueueText(c))}</span>`;
+}
+
 // カードに出すエージェント・Pipeline・競争の印
 function orchChipsHtml(c) {
   const chips = [];
@@ -752,6 +774,7 @@ function orchChipsHtml(c) {
   }
   const sub = subtaskChipHtml(c);
   if (sub) chips.push(sub);
+  if (c.mergeQueue) chips.push(mergeQueueChipHtml(c));
   return (chips.length ? `<div class="card-skill-row">${chips.join('')}</div>` : '') + (c.relay && !isChat(c) ? relayBarHtml(c) : '') + (c.subtasks && !isChat(c) ? subtaskBarHtml(c) : '');
 }
 function competitors(c) {
@@ -1270,6 +1293,65 @@ async function answer(cardId, reqId, decision, message) {
 }
 
 // ---- アプリの終了で中断されたタスク ----
+// ---------------- 予算（金額・時間）の上限（renderer/budget.js） ----------------
+
+function budgetLimitsOf(c) {
+  return Budget.limitsOf(c, state.board.settings);
+}
+
+const usdText = (v) => `$${(Number(v) || 0).toFixed(2)}`;
+
+// 進捗タブの「予算」の行（会話には出さない）
+function budgetRowHtml(c) {
+  if (isChat(c)) return '';
+  const l = budgetLimitsOf(c);
+  const fromProject = (f, on) => (on && f === 'project' ? ` <span class="muted small">${esc(tr('（プロジェクトの設定）'))}</span>` : '');
+  const usd = l.usd ? `${usdText(c.costUsd)} / ${usdText(l.usd)}` : tr('金額の上限なし');
+  const ran = durText(Budget.runMsOf(c)) || tr('1分未満');
+  const mins = l.minutes ? `${ran} / ${tr('{m}分', { m: l.minutes })}` : tr('時間の目安なし');
+  return `<dt>${esc(tr('予算'))}</dt><dd>${esc(usd)}${fromProject(l.usdFrom, l.usd)} · ${esc(mins)}${fromProject(l.minutesFrom, l.minutes)} <button class="btn small ghost" data-act="editBudget">${esc(tr('変更'))}</button></dd>`;
+}
+
+// 金額の上限で止めたときの表示（チャットの最後）
+function budgetBoxHtml(c) {
+  const h = c.budgetHold;
+  if (!h || isChat(c)) return '';
+  const l = budgetLimitsOf(c);
+  const spent = Number(c.costUsd) || 0;
+  const over = l.usd > 0 && spent >= l.usd;
+  const value = over ? Budget.suggestRaise(spent, l.usd) : l.usd;
+  const note = h.pending ? tr('次の作業（Pipeline の次の工程・追加指示など）は、まだ始めていません。') : h.stopped ? tr('エージェントを作業の途中で止めました。') : '';
+  return `<div class="int-box budget-box">
+    <b>${icon('pause')}${esc(tr('予算の上限に届いたので止めました'))}</b>
+    <p class="small">${esc(tr('このタスクの金額: {spent}（上限 {limit}）', { spent: usdText(spent), limit: l.usd ? usdText(l.usd) : tr('なし') }))} ${esc(note)}</p>
+    <p class="small">${esc(tr('新しい上限を入れて「上限を変えて続ける」を押すと、止めたところから続けます。0 にすると上限なしです。'))}</p>
+    <div class="cf-actions"><label class="budget-raise">${esc(tr('新しい上限'))} $<input id="budgetRaise" type="number" min="0" step="0.5" value="${esc(value || 0)}" /></label><button class="btn primary" data-act="continueBudget">${icon('play')}${esc(tr('上限を変えて続ける'))}</button><button class="btn ghost" data-act="dismissBudget" title="${esc(tr('続けずに、この表示だけ消します（上限に届いたままなら、次に動かすときにまた止めます）'))}">${esc(tr('止めたままにする'))}</button></div>
+  </div>`;
+}
+
+// タスクごとの上限を変えるダイアログ
+function openBudgetDialog(c) {
+  const s = state.board.settings;
+  const own = (k) => (c[k] === undefined || c[k] === null ? '' : String(c[k]));
+  const proj = tr('プロジェクトの設定: 金額 {usd}・時間 {min}', { usd: Budget.cleanUsd(s.budgetUsd) ? usdText(s.budgetUsd) : tr('上限なし'), min: Budget.cleanMinutes(s.budgetMinutes) ? tr('{m}分', { m: Budget.cleanMinutes(s.budgetMinutes) }) : tr('目安なし') });
+  openModal(
+    `<h2>${esc(tr('予算の上限'))}</h2>
+     <p class="muted small">${esc(tr('空欄にすると、プロジェクトの設定に従います。0 にすると、このタスクだけ上限なしにします。'))}<br />${esc(proj)}</p>
+     <label class="field"><span>${esc(tr('金額の上限（USD）。このタスクの金額が届いたら、エージェントを止めて確認します'))}</span><input id="bUsd" type="number" min="0" step="0.5" value="${esc(own('budgetUsd'))}" placeholder="${esc(tr('プロジェクトの設定'))}" /></label>
+     <label class="field"><span>${esc(tr('時間の目安（分）。このタスクが動いた時間の合計が超えたら知らせます（止めません）'))}</span><input id="bMin" type="number" min="0" step="1" value="${esc(own('budgetMinutes'))}" placeholder="${esc(tr('プロジェクトの設定'))}" /></label>
+     <div class="modal-actions"><button class="btn ghost" id="bCancel">${esc(tr('キャンセル'))}</button><button class="btn primary" id="bOk">${esc(tr('保存'))}</button></div>`,
+    () => {
+      $('bUsd').focus();
+      $('bCancel').onclick = closeModal;
+      $('bOk').onclick = () => {
+        const val = (id) => ($(id).value.trim() === '' ? null : Number($(id).value));
+        closeModal();
+        run(() => api.setBudget(c.id, { usd: val('bUsd'), minutes: val('bMin') }));
+      };
+    },
+  );
+}
+
 function interruptedBoxHtml(c) {
   const it = c.interrupted;
   const how = it.kind === 'queued' ? tr('待機中だった指示を、そのままもう一度渡して始めます。') : c.sessionId ? tr('同じ会話の続きとして、中断したところから作業を続けてもらいます。') : tr('最後に渡した指示で、もう一度始めます。');
@@ -1367,6 +1449,10 @@ function updateTabsFor(c) {
   // 「サブタスク」タブは、サブタスクがあるタスクにだけ出す
   const subs = hasSubtasks(c);
   $('subtasksTab').classList.toggle('hidden', !subs);
+  // 「画面」タブは、画面の比較を ON にしたプロジェクトか、前に撮った結果があるタスクにだけ出す
+  const vc = CompareView.visible(c, state.board.settings) && !hide.includes('worktree');
+  $('compareTab').classList.toggle('hidden', !vc);
+  if (!vc && state.tab === 'compare') setTab('chat');
   if (!subs && state.tab === 'subtasks') setTab('progress');
   if (subs && state.subTabFor === c.id) {
     state.subTabFor = null;
@@ -2318,6 +2404,7 @@ function progressHtml(c) {
   if (!isChat(c) || c.persona) rows.push(tr('<dt>エージェント</dt><dd>{v}{v2}</dd>', { v: (personaIcon(c.persona, agentOf(c))), v2: (esc(whoLabel(agentOf(c), c.persona))) }));
   const cost = hasSubtasks(c) ? subTotalCost(c) : c.costUsd;
   if (cost) rows.push(tr('<dt>コスト</dt><dd>${v}{v2}</dd>', { v: (cost.toFixed(3)), v2: (hasSubtasks(c) ? tr(' <span class="muted small">サブタスクを含む</span>') : '') }));
+  rows.push(budgetRowHtml(c));
   const parts = [`<section class="pg-sec"><dl class="d-meta pg-summary">${rows.join('')}</dl></section>`];
   if (s !== 'todo') parts.push(`<section class="pg-sec pg-stage">${spriteCanvasHtml(c, 'stage')}</section>`);
   if (!isChat(c)) parts.push(etaProgressHtml(c));
@@ -2574,7 +2661,7 @@ function startTitleEdit(id) {
 function renderDetailHead() {
   const c = card(state.selected);
   if (!c) return closeDetailOrBack();
-  const sig = JSON.stringify([c.conflict, c.conflictResolved, c.status, c.title, c.error, c.branch, c.worktreePath, c.costUsd, c.permissions, c.alwaysAllow, c.mergedInto, c.pushedTo, c.prUrl, c.prBase, c.prState, c.prMergeable, c.prChecks, c.ciFix, c.testReport && [c.testReport.script, c.testReport.ci].map((r) => r && [r.at, r.passed, r.failed, r.failedTests, r.newFailed]), c.testFix, c.prReview, c.reviewFix, state.board.settings.integration, c.sessionId, c.forkNext, c.sessions, c.questions, c.awaitingReply, c.specState, c.specQuestions, c.interrupted, c.agent, c.relay, c.compete, competitors(c).map((x) => [x.id, x.status, x.branch]), relayKidsSig(c), c.subtasks, c.subtaskProposal, c.subtaskOf, subKidsSig(c), c.cycleIds, state.board.cycles]);
+  const sig = JSON.stringify([c.conflict, c.conflictResolved, c.status, c.title, c.error, c.branch, c.worktreePath, c.costUsd, c.permissions, c.alwaysAllow, c.mergedInto, c.pushedTo, c.prUrl, c.prBase, c.prState, c.prMergeable, c.prChecks, c.ciFix, c.testReport && [c.testReport.script, c.testReport.ci].map((r) => r && [r.at, r.passed, r.failed, r.failedTests, r.newFailed]), c.testFix, c.prReview, c.reviewFix, state.board.settings.integration, c.sessionId, c.forkNext, c.sessions, c.questions, c.awaitingReply, c.specState, c.specQuestions, c.interrupted, c.agent, c.relay, c.compete, competitors(c).map((x) => [x.id, x.status, x.branch]), relayKidsSig(c), c.subtasks, c.subtaskProposal, c.subtaskOf, subKidsSig(c), c.cycleIds, state.board.cycles, c.mergeQueue, c.mergeQueueError, mergeQueuePos(c)]);
   if (sig === state.headSig) return;
   state.headSig = sig;
   const s = c.status;
@@ -2591,7 +2678,9 @@ function renderDetailHead() {
     (s === 'running' || s === 'queued') && tr('<button class="btn" data-act="stop">{v}停止</button>', { v: (icon('stop')) }),
     (s === 'review' || s === 'failed') && isNoGit(c) &&
       tr('<button class="btn primary" data-act="complete" title="{COMPLETE_TITLE}">{v}完了にする</button>', { COMPLETE_TITLE, v: (icon('check')) }),
-    (s === 'review' || s === 'failed') && c.worktreePath && !isSubtaskChild(c) && !subtasksBlockMerge(c) &&
+    c.mergeQueue && `<span class="orch-chip mqueue${c.mergeQueue.state === 'running' ? ' active' : ''}">${icon('merge')}${esc(mergeQueueText(c))}</span>`,
+    c.mergeQueue && !(c.mergeQueue.state === 'running' && c.mergeQueue.step === 'merge') && tr('<button class="btn" data-act="unqueueMerge">キューから外す</button>'),
+    (s === 'review' || s === 'failed') && c.worktreePath && !c.mergeQueue && !isSubtaskChild(c) && !subtasksBlockMerge(c) &&
       (state.board.settings.integration === 'pr'
         ? `<button class="btn primary" data-act="pr">${icon('pr')}${c.prUrl ? prTr(c, tr('PR を更新…')) : prTr(c, tr('PR を作成…'))}</button>`
         : tr('<button class="btn primary" data-act="merge">{v}マージ…</button>', { v: (icon('merge')) })),
@@ -2690,6 +2779,12 @@ $('detailBody').addEventListener('keydown', (e) => {
   if (c) sendReplyAnswer(form, c);
 });
 function logActionClick(e) {
+  const ln = e.target.closest('[data-lnact]');
+  if (ln) {
+    const c = card(state.selected);
+    if (c) learningsAction(c, ln);
+    return;
+  }
   const fx = e.target.closest('[data-fixact]');
   if (fx) {
     const c = card(state.selected);
@@ -2778,9 +2873,21 @@ async function detailAction(e) {
   if (act === 'start') runBusy(tr('タスクを開始しています…'), () => api.start(c.id));
   if (act === 'resume') runBusy(tr('再開しています…'), () => api.resume(c.id), tr('再開しました'));
   if (act === 'dismissInterrupted') run(() => api.dismissInterrupted(c.id));
+  if (act === 'editBudget') openBudgetDialog(c);
+  if (act === 'continueBudget') {
+    const v = $('budgetRaise') ? $('budgetRaise').value.trim() : '';
+    runBusy(tr('続けています…'), () => api.continueBudget(c.id, v === '' ? {} : { usd: Number(v) }), tr('上限を変えて続けました'));
+  }
+  if (act === 'dismissBudget') run(() => api.dismissBudget(c.id));
   if (act === 'stop') runBusy(tr('停止しています…'), () => api.stop(c.id));
   if (act === 'open') run(() => api.open(c.id));
   if (act === 'merge') openMerge(c);
+  if (act === 'unqueueMerge') {
+    const running = c.mergeQueue && c.mergeQueue.state === 'running';
+    if (running && !confirm(tr('マージキューで処理しているところです。動いているテストを止めて、キューから外しますか？'))) return;
+    run(() => api.unqueueMerge(c.id));
+    return;
+  }
   if (act === 'complete') {
     await completeNoGit(c);
     return;
@@ -2943,6 +3050,7 @@ function chatActionsHtml(c) {
   const spec = isSpecPending(c);
   const parts = [
     isInterrupted(c) ? interruptedBoxHtml(c) : c.error ? `<div class="d-error">${esc(c.error)}</div>` : '',
+    budgetBoxHtml(c),
     conflictBoxHtml(c),
     subtaskConflictHtml(c),
     subtaskApproveHtml(c),
@@ -2958,6 +3066,7 @@ function chatActionsHtml(c) {
     backgroundBoxHtml(c),
     completeBoxHtml(c),
     fixTaskBoxHtml(c),
+    learningsBoxHtml(c),
   ];
   return parts.join('');
 }
@@ -3015,6 +3124,26 @@ function madeFixTask(c) {
   const since = Math.max((c.fixTaskProposal && c.fixTaskProposal.at) || 0, c.afterDoneAt || 0);
   return state.board.cards.filter((x) => x.fromChat === c.id && x.createdAt >= since).sort((a, b) => b.createdAt - a.createdAt)[0] || null;
 }
+// 「学んだこと」の提案（承認すると .worktree-kanban/notes.md に足して、次からのタスクに渡す）
+const pendingLearnings = (c) => ((c && c.learnings) || []).filter((x) => x.state === 'pending');
+function learningsBoxHtml(c) {
+  const items = pendingLearnings(c);
+  if (!items.length) return '';
+  const rows = items.map((x) => tr('<div class="ln-item" data-lid="{id}"><textarea class="ln-text" rows="2" maxlength="300">{text}</textarea><div class="cf-actions"><button class="btn small primary" data-lnact="add" data-lid="{id}">承認して足す</button><button class="btn small ghost" data-lnact="skip" data-lid="{id}">見送る</button></div></div>', { id: esc(x.id), text: esc(x.text) })).join('');
+  return tr('<div class="d-fix d-learn"><b>{v}このリポジトリで学んだこと（{n} 件の提案）</b><small>{who} が、次からのタスクで同じところでつまずかないように書き残しました。承認すると {file} に足し、次からのタスクの最初の指示に添えて渡します。文は直してから承認できます。</small>{rows}{all}</div>', { v: icon('bulb'), n: items.length, who: esc(agentShort(agentOf(c))), file: '<code>.worktree-kanban/notes.md</code>', rows, all: items.length > 1 ? tr('<div class="cf-actions"><button class="btn small" data-lnact="addAll">すべて承認して足す</button></div>') : '' });
+}
+async function learningsAction(c, btn) {
+  if (btn.disabled) return;
+  const act = btn.dataset.lnact;
+  const box = btn.closest('.d-learn');
+  const texts = {};
+  for (const el of box ? box.querySelectorAll('.ln-item') : []) texts[el.dataset.lid] = el.querySelector('.ln-text').value;
+  const ids = act === 'addAll' ? pendingLearnings(c).map((x) => x.id) : [btn.dataset.lid];
+  btn.disabled = true;
+  const r = await run(() => api.settleLearnings(c.id, { ids, approve: act !== 'skip', texts }));
+  btn.disabled = false;
+  if (r && act !== 'skip') toast(r.added && r.added.length ? tr('{file} に足しました', { file: '.worktree-kanban/notes.md' }) : tr('同じことがもうメモにあったので、足しませんでした'), 'ok');
+}
 function fixTaskDraft(c) {
   const p = c.fixTaskProposal;
   return {
@@ -3056,7 +3185,7 @@ function chatPending(c) {
   return !!(c && ((c.questions || []).length || isSpecPending(c) || hasSubtaskProposal(c) || (c.awaitingReply && (c.status === 'review' || c.status === 'failed'))));
 }
 function hasChatActions(c) {
-  return !!(c && (chatPending(c) || isInterrupted(c) || conflictBoxHtml(c) || subtaskConflictHtml(c) || subtaskNeedsCheck(c)));
+  return !!(c && (chatPending(c) || isInterrupted(c) || budgetBoxHtml(c) || conflictBoxHtml(c) || subtaskConflictHtml(c) || subtaskNeedsCheck(c) || pendingLearnings(c).length));
 }
 // 中身が変わったときだけ描き直す（選びかけのラジオや入力中の文字を消さない）
 function drawLogActions(c, force) {
@@ -3826,6 +3955,8 @@ async function renderDetailBody() {
     await renderDiff(c);
   } else if (state.tab === 'worktree') {
     await renderWorktree(c);
+  } else if (state.tab === 'compare') {
+    await CompareView.render(c, body);
   } else if (state.tab === 'browser') {
     BrowserView.show(true);
     BrowserView.render(c);
@@ -4114,6 +4245,7 @@ onSendKey($('followInput'), sendFollow);
 
 // 詳細の「ブラウザ」タブ（内蔵ブラウザとデザインモード）
 BrowserView.init({ api, icon, esc, toast, run, card, canSendFollow, viewingHost, newTask: (o) => newTask(o), openModal, closeModal });
+CompareView.init({ api, icon, esc, run, settings: () => state.board.settings || {} });
 
 // ---------------- モーダル ----------------
 
@@ -5009,7 +5141,7 @@ async function openMerge(c) {
      ${info.hasOrigin ? '' : `<p class="muted small">${tr('このリポジトリには origin がないので、ローカルのブランチにだけマージします。')}</p>`}
      <label class="check"><input type="checkbox" id="mKeep" />${tr(' マージ後もタスクを続ける（worktree とブランチを残す）')}</label>
      <p class="muted small" id="mHint"></p>
-     <div class="modal-actions"><button class="btn ghost" id="mCancel">${tr('キャンセル')}</button><button class="btn primary" id="mOk">${tr('マージ')}</button></div>`,
+     <div class="modal-actions"><button class="btn ghost" id="mCancel">${tr('キャンセル')}</button><button class="btn" id="mQueue" title="${esc(tr('順番が来たら、マージ先に追いつく → テスト（セットアップ・実行のスクリプト）→ マージ を自動で進めます'))}">${tr('マージキューに入れる')}</button><button class="btn primary" id="mOk">${tr('マージ')}</button></div>`,
     () => {
       const update = () => {
         const isNew = $('mTarget').value === '__new__';
@@ -5020,6 +5152,8 @@ async function openMerge(c) {
         $('mHint').textContent = pushText + ($('mKeep').checked
           ? tr('マージしたあとも、このタスクはレビュー列に残ります。')
           : tr('マージしたあと、worktree とブランチ {branch} を削除して「完了」にします。', { branch: c.branch }));
+        $('mQueue').disabled = isNew;
+        $('mQueue').title = isNew ? tr('新しいブランチへのマージは、キューに入れられません') : tr('順番が来たら、マージ先に追いつく → テスト（セットアップ・実行のスクリプト）→ マージ を自動で進めます');
         if (isNew) $('mNew').focus();
       };
       $('mTarget').onchange = update;
@@ -5028,6 +5162,18 @@ async function openMerge(c) {
       $('mNew').oninput = update;
       update();
       $('mCancel').onclick = closeModal;
+      $('mQueue').onclick = async () => {
+        if ($('mTarget').value === '__new__') return;
+        const target = $('mTarget').value;
+        $('mQueue').disabled = true;
+        const res = await run(() => api.queueMerge(c.id, { target, keep: $('mKeep').checked, push: $('mPush').checked }));
+        if (!res) {
+          $('mQueue').disabled = false;
+          return;
+        }
+        closeModal();
+        toast(tr('マージキューに入れました（{n} 番目）', { n: res.position }), 'ok');
+      };
       $('mOk').onclick = async () => {
         const isNew = $('mTarget').value === '__new__';
         const target = isNew ? $('mNew').value.trim() : $('mTarget').value;
@@ -5719,6 +5865,21 @@ function renderSettingsView() {
         <label class="field">${tr('<span>タスクのポートを探し始める番号</span>')}<input id="sPortStart" type="number" min="1024" max="65535" value="${esc(s.portStart || 20000)}" /></label>
         <label class="field">${tr('<span>1つのタスクに割り当てるポートの数</span>')}<input id="sPortCount" type="number" min="1" max="100" value="${esc(s.portCount || 10)}" /></label>
       </div>
+      <div class="field vc-settings">
+        <label class="check"><input type="checkbox" id="sVisualCompare" ${s.visualCompare === true ? 'checked' : ''} /> ${tr('変更の前と後の画面を並べて比べる（タスクがレビュー待ちになったら撮る）')}</label>
+        <small>${tr('ベースブランチとタスクの worktree の両方で実行スクリプトを動かし（それぞれ別のポート）、下のページを内蔵ブラウザで撮って、詳細の「画面」タブに並べます。違うところは赤く塗ります。実行スクリプトが PORT のポートで開発サーバーを立ち上げる必要があります。')}</small>
+        <div id="sVcBox" class="vc-settings-box" ${s.visualCompare === true ? '' : 'hidden'}>
+          <label class="field">${tr('<span>撮るページ（1行に1つのパス。最大10）</span>')}
+            <textarea id="sVcPages" class="mono" rows="3" spellcheck="false" placeholder="/\n/settings">${esc(s.visualComparePages || '/')}</textarea></label>
+          <div class="row">
+            <label class="field">${tr('<span>ログインのページ（空ならログインしない）</span>')}<input id="sVcLoginPath" class="mono" spellcheck="false" placeholder="/login" value="${esc(s.visualCompareLoginPath || '')}" /></label>
+            <label class="field">${tr('<span>アカウント</span>')}<input id="sVcUser" spellcheck="false" autocomplete="off" value="${esc(s.visualCompareUsername || '')}" /></label>
+            <label class="field">${tr('<span>パスワード</span>')}<input id="sVcPassword" type="password" autocomplete="new-password" value="" /></label>
+          </div>
+          <div class="vc-pw-row"><small id="sVcPwState" class="muted"></small> <button class="btn small ghost" type="button" id="sVcPwClear" hidden>${tr('パスワードを消す')}</button></div>
+          <small>${tr('アカウントとパスワードは、画面を撮る前のログインと、内蔵ブラウザでこのプロジェクトの開発サーバーを開いたときの自動ログインに使います。パスワードは OS の安全な保存先の鍵で暗号化して、この PC にだけ保存します（チームで共有するファイルには入れません）。')}</small>
+        </div>
+      </div>
       <small class="muted s-note">${tr('スクリプトは macOS・Linux・WSL では sh / bash で動き、途中の行が失敗するとそこで止まります。Windows では各行を && でつないで cmd で動かします。環境変数 WORKTREE_KANBAN_ROOT（リポジトリ）、WORKTREE_KANBAN_WORKTREE、WORKTREE_KANBAN_BRANCH、WORKTREE_KANBAN_BASE_BRANCH、WORKTREE_KANBAN_TASK_ID が使えます。WORKTREE_KANBAN_PORT と PORT にはタスクごとに分けたポートが入り、そこから連続する10個を使えます（並列で動かしてもぶつかりません）。')}</small>
       <small class="muted s-note">${tr('ポートの数を変えたときは、そこから連続する、設定した数のポートを使えます（WORKTREE_KANBAN_PORT_COUNT にも入ります）。')}</small>`,
     issue: `<label class="field"><span>${tr('使う課題管理サービス')}</span>
@@ -5755,9 +5916,15 @@ function renderSettingsView() {
       <small class="muted s-note">${I18n.forHost(tr('切っていても、カードの「直してもらう」から頼めます。取り込むのは、解決していない行コメント・レビューの本文・会話欄のコメント（bot のものも含む）です。'), s.codeHost)}</small>
       <label class="check"><input type="checkbox" id="sSpecCheck" ${s.specCheck !== false ? 'checked' : ''} /> ${tr('新しいタスクの内容が詰まっていなければ、開発を始める前にエージェントと対話して仕様を詰める')}</label>
       <small class="muted s-note">${tr('仕様を詰めるときに、分けたほうがよい大きなタスクなら、エージェントがサブタスクに分けることを提案します（「サブタスクでやる」と答えたら分けます）。開始前のタスクには、進捗タブから手動でサブタスクを足せます（足したあとは「サブタスク」タブで見られます）。')}</small>
+      <label class="check"><input type="checkbox" id="sLearnNotes" ${s.learnNotes !== false ? 'checked' : ''} /> ${tr('タスクが完了・差し戻されたときに、このリポジトリでのはまりどころをエージェントに書き残してもらう')}</label>
+      <small class="muted s-note">${tr('提案はタスクのチャットの最後に出ます。承認したものだけを .worktree-kanban/notes.md に足し、次からのタスクの最初の指示に添えて渡します（コミットすると、チームで同じメモを使えます）。提案を書いてもらう分だけ、少しトークンを使います。')}</small>
       <label class="check"><input type="checkbox" id="sRequireTodos" ${s.requireTodos === true ? 'checked' : ''} /> ${tr('エージェントに、作業を始めるときに必ず TODO リストを作ってもらう')}</label>
       <small class="muted s-note">${tr('オンにすると、小さな作業や追加指示でも TODO リストを作ってもらい、カードと進捗タブの「レビュー待ちまでの見込み」を TODO の完了数から出します。TODO を作る分だけ、少し時間とトークンが増えます。オフのときは、TODO を作るかはエージェントに任せます（作らないときは、エージェントが報告する進み具合から見込みを出します）。TODO のツールがないエージェントは、オンでも進み具合の報告になります。')}</small>
-      <label class="field">${tr('<span>サブタスクが終わったら（既定。タスクごとに開始前に変えられます）</span>')}<select id="sSubtaskMerge"><option value="auto"${s.subtaskMerge !== 'review' ? ' selected' : ''}>${tr('自動で親のブランチにマージする')}</option><option value="review"${s.subtaskMerge === 'review' ? ' selected' : ''}>${tr('確かめてからマージする')}</option></select></label>`,
+      <label class="field">${tr('<span>サブタスクが終わったら（既定。タスクごとに開始前に変えられます）</span>')}<select id="sSubtaskMerge"><option value="auto"${s.subtaskMerge !== 'review' ? ' selected' : ''}>${tr('自動で親のブランチにマージする')}</option><option value="review"${s.subtaskMerge === 'review' ? ' selected' : ''}>${tr('確かめてからマージする')}</option></select></label>
+      <label class="field"><span>${esc(tr('タスクの金額の上限（USD）'))}</span><input id="sBudgetUsd" type="number" min="0" step="0.5" value="${esc(Budget.cleanUsd(s.budgetUsd) || '')}" placeholder="${esc(tr('上限なし'))}" />
+        <small>${esc(tr('このプロジェクトのタスクの金額がこれに届いたら、エージェントを止めて確認します（Pipeline の次の工程や CI の自動修正も始めません）。空欄なら上限なし。タスクごとに、進捗タブの「予算」から変えられます。'))}</small></label>
+      <label class="field"><span>${esc(tr('タスクの時間の目安（分）'))}</span><input id="sBudgetMinutes" type="number" min="0" step="1" value="${esc(Budget.cleanMinutes(s.budgetMinutes) || '')}" placeholder="${esc(tr('目安なし'))}" />
+        <small>${esc(tr('このプロジェクトのタスクが動いた時間の合計がこれを超えたら、通知で知らせます（止めません）。空欄なら知らせません。'))}</small></label>`,
     columns: `<div id="sColumnsBox" class="bc-box"></div>`,
     share: `<small class="muted s-note">${tr('このプロジェクトの設定（スクリプト・ポート・ブランチ・Pipeline・カスタムエージェントなど）を、リポジトリの <code>.worktree-kanban/settings.json</code> に書いてコミットすると、チームのほかの人の PC でも同じ設定になります。ファイルにある項目はファイルの値を使い、この PC で変えた項目だけは、この PC の値（上書き）を使います。')}</small>
       <div id="sShared" class="shared-panel">${tr('リポジトリのファイルを確かめています…')}</div>
@@ -6349,6 +6516,18 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
     }
     location.reload();
   };
+  // 画面の比較: ON のときだけ詳しい欄を出す。パスワードは有無だけを読む（中身は画面に来ない）
+  $('sVisualCompare').onchange = () => ($('sVcBox').hidden = !$('sVisualCompare').checked);
+  const drawVcLogin = (st) => {
+    if (!$('sVcPwState')) return;
+    $('sVcPwState').textContent = !st ? '' : st.hasPassword ? tr('パスワードは保存済みです（変えるときだけ入れてください）') : st.available ? tr('パスワードはまだ保存していません') : tr('このマシンでは OS の安全な保存先を使えないので、パスワードを保存できません（平文では保存しません）');
+    $('sVcPwClear').hidden = !(st && st.hasPassword);
+  };
+  if (api.visualCompareLogin) api.visualCompareLogin().then(drawVcLogin).catch(() => drawVcLogin(null));
+  $('sVcPwClear').onclick = async () => {
+    const st = await run(() => api.visualCompareSetPassword(''), tr('パスワードを消しました'));
+    if (st) drawVcLogin(st);
+  };
   $('sCancel').onclick = () => {
     renderSettingsView();
     toast(tr('保存済みの値に戻しました'), 'ok');
@@ -6393,6 +6572,17 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らないので、変えていなければエラーにしない）
         ...(String($('sPortStart').value) !== String(s.portStart || 20000) ? { portStart: $('sPortStart').value } : {}),
         ...(String($('sPortCount').value) !== String(s.portCount || 10) ? { portCount: $('sPortCount').value } : {}),
+        ...($('sVisualCompare').checked !== (s.visualCompare === true) ? { visualCompare: $('sVisualCompare').checked } : {}),
+        ...Object.fromEntries(
+          [
+            ['visualComparePages', 'sVcPages', '/'],
+            ['visualCompareLoginPath', 'sVcLoginPath', ''],
+            ['visualCompareUsername', 'sVcUser', ''],
+          ]
+            .map(([k, id, def]) => [k, $(id).value.trim(), String(s[k] || def).trim()])
+            .filter(([, v, old]) => v !== old)
+            .map(([k, v]) => [k, v]),
+        ),
         permissionMode: $('sMode').value,
         allowedTools: $('sAllowed').value,
         maxParallel: $('sMax').value,
@@ -6426,14 +6616,22 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         deleteSessionsOnMerge: $('sDeleteSessions').checked,
         specCheck: $('sSpecCheck').checked,
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
+        ...($('sLearnNotes').checked !== (s.learnNotes !== false) ? { learnNotes: $('sLearnNotes').checked } : {}),
+        // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
         ...($('sRequireTodos').checked !== (s.requireTodos === true) ? { requireTodos: $('sRequireTodos').checked } : {}),
         ciAutoFix: $('sCiAutoFix').checked,
         reviewAutoFix: $('sReviewAutoFix').checked,
         subtaskMerge: $('sSubtaskMerge').value,
+        // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
+        ...(Budget.cleanUsd($('sBudgetUsd').value) !== Budget.cleanUsd(s.budgetUsd) ? { budgetUsd: Budget.cleanUsd($('sBudgetUsd').value) } : {}),
+        ...(Budget.cleanMinutes($('sBudgetMinutes').value) !== Budget.cleanMinutes(s.budgetMinutes) ? { budgetMinutes: Budget.cleanMinutes($('sBudgetMinutes').value) } : {}),
         statusFieldName: $('sStatusField').value.trim(),
         statusMapping: { inProgress: $('sMapProgress').value.trim(), inReview: $('sMapReview').value.trim(), done: $('sMapDone').value.trim() },
       }),
     );
+    // 画面の比較のパスワードは、入れたときだけ別に保存する（設定のファイルには入れない）
+    const vcPw = $('sVcPassword') ? $('sVcPassword').value : '';
+    if (r && vcPw) await run(() => api.visualCompareSetPassword(vcPw));
     if (r) {
       // 画面に残るので、保存した値（サーバー側で整えた値も含む）で描き直す。ボードの更新を待たずに反映する
       Object.assign(state.board.settings, r);
@@ -6466,6 +6664,7 @@ function sharedKeyLabel(k) {
     allowedTools: tr('許可しておくツール'),
     defaultSkill: tr('最初から選んでおくスキル'),
     specCheck: tr('仕様の確認'),
+    learnNotes: tr('学んだことのメモ'),
     requireTodos: tr('TODO リストを必ず作る'),
     ciAutoFix: tr('CI の失敗の自動修正'),
     reviewAutoFix: tr('レビューコメントの自動修正'),
@@ -6483,6 +6682,12 @@ function sharedKeyLabel(k) {
     runScript: tr('実行スクリプト'),
     portStart: tr('タスクのポートを探し始める番号'),
     portCount: tr('1つのタスクに割り当てるポートの数'),
+    visualCompare: tr('画面の比較'),
+    visualComparePages: tr('画面の比較で撮るページ'),
+    visualCompareLoginPath: tr('画面の比較のログインのページ'),
+    visualCompareUsername: tr('画面の比較のアカウント'),
+    budgetUsd: tr('タスクの金額の上限（USD）'),
+    budgetMinutes: tr('タスクの時間の目安（分）'),
   };
   return labels[k] || k;
 }
@@ -6517,6 +6722,7 @@ const SHARED_FIELD_IDS = {
   allowedTools: 'sAllowed',
   defaultSkill: 'sSkill',
   specCheck: 'sSpecCheck',
+  learnNotes: 'sLearnNotes',
   requireTodos: 'sRequireTodos',
   ciAutoFix: 'sCiAutoFix',
   reviewAutoFix: 'sReviewAutoFix',
@@ -6531,6 +6737,12 @@ const SHARED_FIELD_IDS = {
   runScript: 'sRunScript',
   portStart: 'sPortStart',
   portCount: 'sPortCount',
+  visualCompare: 'sVisualCompare',
+  visualComparePages: 'sVcPages',
+  visualCompareLoginPath: 'sVcLoginPath',
+  visualCompareUsername: 'sVcUser',
+  budgetUsd: 'sBudgetUsd',
+  budgetMinutes: 'sBudgetMinutes',
 };
 
 // 項目の印の HTML。shared: ファイルの値を使っている / override: この PC の値で上書きしている
@@ -7368,6 +7580,7 @@ api.onBoard((board) => {
       // 開始して worktree ができたら、案内の代わりにターミナルを出す（出しているターミナルは作り直さない）
       if (state.tab === 'terminal') renderDetailBody();
       if (state.tab === 'browser') BrowserView.update(c); // 選んだ部品を送れるかは、タスクの状態で変わる
+      if (state.tab === 'compare') CompareView.update(c); // 撮り終わった・失敗したら描き直す
       if (state.tab === 'btw') {
         const list = $('btwList');
         if (list) list.innerHTML = btwListHtml(c);

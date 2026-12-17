@@ -58,6 +58,7 @@
           <button data-tab="worktree" class="tab" title="worktree の作業状況（コミット・未コミットの変更・ベースとの関係）を見ます">worktree</button>
           <button data-tab="diff" class="tab">差分</button>
           <button data-tab="browser" class="tab" id="browserTab" title="このタスクの開発サーバーを内蔵ブラウザで開きます。デザインモードで画面の部品をクリックすると、その HTML・CSS とスクリーンショットをエージェントに渡せます">ブラウザ</button>
+          <button data-tab="compare" class="tab hidden" id="compareTab" title="変更の前（ベース）と後（このタスク）の同じページを並べて、違うところに色を付けて見ます">画面</button>
           <button data-tab="progress" class="tab" id="progressTab" title="全体の進み具合（エージェントの TODO・Pipelineのどの工程まで終わったか・サブタスクがいくつ終わったか）を見ます">進捗</button>
           <button data-tab="subtasks" class="tab hidden" id="subtasksTab" title="サブタスクごとの状態を見ます。開始・取り込み・状態の変更もここでできます">サブタスク</button>
           <button data-tab="btw" class="tab" id="btwTab" title="実行中のエージェントに、作業を止めずにメッセージを送ります">btw</button>
@@ -126,11 +127,14 @@
     <script src="flow-view.js"></script>
     <script src="agent-sprite.js"></script>
     <script src="progress-eta.js"></script>
+    <script src="budget.js"></script>
     <script src="locales/terminal.js"></script>
     <script src="../node_modules/@xterm/xterm/lib/xterm.js"></script>
     <script src="../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
     <script src="terminal-view.js"></script>
+    <script src="locales/compare.js"></script>
     <script src="browser-view.js"></script>
+    <script src="compare-view.js"></script>
     <script src="renderer.js"></script>
     <script src="columns-editor.js"></script>
     <script src="scheduler-view.js"></script>
