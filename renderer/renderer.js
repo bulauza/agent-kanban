@@ -4782,6 +4782,135 @@ function openSessionManager() {
   );
 }
 
+// ---------------- 古い worktree の片付け ----------------
+
+function fmtDiskSize(n) {
+  const b = Number(n) || 0;
+  if (b >= 1024 ** 3) return `${(b / 1024 ** 3).toFixed(1)} GB`;
+  if (b >= 1024 ** 2) return `${(b / 1024 ** 2).toFixed(b >= 100 * 1024 ** 2 ? 0 : 1)} MB`;
+  if (b >= 1024) return `${Math.round(b / 1024)} KB`;
+  return `${b} B`;
+}
+
+const WT_KIND_LABEL = {
+  done: () => tr('完了'),
+  stale: () => tr('放置'),
+  orphan: () => tr('タスクなし'),
+  external: () => tr('アプリの外'),
+  active: () => tr('作業中'),
+};
+
+// 完了・放置・持ち主のいない worktree を、大きさ（node_modules を含む）と一緒に一覧して、まとめて消す
+function openWorktreeCleanup() {
+  openModal(
+    `<h2>${tr('worktree の片付け')}</h2>
+     <p class="muted small">${tr('開いているリポジトリとタスクのある worktree を、大きさ（node_modules を含む）と一緒に出します。消すときは、未コミットの変更をブランチにコミットしてから worktree を消し、ブランチは残します。レビュー中のまま放置したタスクは完了にします。')}</p>
+     <div class="row sm-tools wc-tools">
+       <label class="small">${tr('放置とみなす日数')} <input type="number" id="wcDays" class="wc-days" min="1" max="365" value="7" /></label>
+       <button class="btn small ghost" id="wcPickAll" type="button">${tr('完了・放置・タスクなしを選ぶ')}</button>
+       <button class="btn small ghost" id="wcPickNone" type="button">${tr('選ぶのをやめる')}</button>
+       <button class="btn small ghost" id="wcReload" type="button">${tr('数え直す')}</button>
+     </div>
+     <div id="wcSummary" class="muted small wc-summary"></div>
+     <div id="wcList" class="sm-list muted small">${tr('worktree の大きさを数えています…（node_modules が大きいと少しかかります）')}</div>
+     <div class="modal-actions"><span id="wcCount" class="muted small sm-count"></span><button class="btn ghost" id="wcClose">${tr('閉じる')}</button><button class="btn danger" id="wcDelete" disabled>${tr('選んだ worktree を消す')}</button></div>`,
+    async () => {
+      let data = null;
+      const picked = new Set();
+      const items = () => (data ? data.repos.flatMap((r) => r.items) : []);
+      const cleanable = (x) => x.kind !== 'active';
+      const updateCount = () => {
+        const sel = items().filter((x) => picked.has(x.path));
+        const bytes = sel.reduce((n, x) => n + x.bytes, 0);
+        $('wcCount').textContent = sel.length ? tr('{n} 件を選択中（{size} 空きます）', { n: sel.length, size: fmtDiskSize(bytes) }) : '';
+        $('wcDelete').disabled = !sel.length;
+      };
+      const rowHtml = (x) => {
+        const off = !cleanable(x);
+        const name = x.title || x.branch || x.path.split(/[\\/]/).pop();
+        const meta = [
+          x.branch ? x.branch : x.detached ? tr('（ブランチなし）') : '',
+          x.lastActive ? tr('最後の動き: {time}', { time: fmtTime(x.lastActive) }) : '',
+          x.missing ? tr('フォルダはもうありません') : '',
+          x.dirty ? tr('未コミットの変更あり') : '',
+        ].filter(Boolean);
+        const size = x.missing ? '' : `<span class="wc-size" title="${esc(x.path)}"><b>${esc(fmtDiskSize(x.bytes))}</b>${x.nodeModules ? `<span class="muted"> ${tr('（node_modules {size}）', { size: esc(fmtDiskSize(x.nodeModules)) })}</span>` : ''}</span>`;
+        return `<label class="sm-row ${off ? 'disabled' : ''}"><input type="checkbox" class="wcPick" value="${esc(x.path)}" ${off ? 'disabled' : ''} ${picked.has(x.path) ? 'checked' : ''} />
+          <span class="sm-main"><span class="sm-title"><span class="pill wc-kind wc-${esc(x.kind)}">${esc(WT_KIND_LABEL[x.kind] ? WT_KIND_LABEL[x.kind]() : x.kind)}</span> ${esc(String(name).slice(0, 100))}</span>
+          <span class="sm-meta muted small">${esc(meta.join(' · '))}</span></span>${size}</label>`;
+      };
+      const render = () => {
+        const box = $('wcList');
+        if (!box || !data) return;
+        const all = items();
+        const free = all.filter(cleanable);
+        $('wcSummary').textContent = tr('worktree {n} 件・合計 {size}（うち node_modules {nm}）。片付けられるもの {m} 件・{free}', {
+          n: all.length,
+          size: fmtDiskSize(data.bytes),
+          nm: fmtDiskSize(data.nodeModules),
+          m: free.length,
+          free: fmtDiskSize(free.reduce((n, x) => n + x.bytes, 0)),
+        });
+        if (!all.length) {
+          box.innerHTML = `<p class="muted small">${tr('（worktree はありません）')}</p>`;
+          updateCount();
+          return;
+        }
+        box.innerHTML = data.repos
+          .filter((r) => r.items.length)
+          .map((r) => `<div class="wc-repo"><b>${esc(r.repoPath)}</b> <span class="muted">${esc(fmtDiskSize(r.bytes))}</span></div>${r.items.map(rowHtml).join('')}`)
+          .join('');
+        box.querySelectorAll('.wcPick').forEach((cb) => {
+          cb.onchange = () => {
+            if (cb.checked) picked.add(cb.value);
+            else picked.delete(cb.value);
+            updateCount();
+          };
+        });
+        updateCount();
+      };
+      const days = () => Math.max(1, Math.min(365, parseInt($('wcDays').value, 10) || 7));
+      const load = async () => {
+        $('wcList').innerHTML = `<p class="muted small">${tr('worktree の大きさを数えています…（node_modules が大きいと少しかかります）')}</p>`;
+        const r = await run(() => api.worktreeUsage({ staleDays: days() }));
+        if (!r || !$('wcList')) return;
+        data = r;
+        for (const p of [...picked]) if (!items().some((x) => x.path === p && cleanable(x))) picked.delete(p);
+        render();
+      };
+      $('wcClose').onclick = closeModal;
+      $('wcReload').onclick = load;
+      $('wcDays').onchange = load;
+      $('wcPickAll').onclick = () => {
+        // アプリの外の worktree（自分で作ったものなど）は、まとめては選ばない
+        for (const x of items()) if (['done', 'stale', 'orphan'].includes(x.kind)) picked.add(x.path);
+        render();
+      };
+      $('wcPickNone').onclick = () => {
+        picked.clear();
+        render();
+      };
+      $('wcDelete').onclick = async () => {
+        const sel = items().filter((x) => picked.has(x.path));
+        const stale = sel.filter((x) => x.kind === 'stale').length;
+        const dirty = sel.filter((x) => x.dirty).length;
+        const lines = [tr('選んだ {n} 件の worktree を消しますか？（{size} 空きます）', { n: sel.length, size: fmtDiskSize(sel.reduce((n, x) => n + x.bytes, 0)) }), tr('ブランチは残すので、コミット済みの作業は失われません。node_modules などコミットしていないファイルは消えます。')];
+        if (dirty) lines.push(tr('{n} 件は未コミットの変更があるので、ブランチにコミットしてから消します。', { n: dirty }));
+        if (stale) lines.push(tr('放置の {n} 件のタスクは完了にします（あとからレビューへは戻せません）。', { n: stale }));
+        if (!confirm(lines.join('\n'))) return;
+        const r = await runBusy(tr('worktree を消しています…'), () => api.cleanupWorktrees(sel.map((x) => x.path), { staleDays: days() }));
+        if (!r) return;
+        const freed = sel.filter((x) => r.removed.includes(x.path)).reduce((n, x) => n + x.bytes, 0);
+        picked.clear();
+        if (r.skipped.length) toast(tr('{n} 件の worktree を消しました（{size} 空きました）。消せなかったもの {m} 件:\n{reasons}', { n: r.removed.length, size: fmtDiskSize(freed), m: r.skipped.length, reasons: r.skipped.map((s) => `${s.path.split(/[\\/]/).pop()}: ${s.reason}`).join('\n') }));
+        else toast(tr('{n} 件の worktree を消しました（{size} 空きました）', { n: r.removed.length, size: fmtDiskSize(freed) }), 'ok');
+        await load();
+      };
+      await load();
+    },
+  );
+}
+
 // ---------------- Issue から作る ----------------
 
 // Issue 番号からカードを作る（上部の枠と、詳細ダイアログの両方から使う）
@@ -6986,6 +7115,7 @@ $('detail').addEventListener('animationend', (e) => {
   e.currentTarget.classList.remove('closing');
 });
 $('sessionsBtn').onclick = openSessionManager;
+$('worktreesBtn').onclick = openWorktreeCleanup;
 $('rcBtn').onclick = openRemoteSettings;
 $('mobileBtn').onclick = openMobileSettings;
 // アプリの中のターミナル（renderer/terminal-view.js）。画面下のパネルと、タスク詳細の「ターミナル」タブ

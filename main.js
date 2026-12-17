@@ -1814,6 +1814,8 @@ app.whenReady().then(async () => {
   handle('card:logs', (id) => agents.logs(id));
   handle('card:diff', (id) => agents.diff(id));
   handle('card:worktree', (id) => agents.worktree(id));
+  handle('worktrees:usage', (opts = {}) => agents.worktreeUsage({ staleDays: opts.staleDays }));
+  handle('worktrees:cleanup', ({ paths, staleDays } = {}) => agents.cleanupWorktrees(paths, { staleDays }));
   handle('card:scripts', (id) => agents.scriptState(id));
   handle('card:runScript', ({ id, kind }) => agents.startScriptNow(id, kind));
   handle('card:stopScript', (id) => agents.stopScriptNow(id));

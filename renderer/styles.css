@@ -1322,7 +1322,7 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 .bv-design { flex: none; white-space: nowrap; }
 .bv-server { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 4px 10px; border-bottom: 1px solid var(--line); }
 .bv-server:empty { display: none; }
-.bv-ok { color: var(--ok, #3fb950); }
+.bv-ok { color: var(--ok); }
 .bv-stage { position: relative; flex: 1; min-height: 120px; background: #fff; }
 .bv-stage webview { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .d-browser.designing .bv-stage { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -1435,3 +1435,14 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 .card-parent .fam-dot { flex-shrink: 0; width: 8px; height: 8px; border-radius: 999px; background: var(--fam); }
 .card-parent .cp-label { flex-shrink: 0; font-weight: 700; color: var(--muted); }
 .card-parent .cp-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+
+/* worktree の片付け */
+.wc-tools { flex-wrap: wrap; gap: 8px 12px; }
+.wc-days { width: 64px; display: inline-block; margin-left: 4px; }
+.wc-summary { margin: 0 0 8px; }
+.wc-repo { padding: 8px 10px 4px; border-bottom: 1px solid var(--line); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wc-size { flex: none; align-self: center; text-align: right; white-space: nowrap; }
+.wc-kind { font-size: 11px; padding: 0 6px; margin-right: 4px; }
+.wc-kind.wc-done { color: var(--ok); }
+.wc-kind.wc-stale { color: var(--warn); }
+.wc-kind.wc-orphan, .wc-kind.wc-external { color: var(--err); }

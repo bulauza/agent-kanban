@@ -31,6 +31,7 @@ const CommitMessage = require('./commit-message');
 const Checkpoints = require('./checkpoints');
 const { SCRIPT_KINDS, SCRIPT_SETTINGS, PORT_START, PORT_END, PORT_COUNT, portsFree, cleanScript, appendOutput, startScript } = require('./worktree-scripts');
 const { SHARED_REL } = require('./shared-settings');
+const WorktreeCleanup = require('./worktree-cleanup');
 const I18n = require('../renderer/i18n');
 const BoardColumns = require('../renderer/board-columns');
 const AgentSprite = require('../renderer/agent-sprite');
@@ -5161,6 +5162,162 @@ class AgentManager extends EventEmitter {
     const exists = !!(c.worktreePath && fs.existsSync(c.worktreePath));
     const status = exists ? await git.worktreeStatus(c.worktreePath, c.baseCommit, c.baseBranch) : null;
     return { exists, status, worktrees: others };
+  }
+
+  // ---------- 古い worktree の片付け ----------
+
+  // 片付けの一覧に出すリポジトリ（今のリポジトリ・タブ・タスクのあるリポジトリ）
+  knownRepos() {
+    const s = this.store.settings || {};
+    const seen = new Map();
+    const add = (p) => {
+      if (!p || seen.has(WorktreeCleanup.samePathKey(p))) return;
+      if (!fs.existsSync(p)) return;
+      seen.set(WorktreeCleanup.samePathKey(p), p);
+    };
+    add(s.repoPath);
+    for (const p of s.repoTabs || []) add(p);
+    for (const c of this.store.cards) if (!isChat(c) && !isNoGit(c)) add(c.repoPath);
+    return [...seen.values()];
+  }
+
+  // 作業中・ほかのタスクとつながっているので、片付けてはいけないカードか
+  worktreeInUse(c) {
+    if (this.procs.has(c.id) || ['running', 'queued', 'todo'].includes(c.status)) return true;
+    if (this.merging?.has(c.id) || this.rewinding?.has(c.id)) return true;
+    if (c.subtasks && c.subtasks.phase !== 'done') return true;
+    if (c.relay && c.relay.waiting) return true;
+    return !!(this.relayParentOf(c) || this.subtaskParentOf(c));
+  }
+
+  /**
+   * worktree の一覧と大きさ（node_modules を含む）。メインの作業フォルダは出さない
+   * @param {{ sizes?: boolean, staleDays?: number }} opts sizes: false なら大きさを数えない（消す前の確認用）
+   */
+  async worktreeUsage({ sizes = true, staleDays } = {}) {
+    const days = Number(staleDays) > 0 ? Number(staleDays) : WorktreeCleanup.STALE_DAYS;
+    const now = Date.now();
+    const byPath = new Map();
+    for (const c of this.store.cards) if (c.worktreePath && !isChat(c)) byPath.set(WorktreeCleanup.samePathKey(c.worktreePath), c);
+    const sizeLimit = WorktreeCleanup.limiter(4);
+    const gitLimit = WorktreeCleanup.limiter(8);
+    const repos = [];
+    for (const repo of this.knownRepos()) {
+      let top;
+      try {
+        top = await git.toplevel(repo);
+      } catch {
+        continue;
+      }
+      const storeDir = path.join(path.dirname(top), `${path.basename(top)}.worktrees`);
+      const storeKey = WorktreeCleanup.samePathKey(storeDir);
+      const inStore = (p) => path.dirname(WorktreeCleanup.samePathKey(p)) === storeKey;
+      const listed = (await git.listWorktrees(top).catch(() => [])).filter((w) => !w.main);
+      const entries = listed.map((w) => ({ path: w.path, branch: w.branch, detached: w.detached, registered: true }));
+      // git に登録されていない、置き場に残ったフォルダ（途中で止まったマージの一時フォルダなど）
+      const known = new Set(entries.map((e) => WorktreeCleanup.samePathKey(e.path)));
+      let names = [];
+      try {
+        names = fs.readdirSync(storeDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+      } catch {
+        /* 置き場がない */
+      }
+      for (const n of names) {
+        const p = path.join(storeDir, n);
+        if (!known.has(WorktreeCleanup.samePathKey(p))) entries.push({ path: p, branch: null, detached: false, registered: false });
+      }
+      const items = await Promise.all(
+        entries.map(async (e) => {
+          const card = byPath.get(WorktreeCleanup.samePathKey(e.path)) || null;
+          const exists = fs.existsSync(e.path);
+          const kind = WorktreeCleanup.classify({ card, busy: card ? this.worktreeInUse(card) : false, inStore: !e.registered || inStore(e.path), now, staleDays: days });
+          const usage = sizes && exists ? await sizeLimit(() => WorktreeCleanup.dirUsage(e.path)) : null;
+          const dirty = exists && e.registered && kind !== 'active' ? await gitLimit(() => git.isDirty(e.path, { untracked: true }).catch(() => false)) : false;
+          return {
+            path: e.path,
+            repoPath: top,
+            branch: e.branch || (card && card.branch) || null,
+            detached: e.detached,
+            registered: e.registered,
+            missing: !exists,
+            dirty,
+            kind,
+            cardId: card ? card.id : null,
+            title: card ? card.title : '',
+            status: card ? card.status : null,
+            lastActive: card ? WorktreeCleanup.lastActivity(card) : exists ? fs.statSync(e.path).mtimeMs : 0,
+            bytes: usage ? usage.bytes : 0,
+            nodeModules: usage ? usage.nodeModules : 0,
+          };
+        }),
+      );
+      items.sort((a, b) => b.bytes - a.bytes || a.path.localeCompare(b.path));
+      repos.push({ repoPath: top, items, bytes: items.reduce((n, x) => n + x.bytes, 0), nodeModules: items.reduce((n, x) => n + x.nodeModules, 0) });
+    }
+    return { repos, staleDays: days, bytes: repos.reduce((n, r) => n + r.bytes, 0), nodeModules: repos.reduce((n, r) => n + r.nodeModules, 0) };
+  }
+
+  /**
+   * 選んだ worktree をまとめて消す。未コミットの変更はブランチにコミットしてから消し、ブランチは残す。
+   * タスクの worktree なら、タスクを完了にして worktree なしにする。作業中のものは消さない
+   * @param {string[]} paths
+   * @returns {Promise<{ removed: string[], skipped: { path: string, reason: string }[] }>}
+   */
+  async cleanupWorktrees(paths, { staleDays } = {}) {
+    const want = new Set((Array.isArray(paths) ? paths : []).map((p) => WorktreeCleanup.samePathKey(p)));
+    const { repos } = await this.worktreeUsage({ sizes: false, staleDays });
+    const removed = [];
+    const skipped = [];
+    for (const item of repos.flatMap((r) => r.items)) {
+      if (!want.has(WorktreeCleanup.samePathKey(item.path))) continue;
+      want.delete(WorktreeCleanup.samePathKey(item.path));
+      if (!WorktreeCleanup.CLEANABLE.has(item.kind)) {
+        skipped.push({ path: item.path, reason: tr('作業中のタスクの worktree なので消していません') });
+        continue;
+      }
+      try {
+        await this.cleanupWorktree(item);
+        removed.push(item.path);
+      } catch (err) {
+        skipped.push({ path: item.path, reason: err.message });
+      }
+    }
+    for (const p of want) skipped.push({ path: p, reason: tr('worktree が見つかりません') });
+    if (removed.length) this.changed(null);
+    return { removed, skipped };
+  }
+
+  async cleanupWorktree(item) {
+    const top = item.repoPath;
+    const card = item.cardId ? this.store.card(item.cardId) : null;
+    if (item.missing) {
+      await git.git(top, ['worktree', 'prune']).catch(() => {});
+    } else if (item.registered) {
+      const op = await git.operationInProgress(item.path).catch(() => null);
+      if (op) throw new Error(tr('{op} の途中なので消していません', { op }));
+      if (await git.isDirty(item.path, { untracked: true }).catch(() => false)) {
+        if (!item.branch || item.detached) throw new Error(tr('ブランチのない worktree に未コミットの変更があるので消していません'));
+        await git.commitAll(item.path, card ? this.commitMessage(card) : `WIP: ${item.branch}`);
+      }
+    }
+    if (!card) {
+      if (item.registered && !item.missing) await git.removeWorktree(top, item.path);
+      else if (!item.missing) fs.rmSync(item.path, { recursive: true, force: true });
+      return;
+    }
+    if (!item.missing && card.baseCommit) card.finalDiff = truncate(await git.diff(item.path, card.baseCommit).catch(() => card.finalDiff || ''), 300000);
+    if (!item.missing) await this.removeWorktreeOf(card, top);
+    card.worktreePath = null;
+    if (card.status !== 'done') {
+      card.status = 'done';
+      card.manualDone = true;
+      card.error = null;
+      card.interrupted = null;
+      card.awaitingReply = false;
+      card.completedAt = Date.now();
+    }
+    this.log(card, 'system', card.branch ? tr('worktree の片付けで、worktree を消しました（ブランチ {branch} は残しています）', { branch: card.branch }) : tr('worktree の片付けで、worktree を消しました'));
+    this.changed(card);
   }
 
   /**
