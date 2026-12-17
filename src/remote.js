@@ -197,6 +197,7 @@ const PROXY_CHANNELS = new Set([
   'card:prDraft',
   'card:discard',
   'card:complete',
+  'base:catchUp',
   'conflict:resolve',
   'conflict:complete',
   'conflict:abort',

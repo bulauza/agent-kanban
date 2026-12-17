@@ -924,6 +924,8 @@ app.whenReady().then(async () => {
   scheduler.on('changed', notifyBoard);
   // 作った PR がマージされたら、タスクを完了にする（1分ごとに GitHub で確かめる）
   agents.watchPullRequests(60000);
+  // main などのベースブランチが進んだら、レビュー待ちのタスクに「◯ コミット遅れ・コンフリクトの見込み」を出す（1分ごと）
+  agents.watchBaseSync(60000);
   agents.on('log', (id, entry) => {
     const payload = { id, entry };
     send('card:log', payload);
@@ -1823,6 +1825,7 @@ app.whenReady().then(async () => {
   handle('card:prDraft', ({ id, base } = {}) => agents.prDraft(id, { base }));
   handle('card:discard', (id) => agents.discard(id));
   handle('card:complete', (id) => agents.complete(id));
+  handle('base:catchUp', ({ id, mode }) => agents.catchUpBase(id, mode));
   handle('conflict:resolve', ({ id, mode }) => agents.resolveConflict(id, mode));
   handle('conflict:complete', (id) => agents.completeConflict(id));
   handle('conflict:abort', (id) => agents.abortConflict(id));

@@ -147,7 +147,9 @@ async function turn(prompt, sessionId) {
         out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'toolu_e', name: 'Edit', input: { file_path: f } }] } });
       }
       execFileSync('git', ['add', '-A']);
-      execFileSync('git', ['-c', 'user.name=f', '-c', 'user.email=f@f', 'commit', '-q', '--no-edit']);
+      // rebase の途中なら、コミットせずに rebase を進める
+      if (prompt.includes('rebase しようとしたところ')) execFileSync('git', ['-c', 'user.name=f', '-c', 'user.email=f@f', '-c', 'core.editor=true', 'rebase', '--continue']);
+      else execFileSync('git', ['-c', 'user.name=f', '-c', 'user.email=f@f', 'commit', '-q', '--no-edit']);
     }
     out({ type: 'result', subtype: 'success', is_error: false, result: '両方の変更を残して解消しました', session_id: sessionId, total_cost_usd: 0, duration_ms: 10 });
     return;
