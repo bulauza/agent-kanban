@@ -280,6 +280,7 @@ const DEFAULT_SETTINGS = {
   repoMap: true, // 初めて開いたリポジトリで、構成・主なモジュール・動かし方・テストのやり方の「地図」をエージェントに作ってもらい（.worktree-kanban/map.md）、タスクの最初の指示に添える
   autoModel: false, // タスクを作るときにモデルを選ばなかったら、仕様の確認で作業の種類（小さな直し・ふつう・設計を伴う）を答えてもらい、合う段階のモデルを選ぶ（src/model-routing.js。プロジェクトごと）
   specCheck: true, // 新しいタスクの内容が詰まっていなければ、開発を始める前にエージェントと対話して仕様を詰める
+  planGate: 'off', // 実装の前に計画を出させて、人が OK・直す・やめるを選ぶタスク（off: 挟まない / always: 毎回 / risky: 指示からリスクが高そうなものだけ / flagged: カードで印を付けたものだけ）
   subtaskMerge: 'auto', // サブタスクが終わったら親のブランチへ自動でマージする（'review' ならユーザーが確かめてから）。タスクごとに開始前に変えられる
   sprintBranch: false, // スプリントごとにブランチを作り、スプリントに入っているタスクはそこから始めてそこへマージする（プロジェクトごと）
   branchNamingRule: '', // ブランチの命名規則（自然言語）。空なら agent/issue-12-xxxx のようないつもの名前
@@ -379,7 +380,7 @@ const MAX_NOTIFICATIONS = 200;
 
 // ---------- プロジェクト（リポジトリ）ごとの設定 ----------
 // リポジトリに関わる設定だけをプロジェクトごとに持つ。コマンドのパス・モデル・同時に動かす数・自動更新などはアプリ全体で1つ
-const REPO_SETTING_KEYS = ['baseBranch', 'integration', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'issueProvider', 'issueComments', 'codeHost', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'permissionMode', 'allowedTools', 'defaultSkill', 'specCheck', 'autoModel', 'learnNotes', 'repoMap', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'pushAfterMerge', 'relayFlow', 'relayFlows', 'relayFlowId', 'customAgents', 'competeCustomAgents', 'competes', 'defaultAgent', 'setupScript', 'teardownScript', 'runScript', 'portStart', 'portCount', 'budgetUsd', 'budgetMinutes', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'visualCompareDesignMax', 'agentVerify'];
+const REPO_SETTING_KEYS = ['baseBranch', 'integration', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'issueProvider', 'issueComments', 'codeHost', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'permissionMode', 'allowedTools', 'defaultSkill', 'specCheck', 'planGate', 'autoModel', 'learnNotes', 'repoMap', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'pushAfterMerge', 'relayFlow', 'relayFlows', 'relayFlowId', 'customAgents', 'competeCustomAgents', 'competes', 'defaultAgent', 'setupScript', 'teardownScript', 'runScript', 'portStart', 'portCount', 'budgetUsd', 'budgetMinutes', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'visualCompareDesignMax', 'agentVerify'];
 const MAX_REPO_SETTINGS = 200;
 
 // 初めて開いたプロジェクトの設定（初期値。取り込み方は PR を作成。GitHub でないリポジトリは開いたときに直接マージにする）

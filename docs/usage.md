@@ -179,6 +179,19 @@ When you start a new task (written by hand or created from an Issue), the agent 
 - During the spec check, the Issue's Status in Projects does not move to review (it stays In progress)
 - You can turn this off with "If a new task is not specific enough, talk with the agent to pin down the spec before development starts" in Settings
 
+## Review a plan before implementing
+For big or risky work, stop before time and money go into an implementation that heads the wrong way. The per-project setting "Review a plan before implementing (when to ask for a plan)" decides which tasks get a plan step (default: "Never").
+
+- For those tasks, before writing any code the agent proposes a plan — files to change, approach, how to verify, done-when, and concerns — and stops. If the spec check has questions, those come first
+- The card shows "**Plan review**" (🔔 and desktop notifications also appear), and the end of the "Chat" tab shows the plan with three buttons
+  - **OK, implement this plan**: implementation starts with that plan. You can edit the plan text right in the box; if you edit it and press OK, the edited plan is implemented
+  - **Ask to revise**: write what to change and the agent redoes the plan, returning to "Plan review" (sending text from the box below does the same)
+  - **Cancel**: stops without implementing. The card stays in review; delete it if you don't need it
+- "Only tasks that look high-risk" checks locally (no agent) whether the instructions (title, body, Issue) mention authentication, money, data deletion, migrations, or secrets
+- With "Only tasks marked on the card", "+ New task" shows "Review the plan before implementing"
+- Scheduled tasks that start automatically, tasks that don't change source code, Pipelines, and competitions never get a plan step
+- If the repository has `.worktree-kanban/map.md` (a map of the repository), it is given to the agent as material for the plan
+
 ## Repository map
 When you open a repository for the first time, the agent reads it and writes a "map": an overview, the layout, the main modules, how to run it, how to test it, and things to watch out for. It is passed to the agent as background for every new task, and people can read it as an introduction to the repository. The "what was learned" notes below collect lessons from mistakes; the map prepares what is known from the start.
 
@@ -254,6 +267,16 @@ Choose "Issue watch" under "Type" in a schedule, and at each repeat it checks th
 - **Check now**: "Check now" in the detail view checks without waiting. Cards are handled according to the schedule's setting
 
 > The Issue body and comments become instructions to the agent as they are. Anyone can write them in a public repository, so narrow the target by label or author when you choose "Start automatically". Only people with write access can add labels. Also, even when the project's permission mode is "Allow everything automatically", tasks created from Issues run with file edits automatic and commands needing approval (`acceptEdits`). A malicious Issue can never run commands without approval.
+
+## Set a task aside for later (pause it and bring it back at a set time)
+
+Tasks you won't work on right away, or ideas you don't want to run yet, can be taken off the board and kept aside. This is separate from "Stop" (which stops a running agent): the task keeps its state (Todo, Review, or Error) and is just hidden from the columns.
+
+- **Setting aside**: press "Later" in a task's details and choose when to bring it back (in 1 hour, tonight 8:00 PM, tomorrow 9:00 AM, next Monday 9:00 AM, a date and time you pick, or no time). In "New task", "Save for later" creates the task without starting it, sets it aside, and then lets you choose the time (closing that dialog keeps it aside with no time).
+- **The Later list**: the "Later" button at the top shows how many tasks are set aside. It lists them with the soonest first, and you can "Change time" or "Bring back now"; click a title to open its details.
+- **Coming back**: at the chosen time the task goes back to its column and you get a bell and desktop notification. If the app was closed at that time, it comes back the next time the app starts. Tasks with no time stay aside until you bring them back. Starting a task that is set aside, or sending it a follow-up, also puts it back on the board.
+- **Which tasks**: Todo, Review and Error tasks. Running or queued tasks (stop them first), completed tasks, conversations, subtasks, tasks running subtasks or Pipeline parallel branches, and tasks in the merge queue can't be set aside.
+- Unlike the Task scheduler (which creates and runs a new task at a set time), this is for putting an existing task aside and being reminded of it later. It is not started automatically when it comes back.
 
 ## Write a daily or weekly digest
 

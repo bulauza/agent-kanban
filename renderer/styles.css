@@ -1574,6 +1574,23 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 /* 「学んだこと」の提案 */
 .d-learn .ln-item { margin: 6px 0 8px; }
 .d-learn .ln-text { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: inherit; }
+/* 計画の確認（実装の前に計画を見る） */
+.plan-box .plan-text { width: 100%; box-sizing: border-box; font-family: var(--mono, ui-monospace, monospace); font-size: 12px; line-height: 1.5; min-height: 180px; resize: vertical; }
+.plan-box .plan-feedback { width: 100%; box-sizing: border-box; margin-top: 6px; resize: vertical; }
+
+/* あとで: 列から外して置いておくタスク */
+.later-btn { position: relative; }
+.orch-chip.later { background: color-mix(in srgb, var(--run) 14%, transparent); color: var(--run); align-self: center; }
+.later-list { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; max-height: 60vh; overflow: auto; }
+.later-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.later-title { flex: 1; min-width: 0; text-align: left; background: none; border: 0; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0; }
+.later-title:hover { text-decoration: underline; }
+.later-when { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; white-space: nowrap; }
+.later-when .ic { width: 12px; height: 12px; }
+.later-btns { display: inline-flex; gap: 6px; }
+.later-opts { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; }
+.later-opt { display: flex; align-items: baseline; gap: 6px; cursor: pointer; }
+.later-opts input[type="datetime-local"] { margin-left: 22px; max-width: 240px; }
 /* リポジトリの地図 */
 .rm-box { max-height: 60vh; overflow: auto; margin: 10px 0; }
 .rm-text { width: 100%; box-sizing: border-box; resize: vertical; font-family: var(--mono, ui-monospace, monospace); font-size: 12px; padding: 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: inherit; }
