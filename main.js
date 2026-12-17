@@ -1859,6 +1859,8 @@ app.whenReady().then(async () => {
   handle('sessions:delete', ({ ids } = {}) => agents.deleteSessions(ids));
   handle('card:logs', (id) => agents.logs(id));
   handle('card:diff', (id) => agents.diff(id));
+  // 変更の説明ツアー（読む順と、ファイルごとの説明）を作る。できたらカードの diffTour に入る
+  handle('card:diffTour', (id) => agents.diffTour(id));
   handle('card:worktree', (id) => agents.worktree(id));
   handle('worktrees:usage', (opts = {}) => agents.worktreeUsage({ staleDays: opts.staleDays }));
   handle('worktrees:cleanup', ({ paths, staleDays } = {}) => agents.cleanupWorktrees(paths, { staleDays }));
