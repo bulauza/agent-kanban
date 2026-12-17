@@ -276,6 +276,20 @@ The "Progress" tab in the detail panel shows how far a task has come.
 
 For a competition task, the list of candidates, "Adopt", and "Compare" also appear here. For a subtask, the parent task and how it merges appear. For a task split into subtasks, overall progress appears, and each subtask's state and actions are on the "Subtasks" tab.
 
+## Timeline (see work over time)
+
+Choose "Timeline" in the menu (three lines) to see tasks along a time axis: time runs left to right, one row per task.
+
+- Blue: the agent was running
+- Gray: queued, waiting for a free slot
+- Orange: stopped waiting for a person — a tool approval, an answer to a question, or the spec check
+- Purple: the agent finished and the task waited for review or merge
+- Green line: when the task was merged (or marked done)
+
+The summary shows the running time, the time spent waiting on people and its share, and the tasks that waited longest. Pick 24 hours, 3 days or 7 days, and switch to "By agent" to group rows per agent. Hover a bar for its times and length; click a task name to open its card. Use it to see where work sat waiting on you, and to rethink when you clear reviews in batches or how you set priorities.
+
+State changes are recorded from this version on. Older tasks are drawn as approximate (striped) bars from their start, finish and merge times.
+
 ## Restore an earlier point
 This is separate from moving a card between columns ("Move back", from Done to Review). Here, the work itself returns to a recorded point.
 

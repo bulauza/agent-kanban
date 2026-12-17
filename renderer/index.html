@@ -6,6 +6,7 @@
     <title>Worktree Kanban</title>
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="scheduler.css" />
+    <link rel="stylesheet" href="timeline.css" />
     <link rel="stylesheet" href="settings.css" />
     <link rel="stylesheet" href="../node_modules/@xterm/xterm/css/xterm.css" />
   </head>
@@ -16,6 +17,7 @@
         <nav id="navMenu" class="nav-menu hidden" aria-label="画面の切り替え">
           <button class="nav-item" type="button" data-view="kanban"><span data-icon="logo"></span>カンバン管理</button>
           <button class="nav-item" type="button" data-view="scheduler"><span data-icon="calendar"></span>タスクスケジューラ</button>
+          <button class="nav-item" type="button" data-view="timeline"><span data-icon="clock"></span>タイムライン</button>
           <button class="nav-item" type="button" data-view="settings"><span data-icon="settings"></span>設定</button>
         </nav>
       </div>
@@ -46,6 +48,7 @@
     <div class="layout">
       <main id="board" class="board"></main>
       <main id="schedulerView" class="scheduler-view hidden"></main>
+      <main id="timelineView" class="scheduler-view timeline-view hidden"></main>
       <main id="settingsView" class="settings-view hidden"></main>
       <div id="detailBackdrop" class="d-backdrop hidden"></div>
       <aside id="detail" class="detail hidden">
@@ -103,6 +106,7 @@
     <script src="locales/slack.js"></script>
     <script src="locales/phone.js"></script>
     <script src="locales/cycles.js"></script>
+    <script src="locales/timeline.js"></script>
     <script src="locales/browser.js"></script>
     <script src="locales/cli.js"></script>
     <script src="locales/columns.js"></script>
@@ -128,6 +132,7 @@
     <script src="flow-view.js"></script>
     <script src="agent-sprite.js"></script>
     <script src="progress-eta.js"></script>
+    <script src="timeline-model.js"></script>
     <script src="../src/similar.js"></script>
     <script src="prompt-lint.js"></script>
     <script src="budget.js"></script>
@@ -141,5 +146,6 @@
     <script src="renderer.js"></script>
     <script src="columns-editor.js"></script>
     <script src="scheduler-view.js"></script>
+    <script src="timeline-view.js"></script>
   </body>
 </html>

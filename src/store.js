@@ -5,6 +5,7 @@ const { DEFAULT_RELAY_STEPS, defaultRelaySteps, DEFAULT_COMPETE_AGENTS, DEFAULT_
 const FlowModel = require('../renderer/flow-model');
 const { cleanSchedules } = require('../renderer/schedule-model');
 const { cleanCycles, cleanCycleView } = require('../renderer/cycle-model');
+const TimelineModel = require('../renderer/timeline-model');
 const I18n = require('../renderer/i18n');
 const Shared = require('./shared-settings');
 const Flaky = require('./flaky-checks');
@@ -737,6 +738,9 @@ class Store {
   }
 
   save() {
+    // 状態が変わったタスクの時刻を残す（タイムラインの表示に使う）。変わった直後に呼ばれるので、ここで時刻を取る
+    const now = Date.now();
+    for (const c of this.data.cards) TimelineModel.record(c, now);
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.flush(), 300);
   }

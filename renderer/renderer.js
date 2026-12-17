@@ -981,10 +981,11 @@ function renderRemoteInfo() {
   el.onclick = () => openRemoteSettings();
 }
 
-// 表示する画面（カンバン管理 / タスクスケジューラ / 設定）を DOM に反映する
+// 表示する画面（カンバン管理 / タスクスケジューラ / タイムライン / 設定）を DOM に反映する
 function applyView() {
   $('board').classList.toggle('hidden', state.view !== 'kanban');
   $('schedulerView').classList.toggle('hidden', state.view !== 'scheduler');
+  $('timelineView').classList.toggle('hidden', state.view !== 'timeline');
   $('settingsView').classList.toggle('hidden', state.view !== 'settings');
   document.querySelectorAll('#navMenu [data-view]').forEach((b) => {
     const on = b.dataset.view === state.view;
@@ -1013,6 +1014,12 @@ function renderSchedulerView() {
   else $('schedulerView').innerHTML = tr('<div class="empty-state"><h2>タスクスケジューラを読み込めませんでした</h2><p>アプリを開き直しても直らないときは、最新の版に更新してください。</p></div>');
 }
 
+// タイムライン画面を描く。timeline-view.js が読み込めていなくても、ほかの画面は止めない
+function renderTimelineView() {
+  if (typeof window.TimelineView?.render === 'function') window.TimelineView.render();
+  else $('timelineView').innerHTML = tr('<div class="empty-state"><h2>タイムラインを読み込めませんでした</h2><p>アプリを開き直しても直らないときは、最新の版に更新してください。</p></div>');
+}
+
 // タスクの内容をコピーして、スケジュールの登録画面を開く
 function openScheduleEditor(c) {
   if (typeof window.SchedulerView?.openEditor !== 'function') return toast(tr('タスクスケジューラを読み込めませんでした'));
@@ -1032,6 +1039,7 @@ function renderBoard() {
   renderChatBtn();
   $('runInfo').textContent = tr('実行中 {running}/{v}', { running, v: (settings.maxParallel || 1) });
   if (state.view === 'scheduler') return renderSchedulerView();
+  if (state.view === 'timeline') return renderTimelineView();
   if (state.view === 'settings') return renderSettingsViewIfStale();
 
   if (!settings.repoPath) {
@@ -8032,12 +8040,17 @@ api.appInfo().then(
 })();
 
 AppView.bindNavMenu({ button: $('navBtn'), menu: $('navMenu'), doc: document, onSelect: setView });
+// タイムラインは「いま」が進むので、開いているあいだは 1分ごとに描き直す（ボードが変わったときは renderBoard から描き直す）
+setInterval(() => {
+  if (state.view === 'timeline' && !document.hidden) renderTimelineView();
+}, 60 * 1000);
 // 上部のバーの「その他」（スマホ・セッション）。項目の動きはそれぞれの onclick で、ここでは選んだら閉じるだけ
 AppView.bindNavMenu({ button: $('moreBtn'), menu: $('moreMenu'), doc: document, item: '.nav-item', onSelect: () => {} });
 applyView();
 // scheduler-view.js は renderer.js のあとに読むので、最初の描画に間に合わなかったときは読み終わってから描き直す
 document.addEventListener('DOMContentLoaded', () => {
   if (state.view === 'scheduler') renderSchedulerView();
+  if (state.view === 'timeline') renderTimelineView();
 });
 
 (async () => {
