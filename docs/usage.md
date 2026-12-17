@@ -145,6 +145,18 @@ When a task is completed or sent back (you send a follow-up asking for fixes to 
 - To write the suggestions, the task's agent is called once more on its own (it does not change files; if there is nothing worth noting, nothing appears)
 - You can turn this off with "When a task is completed or sent back, have the agent write down the pitfalls of this repository" in Settings (per project)
 
+## Architecture decision records (ADR)
+When a task is ready for review, the agent drafts a short document (an ADR: Architecture Decision Record) on what was chosen and why the alternatives were not. Six months later, when you wonder "why is it like this?", the answer is in the repository.
+
+- The draft appears at the end of the task's "Chat" tab as awaiting approval (and in 🔔). Edit the title and body (Markdown) if needed, then choose "Approve and commit" or "Don't keep"
+- It contains a title, the date, the task name, context, the decision, the alternatives not chosen and why, and the consequences. If there is no design decision worth recording (a small fix, for example), nothing appears
+- Approving writes it to `docs/adr/NNNN-short-title.md` in the worktree (numbered from 0001; non-English titles are kept in the file name) and commits it to the task branch as `docs: ADR NNNN title`. It is part of the merge or PR and shows in the diff
+- When the task is sent back and is ready for review again, the draft is rewritten. If an ADR was already approved, the revision updates that file ("Don't keep" leaves it as it was)
+- If a draft is still awaiting approval when you open "Merge…" or "Create PR", it is shown there, and you can choose "Approve, commit, then continue", "Don't keep", or "Decide later (don't include the ADR)". The merge queue does not stop for a pending draft; it merges without the ADR
+- The first instruction of new tasks includes a list of ADR titles and file paths (up to the 30 newest)
+- To write the draft, the task's agent is called once more on its own (it does not change files)
+- You can turn this off with "When a task is ready for review, have the agent draft an architecture decision record (ADR)" in Settings, and change the folder (both per project)
+
 ## Run tasks at a set time (Task scheduler)
 
 Press the menu button (three lines) at the left end of the top bar to switch between "Kanban", "Task scheduler", and "Settings". Kanban is the usual board. For Settings, see [settings.md](settings.md).

@@ -86,6 +86,8 @@ See [usage.md](usage.md#update-issue-status-automatically) and [integrations.md]
 | --- | --- |
 | Skill selected by default on a new task | The skill already selected when you open "+ New task" (for both plain language and Issues) |
 | Pin down the spec | If a new task is not specific enough, the agent asks questions to pin down the spec before development starts (on by default) |
+| Architecture decision records (ADR) | When a task is ready for review, the agent drafts what was chosen and why the alternatives were not. Approved drafts are written as numbered files in the ADR folder and committed to the task branch, and new tasks get a list of the ADRs with their first instruction (on by default) |
+| ADR folder | The folder in the repository where ADRs are written (`docs/adr` by default) |
 | Notes on what was learned | When a task is completed or sent back, the agent suggests pitfalls of this repository. Approved ones are added to `.worktree-kanban/notes.md` and passed to the next tasks (on by default) |
 | When a subtask finishes | The default for whether to merge into the parent branch automatically or after you check it. Each task can change this before it starts |
 | Task cost limit (USD) | When a task's cost reaches this, the agent is stopped for you to confirm (the next Pipeline step and CI auto-fix do not start either). Raise the limit to continue from where it stopped. Blank means no limit. Each task can change it from "Budget" in the Progress tab |

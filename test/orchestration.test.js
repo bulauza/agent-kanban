@@ -46,6 +46,7 @@ function setup() {
     enabledAgents: ['claude', 'codex', 'antigravity', 'gemini', 'cursor'],
     specCheck: false, // ここでは指示をそのまま渡したときの流れを確かめる（仕様の確認は agent.test.js で確かめる）
     learnNotes: false, // 完了・差し戻しのときの「学んだこと」の提案（補助の呼び出し）は learnings.test.js で確かめる
+    adr: false, // レビュー待ちのときの ADR の下書き（補助の呼び出し）は adr.test.js で確かめる
   });
   const agents = new AgentManager(store, { mcpScript: path.join(__dirname, '..', 'src', 'permission-mcp.js'), mcpDir: path.join(tmp, 'data', 'mcp'), nodeBin: process.execPath });
   const calls = () =>

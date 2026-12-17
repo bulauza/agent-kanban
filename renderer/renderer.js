@@ -2826,6 +2826,12 @@ $('detailBody').addEventListener('keydown', (e) => {
   if (c) sendReplyAnswer(form, c);
 });
 function logActionClick(e) {
+  const ad = e.target.closest('[data-adract]');
+  if (ad) {
+    const c = card(state.selected);
+    if (c) adrAction(c, ad);
+    return;
+  }
   const ln = e.target.closest('[data-lnact]');
   if (ln) {
     const c = card(state.selected);
@@ -3115,6 +3121,7 @@ function chatActionsHtml(c) {
     completeBoxHtml(c),
     fixTaskBoxHtml(c),
     learningsBoxHtml(c),
+    adrBoxHtml(c),
   ];
   return parts.join('');
 }
@@ -3180,6 +3187,49 @@ function learningsBoxHtml(c) {
   const rows = items.map((x) => tr('<div class="ln-item" data-lid="{id}"><textarea class="ln-text" rows="2" maxlength="300">{text}</textarea><div class="cf-actions"><button class="btn small primary" data-lnact="add" data-lid="{id}">承認して足す</button><button class="btn small ghost" data-lnact="skip" data-lid="{id}">見送る</button></div></div>', { id: esc(x.id), text: esc(x.text) })).join('');
   return tr('<div class="d-fix d-learn"><b>{v}このリポジトリで学んだこと（{n} 件の提案）</b><small>{who} が、次からのタスクで同じところでつまずかないように書き残しました。承認すると {file} に足し、次からのタスクの最初の指示に添えて渡します。文は直してから承認できます。</small>{rows}{all}</div>', { v: icon('bulb'), n: items.length, who: esc(agentShort(agentOf(c))), file: '<code>.worktree-kanban/notes.md</code>', rows, all: items.length > 1 ? tr('<div class="cf-actions"><button class="btn small" data-lnact="addAll">すべて承認して足す</button></div>') : '' });
 }
+// 設計の判断の記録（ADR）の下書き（承認すると worktree の docs/adr に書いて、このブランチにコミットする）
+const pendingAdr = (c) => (c && c.adr && c.adr.state === 'pending' ? c.adr : null);
+function adrFieldsHtml(a, prefix) {
+  return `<label class="field"><span>${esc(tr('題名'))}</span><input class="adr-title" id="${prefix}AdrTitle" maxlength="120" value="${esc(a.title)}" /></label>
+    <label class="field"><span>${esc(tr('本文（Markdown）'))}</span><textarea class="adr-body" id="${prefix}AdrBody" rows="12">${esc(a.body)}</textarea></label>`;
+}
+function adrBoxHtml(c) {
+  const a = pendingAdr(c);
+  if (!a) return '';
+  const note = a.rel ? tr('承認すると {file} を書き直して、このブランチにコミットします。', { file: a.rel }) : tr('承認すると、ADR の置き場所に連番のファイルで書いて、このブランチにコミットします（マージや PR に含まれます）。');
+  return `<div class="d-fix d-adr"><b>${icon('note')}${esc(tr('設計の判断の記録（ADR）の下書き'))}</b><small>${esc(tr('{who} が、このタスクで決めた設計の判断を書きました。', { who: agentShort(agentOf(c)) }))}${esc(note)}${esc(tr('題名と本文は直してから承認できます。'))}</small>
+    ${adrFieldsHtml(a, 'd')}
+    <div class="cf-actions"><button class="btn small primary" data-adract="approve">${esc(tr('承認してコミット'))}</button><button class="btn small ghost" data-adract="dismiss">${esc(tr('残さない'))}</button></div></div>`;
+}
+async function adrAction(c, btn) {
+  if (btn.disabled) return;
+  const approve = btn.dataset.adract === 'approve';
+  const box = btn.closest('.d-adr');
+  const title = box ? box.querySelector('.adr-title').value : undefined;
+  const body = box ? box.querySelector('.adr-body').value : undefined;
+  btn.disabled = true;
+  const r = await run(() => api.settleAdr(c.id, { approve, title, body }));
+  btn.disabled = false;
+  if (r && approve) toast(r.committed ? tr('ADR を {file} に書いてコミットしました', { file: r.rel }) : tr('ADR は前と同じ中身だったので、コミットしませんでした'), 'ok');
+}
+// マージ・PR の画面に出す ADR の下書き（その場で承認か「残さない」を選ぶ）
+function adrChoiceHtml(c, prefix) {
+  const a = pendingAdr(c);
+  if (!a) return '';
+  return `<div class="adr-choice"><b>${esc(tr('承認待ちの ADR の下書きがあります'))}</b>
+    <label class="check"><input type="radio" name="${prefix}AdrAct" value="approve" checked /> ${esc(tr('承認して、コミットしてから進める'))}</label>
+    <label class="check"><input type="radio" name="${prefix}AdrAct" value="dismiss" /> ${esc(tr('残さない'))}</label>
+    <label class="check"><input type="radio" name="${prefix}AdrAct" value="later" /> ${esc(tr('今は決めない（ADR は含めない）'))}</label>
+    <details class="adr-edit"><summary>${esc(a.title)}</summary>${adrFieldsHtml(a, prefix)}</details></div>`;
+}
+function readAdrChoice(c, prefix) {
+  if (!pendingAdr(c)) return undefined;
+  const el = document.querySelector(`input[name="${prefix}AdrAct"]:checked`);
+  const act = el ? el.value : 'approve';
+  if (act === 'later') return undefined;
+  if (act === 'dismiss') return { approve: false };
+  return { approve: true, title: $(`${prefix}AdrTitle`).value, body: $(`${prefix}AdrBody`).value };
+}
 async function learningsAction(c, btn) {
   if (btn.disabled) return;
   const act = btn.dataset.lnact;
@@ -3233,7 +3283,7 @@ function chatPending(c) {
   return !!(c && ((c.questions || []).length || isSpecPending(c) || hasSubtaskProposal(c) || (c.awaitingReply && (c.status === 'review' || c.status === 'failed'))));
 }
 function hasChatActions(c) {
-  return !!(c && (chatPending(c) || isInterrupted(c) || budgetBoxHtml(c) || conflictBoxHtml(c) || subtaskConflictHtml(c) || subtaskNeedsCheck(c) || pendingLearnings(c).length));
+  return !!(c && (chatPending(c) || isInterrupted(c) || budgetBoxHtml(c) || conflictBoxHtml(c) || subtaskConflictHtml(c) || subtaskNeedsCheck(c) || pendingLearnings(c).length || pendingAdr(c)));
 }
 // 中身が変わったときだけ描き直す（選びかけのラジオや入力中の文字を消さない）
 function drawLogActions(c, force) {
@@ -5244,6 +5294,7 @@ async function openMerge(c) {
      <label class="check"><input type="checkbox" id="mPush" ${info.hasOrigin && state.board.settings.pushAfterMerge !== false ? 'checked' : ''} ${info.hasOrigin ? '' : 'disabled'} />${tr(' マージしたあと origin に push する（')}<code id="mPushTarget">origin/…</code>${tr(' にも反映）')}</label>
      ${info.hasOrigin ? '' : `<p class="muted small">${tr('このリポジトリには origin がないので、ローカルのブランチにだけマージします。')}</p>`}
      <label class="check"><input type="checkbox" id="mKeep" />${tr(' マージ後もタスクを続ける（worktree とブランチを残す）')}</label>
+     ${adrChoiceHtml(c, 'm')}
      <p class="muted small" id="mHint"></p>
      <div class="modal-actions"><button class="btn ghost" id="mCancel">${tr('キャンセル')}</button><button class="btn" id="mQueue" title="${esc(tr('順番が来たら、マージ先に追いつく → テスト（セットアップ・実行のスクリプト）→ マージ を自動で進めます'))}">${tr('マージキューに入れる')}</button><button class="btn primary" id="mOk">${tr('マージ')}</button></div>`,
     () => {
@@ -5270,6 +5321,12 @@ async function openMerge(c) {
         if ($('mTarget').value === '__new__') return;
         const target = $('mTarget').value;
         $('mQueue').disabled = true;
+        // ADR の下書きは、キューに入れる前に承認（コミット）か「残さない」を済ませる
+        const adr = readAdrChoice(c, 'm');
+        if (adr && !(await run(() => api.settleAdr(c.id, adr)))) {
+          $('mQueue').disabled = false;
+          return;
+        }
         const res = await run(() => api.queueMerge(c.id, { target, keep: $('mKeep').checked, push: $('mPush').checked }));
         if (!res) {
           $('mQueue').disabled = false;
@@ -5285,7 +5342,7 @@ async function openMerge(c) {
         $('mOk').disabled = true;
         const push = $('mPush').checked;
         $('mOk').textContent = push ? tr('マージして push しています…') : tr('マージしています…');
-        const res = await runBusy(push ? tr('{target} にマージして push しています…', { target }) : tr('{target} にマージしています…', { target }), () => api.merge(c.id, { target, createNew: isNew, keep: $('mKeep').checked, push }));
+        const res = await runBusy(push ? tr('{target} にマージして push しています…', { target }) : tr('{target} にマージしています…', { target }), () => api.merge(c.id, { target, createNew: isNew, keep: $('mKeep').checked, push, adr: readAdrChoice(c, 'm') }));
         $('mOk').textContent = tr('マージ');
         if (res && res.conflict) {
           closeModal();
@@ -5323,6 +5380,7 @@ async function openPr(c) {
      ${updating ? '' : `<label class="field"><span>${tr('タイトル')}</span><input id="pTitle" value="${esc(title)}" /></label>
      <label class="field"><span>${tr('本文')}</span><textarea id="pBody" rows="10">${esc(body)}</textarea></label>
      <p class="muted small pr-draft"><span id="pDraftNote"></span> <button class="btn small ghost" type="button" id="pRedraft" hidden>${tr('書き直してもらう')}</button></p>`}
+     ${adrChoiceHtml(c, 'p')}
      <label class="check"><input type="checkbox" id="pKeep" checked />${prTr(c, tr(' PR を作ったあともタスクを続ける（worktree とブランチを残す）'))}</label>
      <p class="muted small" id="pHint"></p>
      <div class="modal-actions"><button class="btn ghost" id="pCancel">${tr('キャンセル')}</button><button class="btn primary" id="pOk">${updating ? tr('push して更新') : prTr(c, tr('PR を作成'))}</button></div>`,
@@ -5383,6 +5441,7 @@ async function openPr(c) {
             title: $('pTitle') ? $('pTitle').value : '',
             body: $('pBody') ? $('pBody').value : '',
             keep: $('pKeep').checked,
+            adr: readAdrChoice(c, 'p'),
           }),
         );
         $('pOk').disabled = false;
@@ -6025,6 +6084,9 @@ function renderSettingsView() {
       <small class="muted s-note">${tr('仕様を詰めるときに、分けたほうがよい大きなタスクなら、エージェントがサブタスクに分けることを提案します（「サブタスクでやる」と答えたら分けます）。開始前のタスクには、進捗タブから手動でサブタスクを足せます（足したあとは「サブタスク」タブで見られます）。')}</small>
       <label class="check"><input type="checkbox" id="sLearnNotes" ${s.learnNotes !== false ? 'checked' : ''} /> ${tr('タスクが完了・差し戻されたときに、このリポジトリでのはまりどころをエージェントに書き残してもらう')}</label>
       <small class="muted s-note">${tr('提案はタスクのチャットの最後に出ます。承認したものだけを .worktree-kanban/notes.md に足し、次からのタスクの最初の指示に添えて渡します（コミットすると、チームで同じメモを使えます）。提案を書いてもらう分だけ、少しトークンを使います。')}</small>
+      <label class="check"><input type="checkbox" id="sAdr" ${s.adr !== false ? 'checked' : ''} /> ${tr('タスクがレビュー待ちになったら、設計の判断の記録（ADR）の下書きをエージェントに書いてもらう')}</label>
+      <label class="field"><span>${esc(tr('ADR の置き場所（リポジトリの中のフォルダ）'))}</span><input id="sAdrDir" value="${esc(s.adrDir || 'docs/adr')}" placeholder="docs/adr" /></label>
+      <small class="muted s-note">${tr('「何を選び、なぜ別の案を選ばなかったか」を短い Markdown にしてもらい、チャットの最後に出します。承認したものだけを、この置き場所に連番のファイル（例: 0001-題名.md）で書いて、タスクのブランチにコミットします。新しいタスクの最初の指示に、ADR の題名と場所の一覧（新しいものから 30 件まで）を添えます。下書きを書いてもらう分だけ、少しトークンを使います。')}</small>
       <label class="check"><input type="checkbox" id="sRequireTodos" ${s.requireTodos === true ? 'checked' : ''} /> ${tr('エージェントに、作業を始めるときに必ず TODO リストを作ってもらう')}</label>
       <small class="muted s-note">${tr('オンにすると、小さな作業や追加指示でも TODO リストを作ってもらい、カードと進捗タブの「レビュー待ちまでの見込み」を TODO の完了数から出します。TODO を作る分だけ、少し時間とトークンが増えます。オフのときは、TODO を作るかはエージェントに任せます（作らないときは、エージェントが報告する進み具合から見込みを出します）。TODO のツールがないエージェントは、オンでも進み具合の報告になります。')}</small>
       <label class="field">${tr('<span>サブタスクが終わったら（既定。タスクごとに開始前に変えられます）</span>')}<select id="sSubtaskMerge"><option value="auto"${s.subtaskMerge !== 'review' ? ' selected' : ''}>${tr('自動で親のブランチにマージする')}</option><option value="review"${s.subtaskMerge === 'review' ? ' selected' : ''}>${tr('確かめてからマージする')}</option></select></label>
@@ -6728,6 +6790,9 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
         ...($('sLearnNotes').checked !== (s.learnNotes !== false) ? { learnNotes: $('sLearnNotes').checked } : {}),
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
+        ...($('sAdr').checked !== (s.adr !== false) ? { adr: $('sAdr').checked } : {}),
+        ...(($('sAdrDir').value.trim() || 'docs/adr') !== (s.adrDir || 'docs/adr') ? { adrDir: $('sAdrDir').value.trim() } : {}),
+        // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
         ...($('sRequireTodos').checked !== (s.requireTodos === true) ? { requireTodos: $('sRequireTodos').checked } : {}),
         ciAutoFix: $('sCiAutoFix').checked,
         reviewAutoFix: $('sReviewAutoFix').checked,
@@ -6775,6 +6840,8 @@ function sharedKeyLabel(k) {
     defaultSkill: tr('最初から選んでおくスキル'),
     specCheck: tr('仕様の確認'),
     learnNotes: tr('学んだことのメモ'),
+    adr: tr('設計の判断の記録（ADR）'),
+    adrDir: tr('ADR の置き場所'),
     requireTodos: tr('TODO リストを必ず作る'),
     ciAutoFix: tr('CI の失敗の自動修正'),
     reviewAutoFix: tr('レビューコメントの自動修正'),
@@ -6833,6 +6900,8 @@ const SHARED_FIELD_IDS = {
   defaultSkill: 'sSkill',
   specCheck: 'sSpecCheck',
   learnNotes: 'sLearnNotes',
+  adr: 'sAdr',
+  adrDir: 'sAdrDir',
   requireTodos: 'sRequireTodos',
   ciAutoFix: 'sCiAutoFix',
   reviewAutoFix: 'sReviewAutoFix',

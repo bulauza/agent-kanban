@@ -29,6 +29,7 @@ const FixTask = require('./fix-task');
 const PrMessage = require('./pr-message');
 const CommitMessage = require('./commit-message');
 const Learnings = require('./learnings');
+const Adr = require('./adr');
 const Checkpoints = require('./checkpoints');
 const { SCRIPT_KINDS, SCRIPT_SETTINGS, PORT_START, PORT_END, PORT_COUNT, portsFree, cleanScript, appendOutput, startScript } = require('./worktree-scripts');
 const { SHARED_REL } = require('./shared-settings');
@@ -134,6 +135,11 @@ function talkExcerpt(c, { size: max = 6000, skipPrompt = true } = {}) {
   return picked;
 }
 // エージェントに渡すタイトル。開始したあとにタイトルを変えても、エージェントには新しいタイトルを渡さない（画面の表示だけ変える）
+// 今日の日付（ローカル時刻の YYYY-MM-DD）
+function localDate(d = new Date()) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 function agentTitle(c) {
   return (c && c.agentTitle) || (c && c.title) || '';
 }
@@ -1486,6 +1492,146 @@ class AgentManager extends EventEmitter {
     return { added };
   }
 
+  // ---------- 設計の判断の記録（ADR。docs/adr/NNNN-題名.md） ----------
+
+  // 下書きを作れるか（プロジェクトの設定でオン・git のタスク・会話やサブタスクでない・worktree があり、作業をした）
+  canAdr(c) {
+    if (!c || isChat(c) || isNoGit(c) || c.readOnly || !c.repoPath || !c.worktreePath || c.subtaskOf) return false;
+    if (this.store.repoSettings(c.repoPath).adr === false) return false;
+    return (c.logs || []).some((l) => l.kind === 'text');
+  }
+
+  adrDirOf(c) {
+    return Adr.cleanAdrDir(this.store.repoSettings(c.repoPath).adrDir);
+  }
+
+  /**
+   * タスクがレビュー待ちになったときに、補助のエージェントに ADR の下書きを書いてもらい、カードに「承認待ち」として残す。
+   * 差し戻しのあとにまたレビュー待ちになったら、前の下書き（または承認済みの ADR）を渡して書き直してもらう（裏で動かし、失敗しても何もしない）
+   * @returns {Promise<object|null>} 新しい下書き
+   */
+  proposeAdr(c) {
+    if (!this.canAdr(c)) return Promise.resolve(null);
+    if (!this.adrRuns) this.adrRuns = new Map();
+    // 同じカードで動いているあいだに来たら、終わってから続けて頼む（古いほうの結果は使わない）
+    const prev = this.adrRuns.get(c.id);
+    const seq = (c.adrSeq = (c.adrSeq || 0) + 1);
+    const job = (prev || Promise.resolve()).then(() => this.runAdr(c, seq)).catch(() => null);
+    this.adrRuns.set(c.id, job);
+    job.then(() => {
+      if (this.adrRuns.get(c.id) === job) this.adrRuns.delete(c.id);
+    });
+    return job;
+  }
+
+  async runAdr(c, seq) {
+    if (seq !== c.adrSeq || !this.canAdr(c)) return null;
+    const relDir = this.adrDirOf(c);
+    const existing = Adr.listRepoAdrs(c.worktreePath, relDir).filter((x) => !(c.adr && c.adr.name && x.rel.endsWith(`/${c.adr.name}`)));
+    let changes = '';
+    try {
+      if (c.baseCommit) changes = (await git.git(c.worktreePath, ['diff', '--stat', c.baseCommit])).trim();
+    } catch {
+      changes = '';
+    }
+    const prompt = Adr.buildAdrPrompt({
+      title: agentTitle(c),
+      prompt: c.prompt,
+      talk: talkExcerpt(c, { size: 5000 }),
+      date: localDate(),
+      changes,
+      existing,
+      previous: c.adr && c.adr.state !== 'dismissed' ? c.adr.body : '',
+    });
+    const agent = this.helperAgent(c);
+    let text;
+    try {
+      text = await this.askOnce(agent, c.worktreePath, prompt, agent === agentOf(c) ? c.model : '', 180000);
+    } catch {
+      return null;
+    }
+    // 待っているあいだに消された・また動き出した・新しく頼んだ・片付けた: この結果は使わない
+    if (!this.store.card(c.id) || seq !== c.adrSeq || c.status !== 'review' || !c.worktreePath) return null;
+    const draft = Adr.parseAdr(text);
+    const prev = c.adr || null;
+    if (!draft) {
+      // 残すほどの判断はなかった: 承認待ちの古い下書きは下げる（承認済みの ADR はそのまま）
+      if (prev && prev.state === 'pending') {
+        c.adr = prev.file ? { ...prev, state: 'approved', body: prev.approvedBody || prev.body, title: prev.approvedTitle || prev.title } : null;
+        this.log(c, 'system', tr('{agentShort} が、残すほどの設計の判断はないと答えたので、ADR の下書きを下げました', { agentShort: agentShort(agent) }));
+        this.store.save();
+        this.changed(c);
+      }
+      return null;
+    }
+    const body = Adr.withMeta(draft.body, { date: localDate(), task: agentTitle(c) });
+    // 承認済みの ADR があれば、そのファイルを書き直す形にする
+    const keep = prev && prev.file && (prev.state === 'approved' || prev.state === 'pending') ? { file: prev.file, rel: prev.rel, name: prev.name, num: prev.num, approvedTitle: prev.approvedTitle || prev.title, approvedBody: prev.approvedBody || prev.body } : {};
+    c.adr = { id: crypto.randomBytes(4).toString('hex'), title: draft.title, body, state: 'pending', at: Date.now(), ...keep };
+    this.log(c, 'system', keep.file ? tr('{agentShort} が、ADR（{file}）の直しを書きました。チャットの最後で確かめて、承認するとこのブランチにコミットします', { agentShort: agentShort(agent), file: keep.rel }) : tr('{agentShort} が、設計の判断の記録（ADR）の下書きを書きました。チャットの最後で確かめて、承認すると {dir} に書いてこのブランチにコミットします', { agentShort: agentShort(agent), dir: relDir }));
+    this.notify(c, 'adr', tr('ADR の下書き: {title}', { title: c.title }), draft.title);
+    this.store.save();
+    this.changed(c);
+    return c.adr;
+  }
+
+  /**
+   * ADR の下書きを承認して worktree に書き、タスクのブランチにコミットする（題名・本文は直したものにできる）。残さない（dismiss）こともできる
+   * @param {string} id カード
+   * @param {{ approve?: boolean, title?: string, body?: string }} opts
+   * @returns {Promise<{ file?: string, rel?: string, num?: number, committed?: boolean, dismissed?: boolean }>}
+   */
+  async settleAdr(id, { approve = true, title, body } = {}) {
+    const c = this.must(id);
+    const a = c.adr;
+    if (!a || a.state !== 'pending') throw new Error(tr('承認待ちの ADR の下書きがありません'));
+    if (!approve) {
+      if (a.file) Object.assign(a, { state: 'approved', title: a.approvedTitle || a.title, body: a.approvedBody || a.body, settledAt: Date.now() });
+      else Object.assign(a, { state: 'dismissed', settledAt: Date.now() });
+      this.log(c, 'system', a.file ? tr('ADR の直しは残さず、{file} は前のままにしました', { file: a.rel }) : tr('ADR の下書きは残さないことにしました'));
+      this.store.save();
+      this.changed(c);
+      return { dismissed: true };
+    }
+    if (!c.worktreePath || !fs.existsSync(c.worktreePath)) throw new Error(tr('worktree がないので、ADR をコミットできません'));
+    if (['running', 'queued'].includes(c.status)) throw new Error(tr('エージェントが動いているあいだは、ADR をコミットできません。終わってから承認してください'));
+    const t = Adr.cleanTitle(typeof title === 'string' && title.trim() ? title : a.title);
+    const text = String(typeof body === 'string' && body.trim() ? body : a.body).slice(0, Adr.MAX_BODY_CHARS);
+    if (!t) throw new Error(tr('ADR の題名を入れてください'));
+    const relDir = this.adrDirOf(c);
+    // 前に承認したファイルの置き場所が設定と違っていたら（設定を変えた）、新しい置き場所に新しい番号で書く
+    const sameDir = a.rel && a.rel.slice(0, a.rel.lastIndexOf('/')) === relDir;
+    const w = Adr.writeAdr(c.worktreePath, relDir, { title: t, body: text, file: sameDir ? a.name : '' });
+    const msg = w.updated ? `docs: ADR ${String(w.num).padStart(4, '0')} を更新 ${t}` : `docs: ADR ${String(w.num).padStart(4, '0')} ${t}`;
+    let committed = false;
+    try {
+      await git.git(c.worktreePath, ['add', '--', w.rel]);
+      const st = await git.git(c.worktreePath, ['status', '--porcelain', '--', w.rel]);
+      if (st.trim()) {
+        await git.git(c.worktreePath, [...(await git.identityArgs(c.worktreePath)), 'commit', '-q', '-m', msg, '--', w.rel]);
+        committed = true;
+      }
+    } catch (err) {
+      this.log(c, 'error', tr('ADR のコミットに失敗しました: {message}', { message: err.message }));
+      this.changed(c);
+      throw err;
+    }
+    Object.assign(a, { state: 'approved', title: t, body: Adr.withTitle(text, t), file: w.file, rel: w.rel, name: w.name, num: w.num, settledAt: Date.now() });
+    a.approvedTitle = a.title;
+    a.approvedBody = a.body;
+    this.log(c, 'system', committed ? tr('ADR を {file} に書いて、このブランチにコミットしました', { file: w.rel }) : tr('ADR は {file} と同じ中身だったので、コミットしませんでした', { file: w.rel }));
+    this.store.save();
+    this.changed(c);
+    return { file: w.file, rel: w.rel, num: w.num, committed };
+  }
+
+  // マージ・PR を作る前に、そのダイアログで選んだ ADR の扱い（承認・残さない）を先に済ませる
+  async settleAdrBefore(c, adr) {
+    if (!adr || !c.adr || c.adr.state !== 'pending') return;
+    const o = typeof adr === 'object' ? adr : { approve: adr !== 'dismiss' };
+    await this.settleAdr(c.id, { approve: o.approve !== false && o.action !== 'dismiss', title: o.title, body: o.body });
+  }
+
   // ---------- カード操作 ----------
 
   /**
@@ -1732,6 +1878,11 @@ class AgentManager extends EventEmitter {
     if (!isChat(c)) body = withProgressNote(body, this.requireTodos(c));
     // このリポジトリで学んだこと（.worktree-kanban/notes.md）を添える
     if (!isChat(c) && !isNoGit(c) && this.store.repoSettings(c.repoPath).learnNotes !== false) body = Learnings.withNotes(body, Learnings.readNotes(c.repoPath));
+    // 設計の判断の記録（ADR）の題名と場所の一覧を添える（新しいものから 30 件まで）
+    if (!isChat(c) && !isNoGit(c)) {
+      const rs = this.store.repoSettings(c.repoPath);
+      if (rs.adr !== false) body = Adr.withAdrs(body, Adr.listRepoAdrs(c.repoPath, rs.adrDir));
+    }
     const p = this.skillPrompt(c, c.skill, providers.withPersona(c.persona, inSpecCheck(c) ? withSpecCheck(body) : body));
     return c.relay && !isChat(c) ? buildRelayFirstPrompt(c, p) : p;
   }
@@ -4731,6 +4882,8 @@ class AgentManager extends EventEmitter {
           if (isChat(c)) this.notify(c, 'awaiting', tr('返事: {title}', { title: c.title }), c.lastText || tr('{who} が返事をしました', { who: agentShort(agent) }));
           else if (plan && plan.limitMsg) this.notify(c, 'review', tr('ループの上限: {title}', { title: c.title }), plan.limitMsg);
           else this.notify(c, 'review', tr('レビュー待ち: {title}', { title: c.title }), c.lastText || (isNoGit(c) ? tr('作業が終わりました。フォルダの中身を確かめてください') : tr('作業が終わりました。差分を確かめてください')));
+          // レビュー待ちになった: 設計の判断の記録（ADR）の下書きを裏で書いてもらう（差し戻しのあとは書き直してもらう）
+          if (!isChat(c) && !(plan && plan.limitMsg)) this.proposeAdr(c);
         }
       } else {
         c.status = 'failed';
@@ -5596,6 +5749,9 @@ class AgentManager extends EventEmitter {
 
     if (await git.mergeInProgress(c.worktreePath)) throw new Error(tr('コンフリクトの解消が終わっていません。「解消した」を押すか、取り込みを中止してください'));
 
+    // マージの画面で選んだ ADR の下書きの扱い（承認ならコミットしてからマージする）
+    await this.settleAdrBefore(c, opts.adr);
+
     this.merging = this.merging || new Set();
     this.merging.add(id);
     try {
@@ -5781,6 +5937,9 @@ class AgentManager extends EventEmitter {
     git.assertSafeRef(base, this.prText(c, tr('PR のマージ先のブランチ名')));
     if (!(await git.hasRemote(top, 'origin'))) throw new Error(this.prText(c, tr('このリポジトリに origin がありません。GitHub のリポジトリを origin に設定してください')));
     if (await git.mergeInProgress(c.worktreePath)) throw new Error(tr('コンフリクトの解消が終わっていません。「解消した」を押すか、取り込みを中止してください'));
+
+    // PR を作る画面で選んだ ADR の下書きの扱い（承認ならコミットしてから push する）
+    await this.settleAdrBefore(c, opts.adr);
 
     this.merging = this.merging || new Set();
     this.merging.add(id);

@@ -90,6 +90,7 @@ contextBridge.exposeInMainWorld('api', {
   acceptSubtasks: (id, p) => call('subtasks:accept', { ...(p || {}), id }),
   declineSubtasks: (id) => call('subtasks:decline', id),
   settleLearnings: (id, p) => call('learnings:settle', { ...(p || {}), id }),
+  settleAdr: (id, p) => call('adr:settle', { ...(p || {}), id }),
   approveSubtask: (id) => call('subtasks:approve', id),
   startSubtaskOnly: (id, key) => call('subtasks:startOne', { id, key }),
   moveSubtask: (id, key, to) => call('subtasks:move', { id, key, to }),

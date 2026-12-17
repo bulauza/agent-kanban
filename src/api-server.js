@@ -60,6 +60,7 @@ const API_CHANNELS = new Set([
   'subtasks:accept',
   'subtasks:decline',
   'learnings:settle',
+  'adr:settle',
   'subtasks:approve',
   'subtasks:startOne',
   'notifications:read',

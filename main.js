@@ -441,6 +441,13 @@ async function claudeConfigFor(repo) {
   return w ? (await wsl.claudeConfigDir(w.distro)) || undefined : undefined;
 }
 
+// マージ・PR の画面で選んだ ADR の下書きの扱い（承認ならその題名・本文。残さないなら dismiss）
+function cleanAdrChoice(adr) {
+  if (!adr || typeof adr !== 'object') return undefined;
+  if (adr.approve === false) return { approve: false };
+  return { approve: true, title: typeof adr.title === 'string' ? adr.title : undefined, body: typeof adr.body === 'string' ? adr.body : undefined };
+}
+
 function handle(channel, fn) {
   localHandlers.set(channel, fn);
   ipcMain.handle(channel, async (_e, arg) => {
@@ -1545,7 +1552,7 @@ app.whenReady().then(async () => {
     return { branches, current, hasOrigin };
   });
   handle('settings:update', (patch) => {
-    const allowed = ['portStart', 'portCount', 'baseBranch', 'permissionMode', 'allowedTools', 'model', 'claudePath', 'maxParallel', 'defaultSkill', 'integration', 'issueProvider', 'issueComments', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'suggestSkillsOnDone', 'promptLint', 'deleteSessionsOnMerge', 'specCheck', 'learnNotes', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'setupScript', 'teardownScript', 'runScript', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'defaultAgent', 'codexPath', 'codexModel', 'antigravityPath', 'antigravityModel', 'geminiPath', 'geminiModel', 'cursorPath', 'cursorModel', 'opencodePath', 'opencodeModel', 'copilotPath', 'copilotModel', 'ampPath', 'ampModel', 'piPath', 'piModel', 'droidPath', 'droidModel', 'relaySteps', 'relayFlow', 'relayFlows', 'relayFlowId', 'competeAgents', 'competeCustomAgents', 'competes', 'customAgents', 'orchestration', 'enabledAgents', 'skillsOffAgents', 'budgetUsd', 'budgetMinutes', 'weeklyResetDay', 'weeklyResetTime', 'cycleView', 'progressScene'];
+    const allowed = ['portStart', 'portCount', 'baseBranch', 'permissionMode', 'allowedTools', 'model', 'claudePath', 'maxParallel', 'defaultSkill', 'integration', 'issueProvider', 'issueComments', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'suggestSkillsOnDone', 'promptLint', 'deleteSessionsOnMerge', 'specCheck', 'learnNotes', 'adr', 'adrDir', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'setupScript', 'teardownScript', 'runScript', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'defaultAgent', 'codexPath', 'codexModel', 'antigravityPath', 'antigravityModel', 'geminiPath', 'geminiModel', 'cursorPath', 'cursorModel', 'opencodePath', 'opencodeModel', 'copilotPath', 'copilotModel', 'ampPath', 'ampModel', 'piPath', 'piModel', 'droidPath', 'droidModel', 'relaySteps', 'relayFlow', 'relayFlows', 'relayFlowId', 'competeAgents', 'competeCustomAgents', 'competes', 'customAgents', 'orchestration', 'enabledAgents', 'skillsOffAgents', 'budgetUsd', 'budgetMinutes', 'weeklyResetDay', 'weeklyResetTime', 'cycleView', 'progressScene'];
     if (patch && 'budgetUsd' in patch) patch = { ...patch, budgetUsd: Budget.cleanUsd(patch.budgetUsd) };
     if (patch && 'budgetMinutes' in patch) patch = { ...patch, budgetMinutes: Budget.cleanMinutes(patch.budgetMinutes) };
     if (patch && 'branchNamingRule' in patch) patch = { ...patch, branchNamingRule: String(patch.branchNamingRule || '').trim() };
@@ -1560,6 +1567,8 @@ app.whenReady().then(async () => {
     if (patch && 'deleteSessionsOnMerge' in patch) patch = { ...patch, deleteSessionsOnMerge: !!patch.deleteSessionsOnMerge };
     if (patch && 'specCheck' in patch) patch = { ...patch, specCheck: !!patch.specCheck };
     if (patch && 'learnNotes' in patch) patch = { ...patch, learnNotes: !!patch.learnNotes };
+    if (patch && 'adr' in patch) patch = { ...patch, adr: !!patch.adr };
+    if (patch && 'adrDir' in patch) patch = { ...patch, adrDir: require('./src/adr').cleanAdrDir(patch.adrDir) };
     if (patch && 'requireTodos' in patch) patch = { ...patch, requireTodos: !!patch.requireTodos };
     if (patch && 'ciAutoFix' in patch) patch = { ...patch, ciAutoFix: !!patch.ciAutoFix };
     if (patch && 'reviewAutoFix' in patch) patch = { ...patch, reviewAutoFix: !!patch.reviewAutoFix };
@@ -1778,6 +1787,8 @@ app.whenReady().then(async () => {
   handle('subtasks:accept', ({ id, items, merge, createIssues }) => agents.acceptSubtasks(id, { items, merge, createIssues: !!createIssues }));
   handle('subtasks:decline', (id) => agents.declineSubtasks(id));
   // 「学んだこと」の提案を承認して .worktree-kanban/notes.md に足す（approve: false なら見送る）
+  // 設計の判断の記録（ADR）の下書きを承認して worktree に書いてコミットする / 残さない
+  handle('adr:settle', ({ id, approve, title, body } = {}) => agents.settleAdr(id, { approve: approve !== false, title: typeof title === 'string' ? title : undefined, body: typeof body === 'string' ? body : undefined }));
   handle('learnings:settle', ({ id, ids, approve, texts }) => agents.settleLearnings(id, ids, { approve: approve !== false, texts: texts && typeof texts === 'object' ? texts : {} }));
   handle('subtasks:approve', (id) => agents.approveSubtask(id));
   // サブタスクだけ開始する・状態をドラッグ&ドロップで変える・残りを自動で進める。ボードのカードの列を変える
@@ -1870,12 +1881,12 @@ app.whenReady().then(async () => {
   handle('visualCompare:setPassword', ({ password } = {}) => visualCompare.setPassword(store.settings.repoPath, String(password || '').slice(0, 1000)));
   handle('card:runScript', ({ id, kind }) => agents.startScriptNow(id, kind));
   handle('card:stopScript', (id) => agents.stopScriptNow(id));
-  handle('card:merge', async ({ id, target, createNew, keep, push }) => {
+  handle('card:merge', async ({ id, target, createNew, keep, push, adr }) => {
     // push するかどうかはプロジェクトごとに覚えておき、次のマージでも同じにする
     const card = store.card(id);
     store.setRepoSettingsByUser((card && card.repoPath) || store.settings.repoPath, { pushAfterMerge: !!push });
     store.save();
-    return agents.merge(id, { target, createNew, keep, push });
+    return agents.merge(id, { target, createNew, keep, push, adr: cleanAdrChoice(adr) });
   });
   // マージの順番待ち: base に追いつく → テスト（セットアップ・実行のスクリプト）→ マージ を1つずつ進める
   handle('card:queueMerge', async ({ id, target, keep, push }) => {
@@ -1885,7 +1896,7 @@ app.whenReady().then(async () => {
     return agents.queueMerge(id, { target, keep, push });
   });
   handle('card:unqueueMerge', (id) => agents.unqueueMerge(id));
-  handle('card:pr', ({ id, base, title, body, keep }) => agents.createPullRequest(id, { base, title, body, keep }));
+  handle('card:pr', ({ id, base, title, body, keep, adr }) => agents.createPullRequest(id, { base, title, body, keep, adr: cleanAdrChoice(adr) }));
   // PR のタイトルと本文の下書き（PR テンプレートとドキュメントのルールに従う）
   handle('card:prDraft', ({ id, base } = {}) => agents.prDraft(id, { base }));
   handle('card:discard', (id) => agents.discard(id));
