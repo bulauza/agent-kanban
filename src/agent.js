@@ -30,6 +30,7 @@ const FixTask = require('./fix-task');
 const PrMessage = require('./pr-message');
 const CommitMessage = require('./commit-message');
 const Learnings = require('./learnings');
+const DoneChecklist = require('./done-checklist');
 const Checkpoints = require('./checkpoints');
 const { SCRIPT_KINDS, SCRIPT_SETTINGS, PORT_START, PORT_END, PORT_COUNT, portsFree, cleanScript, appendOutput, startScript } = require('./worktree-scripts');
 const { SHARED_REL } = require('./shared-settings');
@@ -1748,6 +1749,8 @@ class AgentManager extends EventEmitter {
     if (this.canHaveSubtasks(c) && !c.readOnly && (!c.subtasks || c.subtasks.phase === 'done')) body = this.withDelegate(c, c.prompt, body);
     if (c.readOnly) body = withReadOnlyNote(body);
     if (!isChat(c)) body = withProgressNote(body, this.requireTodos(c));
+    // 完了の条件のチェックリスト（始めるときに書き出し、終わるときに満たした／未確認と根拠を付けてもらう）
+    if (!isChat(c)) body = DoneChecklist.withChecklistNote(body);
     // このリポジトリで学んだこと（.worktree-kanban/notes.md）を添える
     if (!isChat(c) && !isNoGit(c) && this.store.repoSettings(c.repoPath).learnNotes !== false) body = Learnings.withNotes(body, Learnings.readNotes(c.repoPath));
     const p = this.skillPrompt(c, c.skill, providers.withPersona(c.persona, inSpecCheck(c) ? withSpecCheck(body) : body));
@@ -4516,6 +4519,8 @@ class AgentManager extends EventEmitter {
       c.delegating = true;
       followed = Subtasks.withDelegateNote(followed, this.delegateChoices(c.repoPath), { follow: true });
     }
+    // 追加指示では、完了の条件のチェックリストも付け直してもらう
+    if (progressFollow) followed = DoneChecklist.withChecklistFollowNote(followed, c.doneChecklist);
     const spoken = withReplyLanguage(progressFollow ? withProgressFollowNote(followed, this.requireTodos(c)) : followed);
     let args;
     let rpcKind = null;
@@ -5235,6 +5240,17 @@ class AgentManager extends EventEmitter {
     return entry;
   }
 
+  // 完了の条件のチェックリストをカードに載せる（終わったときの報告なら、満たした／未確認の数をログに残す）
+  takeDoneChecklist(c, items) {
+    const prev = c.doneChecklist || null;
+    const next = DoneChecklist.nextChecklist(prev, items);
+    if (!next || (prev && JSON.stringify(prev.items) === JSON.stringify(next.items))) return;
+    c.doneChecklist = next;
+    const n = DoneChecklist.summary(next);
+    if (next.final) this.log(c, 'system', tr('完了の条件: 満たした {met} / 未確認 {unverified}（全 {total} 項目）', n));
+    else if (!prev) this.log(c, 'system', tr('完了の条件を {total} 項目に書き出しました', n));
+  }
+
   // 返事の文章から仕様の確認の印と、質問フォーム用の JSON ブロックを取り出してカードに覚えておく（どちらも画面に出さない）
   takeSpecQuestions(c, raw) {
     // 進み具合の印（[[PROGRESS:数字]]）を取り出して覚えておく（画面には出さない）
@@ -5245,6 +5261,10 @@ class AgentManager extends EventEmitter {
     const fix = FixTask.extractFixTask(raw);
     if (fix.proposal && c.afterDone) c.fixTaskProposal = { ...fix.proposal, at: Date.now() };
     raw = fix.text;
+    // 完了の条件のチェックリスト（```done-checklist のブロック）を取り出して覚えておく（画面には出さない）
+    const dc = DoneChecklist.extractChecklist(raw);
+    if (dc.items && !c.afterDone && !isChat(c)) this.takeDoneChecklist(c, dc.items);
+    raw = dc.text;
     // サブタスクの印と ```subtasks のブロックも、ここで取り出す（画面には出さない）
     const sub = Subtasks.extractSubtasks(raw);
     if (sub.items && (sub.marked || c.lastSubtasksMarked)) c.lastSubtaskPlan = sub.items;
