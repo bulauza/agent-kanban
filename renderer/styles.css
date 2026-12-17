@@ -763,6 +763,27 @@ body.resizing-row { cursor: row-resize; user-select: none; }
 .t-head b { margin-right: 6px; }
 .t-list { margin: 4px 0; padding-left: 18px; max-height: 220px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
 .t-list .mono { overflow-wrap: anywhere; }
+.card-human { margin-top: 6px; padding: 6px 8px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); background: color-mix(in srgb, var(--warn) 7%, transparent); font-size: 12px; display: flex; flex-direction: column; gap: 3px; }
+.card-human .ht-head { display: flex; align-items: center; gap: 4px; font-weight: 600; color: var(--warn); }
+.card-human .ht-head svg { width: 13px; height: 13px; }
+.card-human .ht-row { display: flex; align-items: flex-start; gap: 6px; cursor: pointer; }
+.card-human .ht-row input { margin: 2px 0 0; flex: none; }
+.card-human .ht-row span { overflow-wrap: anywhere; }
+.card-human .ht-more { color: var(--muted); }
+.d-human { margin: 0 0 12px; padding: 10px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); display: flex; flex-direction: column; gap: 6px; }
+.d-human .t-head svg { width: 14px; height: 14px; margin-right: 4px; vertical-align: -2px; color: var(--warn); }
+.ht-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ht-line { display: flex; align-items: flex-start; gap: 6px; }
+.ht-line label { display: flex; align-items: flex-start; gap: 6px; flex: 1; cursor: pointer; }
+.ht-line input { margin: 3px 0 0; flex: none; }
+.ht-text { overflow-wrap: anywhere; }
+.ht-item.done .ht-text { text-decoration: line-through; color: var(--muted); }
+.ht-src { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; white-space: nowrap; }
+.ht-del { flex: none; opacity: .6; }
+.ht-del:hover { opacity: 1; }
+.ht-detail { margin-left: 22px; font-size: 12px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ht-add { display: flex; gap: 6px; }
+.ht-add input { flex: 1; min-width: 0; }
 .card.conflicting { border-left-color: var(--err); border-color: color-mix(in srgb, var(--err) 55%, transparent); }
 .cf-box { margin-top: 10px; padding: 10px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--err) 50%, transparent); background: color-mix(in srgb, var(--err) 7%, var(--panel)); }
 .cf-box.ok { border-color: color-mix(in srgb, var(--ok) 50%, transparent); background: color-mix(in srgb, var(--ok) 7%, var(--panel)); }

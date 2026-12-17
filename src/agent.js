@@ -35,6 +35,7 @@ const { SHARED_REL } = require('./shared-settings');
 const MergeQueue = require('./merge-queue');
 const WorktreeCleanup = require('./worktree-cleanup');
 const TestResults = require('./test-results');
+const HumanTasks = require('./human-tasks');
 const I18n = require('../renderer/i18n');
 const BoardColumns = require('../renderer/board-columns');
 const AgentSprite = require('../renderer/agent-sprite');
@@ -1360,6 +1361,12 @@ class AgentManager extends EventEmitter {
   completed(c) {
     const body = (c.mergedInto || []).length ? tr('{targets} に取り込みました', { targets: c.mergedInto.join(', ') }) : c.prUrl ? this.prText(c, tr('PR を作って片付けました: {url}'), { url: c.prUrl }) : tr('タスクを完了にしました');
     this.notify(c, 'done', tr('完了: {title}', { title: c.title }), body);
+    // マージしても、人の作業が済んでいなければ本番では動かない。済んでいない分を知らせる
+    const left = HumanTasks.pendingOf(c);
+    if (left.length) {
+      this.log(c, 'system', tr('まだ済んでいない人の作業が {n} 件あります。済んだら「情報」タブのチェックリストにチェックを付けてください', { n: left.length }));
+      this.notify(c, 'human', tr('人の作業が残っています: {title}', { title: c.title }), left.map((x) => `・${x.text}`).join('\n'));
+    }
     this.proposeLearnings(c, 'done');
     if (this.store.settings.suggestSkillsOnDone === false || !c.sessionId || c.skillSuggestNotified) return;
     const similar = this.similarDoneTasks(c);
@@ -1393,6 +1400,90 @@ class AgentManager extends EventEmitter {
     return findSimilarTasks(c, pool)
       .map((r) => r.card)
       .filter((x) => !related(x));
+  }
+
+  // ---------- 人がやることのリスト（c.humanTasks） ----------
+
+  // リストに足す（同じ作業はまとめる）。足したものを返す
+  addHumanTasks(c, items, source) {
+    const { list, added } = HumanTasks.mergeHumanTasks(c.humanTasks, items, source);
+    const changed = added.length || JSON.stringify(list) !== JSON.stringify(c.humanTasks || []);
+    if (!changed) return [];
+    c.humanTasks = list;
+    if (added.length && source !== 'user') this.log(c, 'system', tr('人の手が必要な作業を {n} 件見つけました。「情報」タブのチェックリストで確かめてください: {items}', { n: added.length, items: added.map((x) => x.text).join(' / ') }));
+    this.store.save();
+    this.changed(c);
+    return added;
+  }
+
+  // 差分から、人の手が必要そうな作業を見つけて足す（新しく読むようになった環境変数・新しいマイグレーション）
+  async scanHumanTasks(c) {
+    if (!c || isChat(c) || isNoGit(c) || !c.worktreePath || !c.baseCommit || !fs.existsSync(c.worktreePath)) return [];
+    const diff = await git.diff(c.worktreePath, c.baseCommit);
+    if (!this.store.card(c.id)) return [];
+    const found = HumanTasks.scanDiff(diff);
+    // ベースのコミットですでに使っている名前は、前から設定してあるはずなので除く
+    const envs = [];
+    for (const e of found.envs.slice(0, HumanTasks.MAX_ITEMS)) {
+      if (!(await this.grepHit(c.worktreePath, c.baseCommit, e.name))) envs.push(e);
+    }
+    const files = (list) => list.slice(0, HumanTasks.MAX_FILES).join('\n') + (list.length > HumanTasks.MAX_FILES ? `\n${tr('ほか {n} 件', { n: list.length - HumanTasks.MAX_FILES })}` : '');
+    const items = envs.map((e) => ({ key: `env:${e.name}`, text: tr('本番の環境変数 {name} を設定する', { name: e.name }), detail: tr('差分で新しく使うようになりました:\n{files}', { files: files(e.files) }) }));
+    if (found.migrations.length) items.push({ key: 'migrate', text: tr('マイグレーションを本番で流す'), detail: tr('新しいマイグレーションのファイル:\n{files}', { files: files(found.migrations) }) });
+    if (!items.length || !this.store.card(c.id)) return [];
+    return this.addHumanTasks(c, items, 'diff');
+  }
+
+  // commit の中に word があるか（git grep の終了コード: 0 = ある / 1 = ない）
+  grepHit(dir, commit, word) {
+    return new Promise((resolve) => {
+      git.git(dir, ['grep', '-l', '-w', '-F', '-e', word, commit, '--'], { allowExitCodes: [1] }).then(
+        (out) => resolve(!!String(out || '').trim()),
+        () => resolve(false),
+      );
+    });
+  }
+
+  /**
+   * チェックを付ける・外す
+   * @param {string} id カード
+   * @param {string} taskId 項目
+   */
+  setHumanTaskDone(id, taskId, done) {
+    const c = this.must(id);
+    const x = (c.humanTasks || []).find((t) => t.id === taskId);
+    if (!x) throw new Error(tr('人の作業が見つかりません'));
+    x.done = !!done;
+    if (x.done) x.doneAt = Date.now();
+    else delete x.doneAt;
+    this.store.save();
+    this.changed(c);
+    return x;
+  }
+
+  // 人が自分で足す
+  addHumanTask(id, text, detail) {
+    const c = this.must(id);
+    const t = HumanTasks.cleanLine(text, HumanTasks.MAX_TEXT);
+    if (!t) throw new Error(tr('作業の内容を書いてください'));
+    const added = this.addHumanTasks(c, [{ text: t, detail }], 'user');
+    if (!added.length) throw new Error(tr('同じ作業がもうリストにあります'));
+    return added[0];
+  }
+
+  removeHumanTask(id, taskId) {
+    const c = this.must(id);
+    const before = (c.humanTasks || []).length;
+    c.humanTasks = (c.humanTasks || []).filter((t) => t.id !== taskId);
+    if (c.humanTasks.length === before) throw new Error(tr('人の作業が見つかりません'));
+    this.store.save();
+    this.changed(c);
+    return true;
+  }
+
+  // まだ済んでいない人の作業（カードをまたいで。留守のあいだのまとめなどで使う）
+  pendingHumanTasks(opts) {
+    return HumanTasks.pendingHumanTasks(this.store.cards, opts || {});
   }
 
   // ---------- 「学んだこと」メモ（.worktree-kanban/notes.md） ----------
@@ -1730,6 +1821,8 @@ class AgentManager extends EventEmitter {
     if (this.canHaveSubtasks(c) && !c.readOnly && (!c.subtasks || c.subtasks.phase === 'done')) body = this.withDelegate(c, c.prompt, body);
     if (c.readOnly) body = withReadOnlyNote(body);
     if (!isChat(c)) body = withProgressNote(body, this.requireTodos(c));
+    // 人の手が必要な作業（本番の環境変数・マイグレーション・管理画面の設定など）を書き出してもらう
+    if (!isChat(c)) body = HumanTasks.withHumanTasksNote(body);
     // このリポジトリで学んだこと（.worktree-kanban/notes.md）を添える
     if (!isChat(c) && !isNoGit(c) && this.store.repoSettings(c.repoPath).learnNotes !== false) body = Learnings.withNotes(body, Learnings.readNotes(c.repoPath));
     const p = this.skillPrompt(c, c.skill, providers.withPersona(c.persona, inSpecCheck(c) ? withSpecCheck(body) : body));
@@ -4678,6 +4771,8 @@ class AgentManager extends EventEmitter {
       } else if (code === 0 && !run.resultError) {
         c.status = 'review';
         c.error = null;
+        // 差分から、人の手が必要そうな作業（新しい環境変数・マイグレーション）を見つけてチェックリストに足す（裏で動かす）
+        if (!chat && !isNoGit(c)) this.scanHumanTasks(c).catch(() => {});
         // 仕様の確認: 返事に印があれば「仕様の確認」のまま答えを待つ。なければ仕様は詰まったとみなす
         if (inSpecCheck(c)) {
           if (!c.lastSpecUnclear && c.specState === 'pending') this.log(c, 'system',tr('仕様が詰まったので、開発を進めました'));
@@ -5223,6 +5318,10 @@ class AgentManager extends EventEmitter {
     const fix = FixTask.extractFixTask(raw);
     if (fix.proposal && c.afterDone) c.fixTaskProposal = { ...fix.proposal, at: Date.now() };
     raw = fix.text;
+    // 人の手が必要な作業（```human-tasks のブロック）を取り出して、カードのチェックリストに足す（画面には出さない）
+    const human = HumanTasks.extractHumanTasks(raw);
+    if (human.items.length && !isChat(c)) this.addHumanTasks(c, human.items, 'agent');
+    raw = human.text;
     // サブタスクの印と ```subtasks のブロックも、ここで取り出す（画面には出さない）
     const sub = Subtasks.extractSubtasks(raw);
     if (sub.items && (sub.marked || c.lastSubtasksMarked)) c.lastSubtaskPlan = sub.items;

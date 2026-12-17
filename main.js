@@ -1778,6 +1778,10 @@ app.whenReady().then(async () => {
   handle('subtasks:accept', ({ id, items, merge, createIssues }) => agents.acceptSubtasks(id, { items, merge, createIssues: !!createIssues }));
   handle('subtasks:decline', (id) => agents.declineSubtasks(id));
   // 「学んだこと」の提案を承認して .worktree-kanban/notes.md に足す（approve: false なら見送る）
+  handle('humanTasks:set', ({ id, taskId, done }) => agents.setHumanTaskDone(id, taskId, done !== false));
+  handle('humanTasks:add', ({ id, text, detail }) => agents.addHumanTask(id, text, detail));
+  handle('humanTasks:remove', ({ id, taskId }) => agents.removeHumanTask(id, taskId));
+  handle('humanTasks:pending', (opts) => agents.pendingHumanTasks(opts && typeof opts === 'object' ? { repoPath: opts.repoPath, mergedOnly: !!opts.mergedOnly } : {}));
   handle('learnings:settle', ({ id, ids, approve, texts }) => agents.settleLearnings(id, ids, { approve: approve !== false, texts: texts && typeof texts === 'object' ? texts : {} }));
   handle('subtasks:approve', (id) => agents.approveSubtask(id));
   // サブタスクだけ開始する・状態をドラッグ&ドロップで変える・残りを自動で進める。ボードのカードの列を変える

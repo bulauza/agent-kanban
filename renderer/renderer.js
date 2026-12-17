@@ -677,6 +677,38 @@ async function sendAnswer(cardId, reqId, answers) {
   return run(() => api.answerQuestion(cardId, reqId, answers).then(() => true), answers ? tr('回答しました') : tr('そのまま続けてもらいます'));
 }
 
+// 人がやることのリスト（src/human-tasks.js。エージェントの返事と差分から抜き出したもの）。マージ・完了したあとも残す
+const humanTasksOf = (c) => ((c && c.humanTasks) || []).filter((x) => x && x.id);
+const humanLeft = (c) => humanTasksOf(c).filter((x) => !x.done);
+const CARD_HUMAN_MAX = 3; // ボードのカードに並べる数
+// ボードのカード: まだ済んでいない人の作業を、その場でチェックできるリストにする
+function cardHumanHtml(c) {
+  const left = humanLeft(c);
+  if (!left.length || isChat(c)) return '';
+  const rows = left
+    .slice(0, CARD_HUMAN_MAX)
+    .map((x) => `<label class="ht-row" title="${esc(x.detail ? `${x.text}\n${x.detail}` : x.text)}"><input type="checkbox" data-htdone="${esc(x.id)}" data-card="${esc(c.id)}"><span>${esc(x.text)}</span></label>`)
+    .join('');
+  const more = left.length > CARD_HUMAN_MAX ? `<div class="ht-more">${esc(tr('ほか {n} 件', { n: left.length - CARD_HUMAN_MAX }))}</div>` : '';
+  return `<div class="card-human${c.status === 'done' ? ' after-merge' : ''}"><div class="ht-head">${icon('users')}<span>${esc(tr('人の作業 あと {n} 件', { n: left.length }))}</span></div>${rows}${more}</div>`;
+}
+// 詳細の「情報」タブ: 人がやることのチェックリスト（チェック・消す・足す）
+function humanTasksDetailHtml(c) {
+  if (isChat(c)) return '';
+  const all = humanTasksOf(c);
+  const done = all.length - humanLeft(c).length;
+  const rows = all
+    .map((x) => {
+      const from = x.source === 'diff' ? ` <span class="ht-src">${esc(tr('差分から'))}</span>` : '';
+      return `<li class="ht-item${x.done ? ' done' : ''}"><div class="ht-line"><label><input type="checkbox" data-htdone="${esc(x.id)}" data-card="${esc(c.id)}"${x.done ? ' checked' : ''}><span class="ht-text">${esc(x.text)}</span></label>${from}<button type="button" class="icon ht-del" data-htdel="${esc(x.id)}" title="${esc(tr('リストから消す'))}">✕</button></div>${x.detail ? `<div class="ht-detail">${esc(x.detail)}</div>` : ''}</li>`;
+    })
+    .join('');
+  const head = all.length ? `<span class="muted small">${esc(tr('済み {done} / {all} 件', { done, all: all.length }))}</span>` : '';
+  return `<div class="d-human"><div class="t-head"><b>${icon('users')}${esc(tr('人がやること'))}</b> ${head}</div>
+    <div class="muted small">${esc(tr('本番の環境変数・マイグレーション・管理画面の設定など、コードの外で人の手が必要な作業です。エージェントの返事と差分から抜き出します。マージしたあとも残るので、済んだらチェックを付けてください。'))}</div>
+    ${rows ? `<ul class="ht-list">${rows}</ul>` : ''}
+    <form class="ht-add" data-htadd="${esc(c.id)}"><input type="text" maxlength="200" placeholder="${esc(tr('人の作業を足す（例: 本番の環境変数 STRIPE_KEY を足す）'))}"><button class="btn small" type="submit">${esc(tr('足す'))}</button></form></div>`;
+}
 function cardHtml(c) {
   const waiting = needsYou(c);
   const [bcls] = badgeFor(c);
@@ -702,6 +734,7 @@ function cardHtml(c) {
       ${showCardSprite(c) ? spriteCanvasHtml(c, 'mini') : ''}
       ${cardEtaHtml(c)}
       ${cardTestsHtml(c)}
+      ${cardHumanHtml(c)}
       ${cardBgHtml(c)}
       ${isChat(c) && c.lastMessage && !waiting ? `<div class="card-msg">${esc(plainText(c.lastMessage))}</div>` : ''}
       ${isSpecPending(c) ? tr('<div class="card-msg card-spec">{v}内容が詰まっていないので、開発を開始できません。開いて質問に答えてください</div>', { v: (icon('note')) }) : ''}
@@ -1178,6 +1211,14 @@ document.addEventListener('visibilitychange', markSeenIfOpen);
 // ボード上のクリック・ドラッグ（イベント委譲）
 $('board').addEventListener('click', boardClick);
 function boardClick(e) {
+  // カードの「人の作業」: その場でチェックを付ける（カードは開かない）
+  const ht = e.target.closest('.card-human');
+  if (ht) {
+    e.stopPropagation();
+    const box = e.target.closest('input[data-htdone]');
+    if (box) run(() => api.setHumanTask(box.dataset.card, box.dataset.htdone, box.checked));
+    return;
+  }
   // サブタスクのカードの「親」の行: 親のタスクを開く
   const op = e.target.closest('[data-open-card]');
   if (op) {
@@ -2708,7 +2749,7 @@ function startTitleEdit(id) {
 function renderDetailHead() {
   const c = card(state.selected);
   if (!c) return closeDetailOrBack();
-  const sig = JSON.stringify([c.conflict, c.conflictResolved, c.baseSync, c.status, c.title, c.error, c.branch, c.worktreePath, c.costUsd, c.permissions, c.alwaysAllow, c.mergedInto, c.pushedTo, c.prUrl, c.prBase, c.prState, c.prMergeable, c.prChecks, c.ciFix, c.testReport && [c.testReport.script, c.testReport.ci].map((r) => r && [r.at, r.passed, r.failed, r.failedTests, r.newFailed]), c.testFix, c.prReview, c.reviewFix, state.board.settings.integration, c.sessionId, c.forkNext, c.sessions, c.questions, c.awaitingReply, c.specState, c.specQuestions, c.interrupted, c.agent, c.relay, c.compete, competitors(c).map((x) => [x.id, x.status, x.branch]), relayKidsSig(c), c.subtasks, c.subtaskProposal, c.subtaskOf, subKidsSig(c), c.cycleIds, state.board.cycles, c.mergeQueue, c.mergeQueueError, mergeQueuePos(c)]);
+  const sig = JSON.stringify([c.conflict, c.conflictResolved, c.baseSync, c.status, c.title, c.error, c.branch, c.worktreePath, c.costUsd, c.permissions, c.alwaysAllow, c.mergedInto, c.pushedTo, c.prUrl, c.prBase, c.prState, c.prMergeable, c.prChecks, c.ciFix, c.testReport && [c.testReport.script, c.testReport.ci].map((r) => r && [r.at, r.passed, r.failed, r.failedTests, r.newFailed]), c.testFix, c.prReview, c.reviewFix, state.board.settings.integration, c.sessionId, c.forkNext, c.sessions, c.questions, c.awaitingReply, c.specState, c.specQuestions, c.interrupted, c.agent, c.relay, c.compete, competitors(c).map((x) => [x.id, x.status, x.branch]), relayKidsSig(c), c.subtasks, c.subtaskProposal, c.subtaskOf, subKidsSig(c), c.cycleIds, state.board.cycles, c.mergeQueue, c.mergeQueueError, mergeQueuePos(c), c.humanTasks]);
   if (sig === state.headSig) return;
   state.headSig = sig;
   const s = c.status;
@@ -2775,7 +2816,7 @@ function renderDetailHead() {
 function detailMetaHtml(c) {
   const s = c.status;
   const chat = isChat(c);
-  return testsDetailHtml(c) + tr('<dl class="d-meta">\n      {v}\n      {v2}\n      <dt>モデル</dt><dd>{v3}</dd>\n      {v4}\n      {v5}\n      {v6}\n      {v7}\n      {v8}\n      {v9}\n      {v10}\n      {v11}\n      {v12}\n      {v13}\n    </dl>', { v: (c.issue ? `<dt>Issue</dt><dd><a class="issue-chip" data-url="${esc(c.issue.url)}">${esc(IssueRef.keyOf(c.issue))}</a> ${esc(c.issue.url)}</dd>` : ''), v2: (!chat || c.persona ? tr('<dt>エージェント</dt><dd>{v}{v2}{v3}</dd>', { v: (personaIcon(c.persona, agentOf(c))), v2: (esc(whoLabel(agentOf(c), c.persona))), v3: (c.persona && c.persona.description ? ` <span class="muted small">${esc(c.persona.description)}</span>` : '') }) : ''), v3: (c.model ? esc(c.model) : settingsModel(agentOf(c)) ? tr('{v} <span class="muted small">（設定の既定）</span>', { v: (esc(settingsModel(agentOf(c)))) }) : tr('<span class="muted small">CLI の既定</span>')), v4: (sessionRowHtml(c)), v5: (chat ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（worktree は作りません）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v6: (!chat && c.readOnly ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（ソースを変更しないタスク。worktree は作らず、ファイルを書き換えるツールを止めて、このフォルダで動かします。作ったものはチャットに出ます）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v7: (!chat && isNoGit(c) && !c.readOnly ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（git で管理していないフォルダ。worktree は作らず、このフォルダで直接動かします）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v8: (c.branch ? tr('<dt>ブランチ</dt><dd>{branch} ← {baseBranch}</dd>', { branch: (esc(c.branch)), baseBranch: (esc(c.baseBranch)) }) : ''), v9: (c.worktreePath ? `<dt>worktree</dt><dd class="mono">${esc(c.worktreePath)}</dd>` : ''), v10: (c.prUrl ? `<dt>${prTr(c, 'PR')}</dt><dd><a class="issue-chip" data-url="${esc(c.prUrl)}">${esc(c.prUrl)}</a>${c.prBase ? ` → ${esc(c.prBase)}` : ''}${c.prState === 'MERGED' ? tr('（マージ済み）') : c.prState === 'CLOSED' ? tr('（閉じられました）') : ''}${c.prState === 'OPEN' && c.prMergeable === 'CONFLICTING' ? tr(' <span class="badge b-conflict">コンフリクト</span>{v}', { v: (c.worktreePath && !c.conflict && (s === 'review' || s === 'failed') ? tr(' <button class="btn small" data-act="prConflict">解消する</button>') : '') }) : ''}${ciBadgeHtml(c, s)}${reviewBadgeHtml(c, s)}</dd>` : ''), v11: ((c.mergedInto || []).length ? tr('<dt>マージ済み</dt><dd>{v}</dd>', { v: (c.mergedInto.map((b) => esc(b) + ((c.pushedTo || []).includes(b) ? tr('（origin にも push 済み）') : '')).join(', ')) }) : ''), v12: (c.costUsd ? tr('<dt>コスト</dt><dd>${v}</dd>', { v: (c.costUsd.toFixed(3)) }) : ''), v13: ((c.alwaysAllow || []).length ? tr('<dt>常に許可</dt><dd>{v}</dd>', { v: (c.alwaysAllow.map(esc).join(', ')) }) : '') });
+  return testsDetailHtml(c) + humanTasksDetailHtml(c) + tr('<dl class="d-meta">\n      {v}\n      {v2}\n      <dt>モデル</dt><dd>{v3}</dd>\n      {v4}\n      {v5}\n      {v6}\n      {v7}\n      {v8}\n      {v9}\n      {v10}\n      {v11}\n      {v12}\n      {v13}\n    </dl>', { v: (c.issue ? `<dt>Issue</dt><dd><a class="issue-chip" data-url="${esc(c.issue.url)}">${esc(IssueRef.keyOf(c.issue))}</a> ${esc(c.issue.url)}</dd>` : ''), v2: (!chat || c.persona ? tr('<dt>エージェント</dt><dd>{v}{v2}{v3}</dd>', { v: (personaIcon(c.persona, agentOf(c))), v2: (esc(whoLabel(agentOf(c), c.persona))), v3: (c.persona && c.persona.description ? ` <span class="muted small">${esc(c.persona.description)}</span>` : '') }) : ''), v3: (c.model ? esc(c.model) : settingsModel(agentOf(c)) ? tr('{v} <span class="muted small">（設定の既定）</span>', { v: (esc(settingsModel(agentOf(c)))) }) : tr('<span class="muted small">CLI の既定</span>')), v4: (sessionRowHtml(c)), v5: (chat ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（worktree は作りません）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v6: (!chat && c.readOnly ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（ソースを変更しないタスク。worktree は作らず、ファイルを書き換えるツールを止めて、このフォルダで動かします。作ったものはチャットに出ます）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v7: (!chat && isNoGit(c) && !c.readOnly ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（git で管理していないフォルダ。worktree は作らず、このフォルダで直接動かします）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v8: (c.branch ? tr('<dt>ブランチ</dt><dd>{branch} ← {baseBranch}</dd>', { branch: (esc(c.branch)), baseBranch: (esc(c.baseBranch)) }) : ''), v9: (c.worktreePath ? `<dt>worktree</dt><dd class="mono">${esc(c.worktreePath)}</dd>` : ''), v10: (c.prUrl ? `<dt>${prTr(c, 'PR')}</dt><dd><a class="issue-chip" data-url="${esc(c.prUrl)}">${esc(c.prUrl)}</a>${c.prBase ? ` → ${esc(c.prBase)}` : ''}${c.prState === 'MERGED' ? tr('（マージ済み）') : c.prState === 'CLOSED' ? tr('（閉じられました）') : ''}${c.prState === 'OPEN' && c.prMergeable === 'CONFLICTING' ? tr(' <span class="badge b-conflict">コンフリクト</span>{v}', { v: (c.worktreePath && !c.conflict && (s === 'review' || s === 'failed') ? tr(' <button class="btn small" data-act="prConflict">解消する</button>') : '') }) : ''}${ciBadgeHtml(c, s)}${reviewBadgeHtml(c, s)}</dd>` : ''), v11: ((c.mergedInto || []).length ? tr('<dt>マージ済み</dt><dd>{v}</dd>', { v: (c.mergedInto.map((b) => esc(b) + ((c.pushedTo || []).includes(b) ? tr('（origin にも push 済み）') : '')).join(', ')) }) : ''), v12: (c.costUsd ? tr('<dt>コスト</dt><dd>${v}</dd>', { v: (c.costUsd.toFixed(3)) }) : ''), v13: ((c.alwaysAllow || []).length ? tr('<dt>常に許可</dt><dd>{v}</dd>', { v: (c.alwaysAllow.map(esc).join(', ')) }) : '') });
 }
 
 function renderInfo(c) {
@@ -2803,6 +2844,22 @@ $('detailBody').addEventListener('click', (e) => {
   if (chip) return run(() => api.openExternal(chip.dataset.url));
   const c = card(state.selected);
   if (c && e.target.closest('[data-act="prConflict"]')) run(() => api.reopenPrConflict(c.id));
+  const hd = e.target.closest('input[data-htdone]');
+  if (hd) run(() => api.setHumanTask(hd.dataset.card, hd.dataset.htdone, hd.checked));
+  const hx = e.target.closest('[data-htdel]');
+  if (c && hx) run(() => api.removeHumanTask(c.id, hx.dataset.htdel));
+});
+// 情報タブの「人がやること」に、自分で作業を足す
+$('detailBody').addEventListener('submit', (e) => {
+  const form = e.target.closest('form[data-htadd]');
+  if (!form) return;
+  e.preventDefault();
+  const input = form.querySelector('input');
+  const text = input.value.trim();
+  if (!text) return;
+  run(() => api.addHumanTask(form.dataset.htadd, text)).then((r) => {
+    if (r) input.value = '';
+  });
 });
 
 // ログの最後の、承認・質問・仕様の確認のフォーム

@@ -197,6 +197,13 @@ async function turn(prompt, sessionId) {
     out({ type: 'result', subtype: 'success', is_error: false, result: '[[PROGRESS:40]]\n直しました', session_id: sessionId, total_cost_usd: 0, duration_ms: 10 });
     return;
   }
+  // [human] があれば（人の作業を書き出すように頼まれていれば）、環境変数を読むコードを書き、人の作業のブロックを付けて返事をする
+  if (prompt.includes('[human]') && prompt.includes('```human-tasks')) {
+    fs.writeFileSync('config.js', 'module.exports = { key: process.env.NEW_SECRET_KEY, old: process.env.OLD_KEY, stripe: process.env.STRIPE_KEY };\n');
+    out({ type: 'assistant', message: { content: [{ type: 'text', text: '作りました。\n\n```human-tasks\n[{"text": "本番の環境変数 STRIPE_KEY を足す", "detail": "Stripe の管理画面から"}, {"text": "Apple の管理画面で設定する"}]\n```' }] } });
+    out({ type: 'result', subtype: 'success', is_error: false, result: '作りました。', session_id: sessionId, total_cost_usd: 0, duration_ms: 10 });
+    return;
+  }
   if (prompt.includes('[q]')) {
     out({ type: 'assistant', message: { content: [{ type: 'text', text: 'どちらの方法で進めますか？\n- A: 速い\n- B: 安全' }] } });
     out({ type: 'result', subtype: 'success', is_error: false, result: 'どちらの方法で進めますか？', session_id: sessionId, total_cost_usd: 0, duration_ms: 10 });

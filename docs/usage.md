@@ -145,6 +145,14 @@ When a task is completed or sent back (you send a follow-up asking for fixes to 
 - To write the suggestions, the task's agent is called once more on its own (it does not change files; if there is nothing worth noting, nothing appears)
 - You can turn this off with "When a task is completed or sent back, have the agent write down the pitfalls of this repository" in Settings (per project)
 
+## Manual steps for a person
+To avoid "merged, but it does not work in production" (a missing environment variable, a migration nobody ran), steps outside the code that need a person are shown on the card as a checklist (for example, "Add the STRIPE_KEY environment variable in production", "Run the migrations in production", "Configure it in the Apple admin console").
+
+- The agent is asked to list such steps at the end of its final reply (they are hidden from the chat)
+- Each time the agent finishes, the diff is also checked: environment variables newly read by the code (not tests) or added to `.env.example` and similar files (names already used in the base commit are skipped), and new migration files are added, marked "from diff". If the agent wrote the same step, they are merged into one
+- Board cards show "N manual steps left" with the steps still to do, and you can check them off right there. The detail panel's "Info" tab lets you check, remove, and add your own steps
+- The list stays after merging or marking done. If steps are still left when the task is done, 🔔 tells you
+
 ## Run tasks at a set time (Task scheduler)
 
 Press the menu button (three lines) at the left end of the top bar to switch between "Kanban", "Task scheduler", and "Settings". Kanban is the usual board. For Settings, see [settings.md](settings.md).
