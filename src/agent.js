@@ -41,6 +41,9 @@ const BoardColumns = require('../renderer/board-columns');
 const AgentSprite = require('../renderer/agent-sprite');
 const ProgressEta = require('../renderer/progress-eta');
 const Budget = require('../renderer/budget');
+const DiffParse = require('../renderer/diff-parse');
+const DiffRisk = require('../renderer/diff-risk');
+const DiffTour = require('../renderer/diff-tour');
 const APP_VERSION = require('../package.json').version;
 const RPC_PROBE_TIMEOUT_MS = 20000; // 承認のやりとりができるかを確かめるときに、CLI の返事を待つ長さ
 const RPC_RECHECK_MS = 10 * 60 * 1000; // 使えなかった CLI を、もう一度確かめるまでの長さ
@@ -1063,6 +1066,7 @@ class AgentManager extends EventEmitter {
     this.shuttingDown = true;
     this.unwatchPullRequests();
     this.unwatchBaseSync();
+    for (const t of (this.riskTimers || new Map()).values()) clearTimeout(t);
     clearInterval(this.budgetTimer);
     const runs = [...(this.runs || new Map()).values()];
     // スクリプトは別のプロセスグループで動くので、止めないとアプリの終了後も残る
@@ -1086,6 +1090,8 @@ class AgentManager extends EventEmitter {
       .map((c) => {
         // checkpoints と、戻すときに一時的に持つ元の指示は渡さない（指示文が入っている）。画面は rewind だけを見る
         const { logs, finalDiff, checkpoints, rewindPrompt, rewindHandoff, ...rest } = c;
+        // 説明ツアーを作っている途中でアプリを閉じたものは、作っていないことにする
+        if (rest.diffTour && rest.diffTour.state === 'running' && !this.touring?.has(c.id)) rest.diffTour = { ...rest.diffTour, state: 'error', error: tr('アプリを閉じたので、途中で止まりました') };
         return { ...rest, rewind: Checkpoints.publicView(c, this.rewindContext(c)) };
       });
   }
@@ -1130,6 +1136,8 @@ class AgentManager extends EventEmitter {
     if (card) {
       this.queueIssueSync(card);
       this.queueIssueComments(card);
+      // レビュー待ちになったら危ないところを見つける・レビュー待ちでなくなったら消す
+      if (this.riskTarget(card) ? !card.risk : !!card.risk) this.queueRisk(card);
     }
   }
 
@@ -2715,6 +2723,7 @@ class AgentManager extends EventEmitter {
     const list = await this.trackers.parseRefs(provider.id, s.repoPath, numbers);
     const cards = [];
     const errors = [];
+    const similar = [];
     for (const ref of list) {
       const dup = this.store.cards.find((c) => c.repoPath === s.repoPath && IssueRef.sameIssue(c.issue, ref) && c.status !== 'done');
       if (dup) {
@@ -2724,13 +2733,56 @@ class AgentManager extends EventEmitter {
       try {
         const issue = this.trackers.normalizeIssue(provider.id, await this.fetchIssue(s.repoPath, issueArg(ref)));
         if (issue.state && issue.state !== 'open') errors.push(tr('{key} はクローズ済みですが、タスクを作りました', { key: issue.key }));
-        cards.push(...(await this.cardsFromIssue(issue, extra, { session, skill, agent, model })));
+        const made = await this.cardsFromIssue(issue, extra, { session, skill, agent, model });
+        cards.push(...made);
+        const note = this.flagSimilarTasks(made);
+        if (note) similar.push(note);
       } catch (err) {
         errors.push(`${ref.key}: ${err.message}`);
       }
     }
     if (!cards.length) throw new Error(errors.join('\n'));
-    return { cards, errors };
+    return { cards, errors, similar };
+  }
+
+  /**
+   * Issue から作ったタスクと似た、完了済み・作業中のタスクを探す（同じリポジトリだけ。会話のカード・未着手のタスクは除く）
+   * - exclude（一緒に作ったカード）、同じ競争のタスク、c のサブタスクは数えない
+   * @returns {object[]} 似ている順のカード
+   */
+  similarIssueTasks(c, exclude = []) {
+    const skip = new Set([c.id, ...exclude]);
+    const pool = this.store.cards.filter((x) => !skip.has(x.id) && x.repoPath === c.repoPath && !isChat(x));
+    const related = (x) => (c.compete && x.compete && c.compete.group === x.compete.group) || (x.subtaskOf && x.subtaskOf.parent === c.id);
+    // 比べ方（決まり文句・よく出る文字の重み）は全体から決め、知らせる対象（完了済み・作業中）だけを残す
+    return findSimilarTasks(c, pool, { max: pool.length })
+      .map((r) => r.card)
+      .filter((x) => x.status !== 'todo' && !related(x))
+      .slice(0, 3);
+  }
+
+  /**
+   * Issue から作ったカード（made。競争なら複数）に似たタスクがあれば、カードの記録と通知で知らせる
+   * @returns {string} 知らせた文（なければ ''）
+   */
+  flagSimilarTasks(made) {
+    const c = made && made[0];
+    if (!c) return '';
+    const similar = this.similarIssueTasks(
+      c,
+      made.map((x) => x.id),
+    );
+    if (!similar.length) return '';
+    const sep = I18n.getLanguage() === 'ja' || I18n.getLanguage() === 'zh' ? '、' : ', ';
+    const names = similar.map((x) => tr(x.status === 'done' ? '「{title}」（完了）' : '「{title}」（作業中）', { title: x.title })).join(sep);
+    const body = tr('{names}と同じ作業かもしれません。二重の作業にならないか確かめてください', { names });
+    for (const x of made) {
+      x.similarTasks = similar.map((s) => s.id);
+      this.log(x, 'system', body);
+      this.changed(x);
+    }
+    this.notify(c, 'similar', tr('似たタスクがあります: {title}', { title: c.title }), body);
+    return `${c.title}: ${body}`;
   }
 
   // 読み込んだ Issue（normalizeIssue のあと）から、カードを作る（サブIssue があればサブタスクにする）。opts は createTask に渡す
@@ -2744,7 +2796,9 @@ class AgentManager extends EventEmitter {
   // スケジュールの Issue の監視から呼ぶ（監視は GitHub の Issue だけ）。開いていないリポジトリにも作れる
   async createFromWatchedIssue(repoPath, number, extra, opts) {
     const issue = this.trackers.normalizeIssue(IssueRef.DEFAULT_PROVIDER, await this.fetchIssue(repoPath, number));
-    return this.cardsFromIssue(issue, extra, { ...opts, repoPath });
+    const made = await this.cardsFromIssue(issue, extra, { ...opts, repoPath });
+    this.flagSimilarTasks(made);
+    return made;
   }
 
   // テストで差し替えられるようにメソッドにしておく。ref は issueArg の形
@@ -5370,6 +5424,50 @@ class AgentManager extends EventEmitter {
     return c.finalDiff || '';
   }
 
+  /**
+   * 変更の説明ツアーを作る（差分を読む順に並べ直し、ファイルごとに1〜2行の説明を付ける）。
+   * 結果はカードの diffTour に入れる: { state: 'running'|'done'|'error', key, summary, steps: [{ path, note }], agent, at, error }
+   * 作り終わるのを待たずに返す（できたら画面に知らせる）
+   */
+  diffTour(id) {
+    const c = this.must(id);
+    if (isChat(c) || isNoGit(c)) throw new Error(tr('このタスクには差分がありません'));
+    if (!this.touring) this.touring = new Set();
+    if (this.touring.has(c.id)) return { started: false };
+    this.touring.add(c.id);
+    const prev = c.diffTour && c.diffTour.state === 'done' ? c.diffTour : null;
+    c.diffTour = { ...(prev || {}), state: 'running', error: '', startedAt: Date.now() };
+    this.changed(c);
+    const job = this.runDiffTour(c, prev)
+      .catch((err) => {
+        const cc = this.store.card(c.id);
+        if (!cc) return;
+        cc.diffTour = { ...(prev || {}), state: 'error', error: err.message };
+        this.changed(cc);
+      })
+      .finally(() => this.touring.delete(c.id));
+    this.tourJob = job; // テストで待つため
+    return { started: true };
+  }
+
+  async runDiffTour(c, prev) {
+    const text = await this.diff(c.id);
+    const files = DiffParse.parseDiff(text || '');
+    if (!files.length) throw new Error(tr('まだ変更はありません'));
+    const agent = this.helperAgent(c);
+    const cwd = c.worktreePath && fs.existsSync(c.worktreePath) ? c.worktreePath : c.repoPath;
+    const lang = I18n.LANGUAGES.find((l) => l.code === I18n.getLanguage());
+    const prompt = DiffTour.buildTourPrompt({ title: agentTitle(c), prompt: c.prompt, lastMessage: c.lastMessage, files, diff: text, language: lang ? lang.label : '' });
+    const reply = await this.askOnce(agent, cwd, prompt, agent === agentOf(c) ? c.model : '', 300000);
+    const tour = DiffTour.parseTourReply(reply, files.map((f) => f.path));
+    if (!tour) throw new Error(tr('{agentShort} の返事から説明ツアーを読み取れませんでした', { agentShort: agentShort(agent) }));
+    const cc = this.store.card(c.id);
+    if (!cc) return;
+    cc.diffTour = { state: 'done', key: DiffTour.tourKey(files), summary: tour.summary, steps: tour.steps, agent, at: Date.now(), error: '' };
+    if (!prev) this.log(cc, 'system', tr('変更の説明ツアーを作りました（{n} ファイル）。「差分」タブで順に見られます', { n: tour.steps.length }));
+    this.changed(cc);
+  }
+
   // worktree の作業状況（タブ「worktree」用）
   async worktree(id) {
     const c = this.must(id);
@@ -6431,6 +6529,11 @@ class AgentManager extends EventEmitter {
         } catch {
           /* git が動かないなど。次の回にまた確かめる */
         }
+        try {
+          await this.refreshRisk(c);
+        } catch {
+          /* 同上 */
+        }
       }
     })();
     this.checkingBaseSync = run;
@@ -6467,6 +6570,48 @@ class AgentManager extends EventEmitter {
     if (!this.store.card(c.id)) return;
     if (JSON.stringify(prev ? { ...prev, at: 0 } : null) === JSON.stringify(next ? { ...next, at: 0 } : null)) return;
     c.baseSync = next;
+    this.changed(c);
+  }
+
+  // ---------- 差分の「危ないところ」 ----------
+
+  // 危ないところを見つけるタスク（レビュー待ちで worktree があるもの）
+  riskTarget(c) {
+    return !!c && !isChat(c) && !isNoGit(c) && !c.readOnly && ['review', 'failed'].includes(c.status) && !!c.worktreePath && !!c.baseCommit;
+  }
+
+  // changed() から呼ぶ。続けて変わっても1回にまとめる
+  queueRisk(c) {
+    this.riskTimers = this.riskTimers || new Map();
+    if (this.shuttingDown || this.riskTimers.has(c.id)) return;
+    const t = setTimeout(() => {
+      this.riskTimers.delete(c.id);
+      const cur = this.store.card(c.id);
+      if (cur && !this.shuttingDown) this.refreshRisk(cur).catch(() => {});
+    }, 300);
+    t.unref?.();
+    this.riskTimers.set(c.id, t);
+  }
+
+  /**
+   * レビュー待ちの差分から、注意して見るべきところ（認証・お金・データの削除・マイグレーション・設定ファイル・公開 API など）を c.risk に入れる
+   * （差分が前と同じなら、前の結果を使う）。c.risk: { level, reasons, files, lines, key, at }（renderer/diff-risk.js）
+   */
+  async refreshRisk(c) {
+    if (!this.store.card(c.id)) return;
+    if (!this.riskTarget(c) || !fs.existsSync(c.worktreePath)) {
+      if (c.risk) {
+        c.risk = null;
+        this.changed(c);
+      }
+      return;
+    }
+    const text = await git.diff(c.worktreePath, c.baseCommit);
+    const key = crypto.createHash('sha1').update(text).digest('hex');
+    if (c.risk && c.risk.key === key) return;
+    const r = DiffRisk.analyze(DiffParse.parseDiff(text));
+    if (!this.store.card(c.id) || !this.riskTarget(c)) return;
+    c.risk = { ...r, key, at: Date.now() };
     this.changed(c);
   }
 

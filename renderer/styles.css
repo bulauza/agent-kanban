@@ -598,6 +598,24 @@ body.resizing-row { cursor: row-resize; user-select: none; }
   border: 1px solid var(--line); border-radius: 14px; overflow: hidden; box-shadow: 0 12px 40px rgba(0, 0, 0, 0.4);
 }
 .dv.full .dv-tree { width: 280px; }
+/* 変更の説明ツアー: 読む順の一覧・ファイルごとの説明・「次へ」で進む帯 */
+#diffTourBtn.on { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); }
+.dv-tour { padding: 6px 12px; border-bottom: 1px solid var(--line); flex-shrink: 0; font-size: 12px; display: grid; gap: 6px; }
+.dv-tour-sum { color: var(--text); }
+.dv-tour-stale, .dv-tour-err { color: var(--warn); display: flex; gap: 8px; align-items: center; }
+.dv-tour-err { color: var(--err); }
+.dv-tour-row { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.dv-tour-pos { font-variant-numeric: tabular-nums; color: var(--muted); flex-shrink: 0; }
+.dv-tour-cur { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.dv-tour-cur code { color: var(--text); }
+.dv-stepno { flex-shrink: 0; min-width: 18px; height: 18px; padding: 0 4px; box-sizing: border-box; border-radius: 9px; background: color-mix(in srgb, var(--accent) 24%, transparent); color: var(--text); font-size: 10.5px; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
+.dv-row.dv-step { align-items: flex-start; white-space: normal; padding: 5px 8px; }
+.dv-step .dv-dot { margin: 5px 0 0; }
+.dv-sbody { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.dv-sbody .dv-name { white-space: nowrap; font-family: var(--mono); font-size: 11.5px; }
+.dv-snote { color: var(--muted); font-size: 11px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.dv-tnote { padding: 6px 12px; font-size: 12px; color: var(--text); background: color-mix(in srgb, var(--accent) 8%, transparent); border-bottom: 1px solid var(--line); }
+.dv-fileblock.collapsed .dv-tnote { display: none; }
 
 /* モーダル */
 .modal { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); display: flex; align-items: center; justify-content: center; z-index: 10; }
@@ -955,6 +973,20 @@ body.resizing-row { cursor: row-resize; user-select: none; }
 .rf-verdict.v-fail { color: var(--warn); background: color-mix(in srgb, var(--warn) 16%, transparent); }
 .relay-branch .rLoops { width: 52px; }
 .relay-branch [hidden] { display: none; }
+
+/* 指示の点検（新しいタスクの指示の入力欄の下） */
+.prompt-lint { margin: 6px 0 2px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line)); border-radius: 8px; background: color-mix(in srgb, var(--warn) 7%, transparent); font-size: 12.5px; }
+.prompt-lint.hidden { display: none; }
+.prompt-lint .pl-head { display: flex; align-items: center; gap: 6px; }
+.prompt-lint .pl-head .ic { width: 14px; height: 14px; margin: 0; color: var(--warn); }
+.prompt-lint .pl-close { margin-left: auto; border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 15px; line-height: 1; padding: 0 2px; }
+.prompt-lint .pl-issues { margin: 4px 0 0; padding-left: 20px; }
+.prompt-lint .pl-issues li { margin: 2px 0; }
+.prompt-lint .pl-sugg { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); }
+.prompt-lint .pl-line { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+.prompt-lint .pl-kind { flex: none; padding: 0 6px; border-radius: 4px; font-size: 11px; color: var(--muted); border: 1px solid var(--line); }
+.prompt-lint .pl-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prompt-lint .pl-line .btn { flex: none; }
 
 /* 添付ファイル（指示の入力欄の下の一覧） */
 .attach-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 6px 0 2px; }
@@ -1496,3 +1528,17 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 .estimate .est-tip { margin-top: 6px; font-size: 12px; }
 .estimate .est-tip.big { color: var(--warn, #b7791f); }
 .estimate .est-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+
+/* 差分の「危ないところ」（renderer/diff-risk.js） */
+.risk-chip { --rk: var(--muted, #888); display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--rk); background: color-mix(in srgb, var(--rk) 16%, transparent); border: 1px solid color-mix(in srgb, var(--rk) 40%, transparent); flex-shrink: 0; }
+.risk-chip svg { width: 11px; height: 11px; flex-shrink: 0; }
+.risk-chip.lvl-high, .dv-risk.lvl-high, .dv-risk-dot.lvl-high { --rk: var(--err); }
+.risk-chip.lvl-medium, .dv-risk.lvl-medium, .dv-risk-dot.lvl-medium { --rk: var(--warn); }
+.dv-risk-dot { --rk: var(--muted, #888); width: 7px; height: 7px; border-radius: 50%; background: var(--rk); flex-shrink: 0; }
+.dv-risk { --rk: var(--muted, #888); flex-shrink: 0; max-height: 30%; overflow: auto; padding: 6px 12px; border-bottom: 1px solid var(--line); border-left: 3px solid var(--rk); background: color-mix(in srgb, var(--rk) 7%, transparent); font-size: 12px; }
+.dv-risk-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dv-risk-head svg { width: 13px; height: 13px; color: var(--rk); }
+.dv-risk ul { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.dv-risk li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dv-risk-file { font-family: var(--mono); font-size: 11px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--line); background: var(--panel-2); color: inherit; cursor: pointer; }
+.dv-risk-file:hover { border-color: var(--accent); }

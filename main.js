@@ -1545,7 +1545,7 @@ app.whenReady().then(async () => {
     return { branches, current, hasOrigin };
   });
   handle('settings:update', (patch) => {
-    const allowed = ['portStart', 'portCount', 'baseBranch', 'permissionMode', 'allowedTools', 'model', 'claudePath', 'maxParallel', 'defaultSkill', 'integration', 'issueProvider', 'issueComments', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'suggestSkillsOnDone', 'deleteSessionsOnMerge', 'specCheck', 'learnNotes', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'setupScript', 'teardownScript', 'runScript', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'defaultAgent', 'codexPath', 'codexModel', 'antigravityPath', 'antigravityModel', 'geminiPath', 'geminiModel', 'cursorPath', 'cursorModel', 'opencodePath', 'opencodeModel', 'copilotPath', 'copilotModel', 'ampPath', 'ampModel', 'piPath', 'piModel', 'droidPath', 'droidModel', 'relaySteps', 'relayFlow', 'relayFlows', 'relayFlowId', 'competeAgents', 'competeCustomAgents', 'competes', 'customAgents', 'orchestration', 'enabledAgents', 'skillsOffAgents', 'budgetUsd', 'budgetMinutes', 'weeklyResetDay', 'weeklyResetTime', 'cycleView', 'progressScene'];
+    const allowed = ['portStart', 'portCount', 'baseBranch', 'permissionMode', 'allowedTools', 'model', 'claudePath', 'maxParallel', 'defaultSkill', 'integration', 'issueProvider', 'issueComments', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'suggestSkillsOnDone', 'promptLint', 'deleteSessionsOnMerge', 'specCheck', 'learnNotes', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'setupScript', 'teardownScript', 'runScript', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'defaultAgent', 'codexPath', 'codexModel', 'antigravityPath', 'antigravityModel', 'geminiPath', 'geminiModel', 'cursorPath', 'cursorModel', 'opencodePath', 'opencodeModel', 'copilotPath', 'copilotModel', 'ampPath', 'ampModel', 'piPath', 'piModel', 'droidPath', 'droidModel', 'relaySteps', 'relayFlow', 'relayFlows', 'relayFlowId', 'competeAgents', 'competeCustomAgents', 'competes', 'customAgents', 'orchestration', 'enabledAgents', 'skillsOffAgents', 'budgetUsd', 'budgetMinutes', 'weeklyResetDay', 'weeklyResetTime', 'cycleView', 'progressScene'];
     if (patch && 'budgetUsd' in patch) patch = { ...patch, budgetUsd: Budget.cleanUsd(patch.budgetUsd) };
     if (patch && 'budgetMinutes' in patch) patch = { ...patch, budgetMinutes: Budget.cleanMinutes(patch.budgetMinutes) };
     if (patch && 'branchNamingRule' in patch) patch = { ...patch, branchNamingRule: String(patch.branchNamingRule || '').trim() };
@@ -1556,6 +1556,7 @@ app.whenReady().then(async () => {
     if (patch && 'integration' in patch && !['merge', 'pr'].includes(patch.integration)) patch = { ...patch, integration: 'merge' };
     if (patch && 'skillsOffAgents' in patch) patch = { ...patch, skillsOffAgents: (Array.isArray(patch.skillsOffAgents) ? patch.skillsOffAgents : []).filter((a, i, all) => require('./src/providers').isAgent(a) && all.indexOf(a) === i) };
     if (patch && 'suggestSkillsOnDone' in patch) patch = { ...patch, suggestSkillsOnDone: !!patch.suggestSkillsOnDone };
+    if (patch && 'promptLint' in patch) patch = { ...patch, promptLint: !!patch.promptLint };
     if (patch && 'deleteSessionsOnMerge' in patch) patch = { ...patch, deleteSessionsOnMerge: !!patch.deleteSessionsOnMerge };
     if (patch && 'specCheck' in patch) patch = { ...patch, specCheck: !!patch.specCheck };
     if (patch && 'learnNotes' in patch) patch = { ...patch, learnNotes: !!patch.learnNotes };
@@ -1704,10 +1705,10 @@ app.whenReady().then(async () => {
   });
   handle('chat:create', ({ message, title, session, skill, agent, model, attachments }) => agents.createChat({ message, title, session, skill, agent, model, attachments }).id);
   handle('card:createFromIssues', async ({ numbers, extra, autoStart, session, skill, agent, model, cycleIds }) => {
-    const { cards, errors } = await agents.createFromIssues({ numbers, extra, session, skill, agent, model });
+    const { cards, errors, similar } = await agents.createFromIssues({ numbers, extra, session, skill, agent, model });
     cycleApi.assignNew(cards.map((c) => c.id), cycleIds);
     if (autoStart) for (const c of cards) agents.start(c.id);
-    return { ids: cards.map((c) => c.id), errors };
+    return { ids: cards.map((c) => c.id), errors, similar };
   });
   handle('repo:github', async () => {
     const repo = store.settings.repoPath;
@@ -1860,6 +1861,8 @@ app.whenReady().then(async () => {
   handle('sessions:delete', ({ ids } = {}) => agents.deleteSessions(ids));
   handle('card:logs', (id) => agents.logs(id));
   handle('card:diff', (id) => agents.diff(id));
+  // 変更の説明ツアー（読む順と、ファイルごとの説明）を作る。できたらカードの diffTour に入る
+  handle('card:diffTour', (id) => agents.diffTour(id));
   handle('card:worktree', (id) => agents.worktree(id));
   handle('worktrees:usage', (opts = {}) => agents.worktreeUsage({ staleDays: opts.staleDays }));
   handle('worktrees:cleanup', ({ paths, staleDays } = {}) => agents.cleanupWorktrees(paths, { staleDays }));

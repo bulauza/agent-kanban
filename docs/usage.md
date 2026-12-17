@@ -117,6 +117,16 @@ When a question comes as text, the card becomes "Waiting for an answer", and you
 
 ![Waiting for an answer](images/en/awaiting.png)
 
+## Point out what’s missing while you write instructions (instruction check)
+
+While you write instructions in "New task", pause and the box below the field shows what’s missing. It catches gaps while you are still writing, before the agent starts and has to ask about the spec.
+
+- **No completion condition**: it doesn’t say what “done” looks like (which tests should pass, how the screen should behave)
+- **Vague target**: it doesn’t name the file, function, or screen to change
+- **Vague words**: words like “nicely” or “somehow” that leave the agent to decide by its own taste
+
+When something is missing and the same repository has similar past tasks, lines from their instructions that could fill the gap (for example “npm test passes” or “fix renderer/login.js”) are offered. Press "Add" to append one as a bullet at the end of the instructions. The check only compares text locally and does not use an agent (Issue boilerplate is never suggested). Press "×" to hide it in that dialog, or turn it off in Settings → "General".
+
 ## Pin down the spec through dialogue when a task is not specific enough
 When you start a new task (written by hand or created from an Issue), the agent first reads the instructions and the repository, and judges whether the spec is settled enough to start development.
 
@@ -422,6 +432,8 @@ When a task enters "Done", if there are **tasks with similar work** among earlie
   - Images: click an image in Chat or Log to enlarge it, and use the button at its top right ("Download" when enlarged) to save it to a file
   - worktree: the state of the worktree. It shows the flow from base → commits → uncommitted (in progress), a list of touched files (most recently edited first, with change bars), how many commits the base branch has moved since, and the list of worktrees running in parallel in the same repository (updated automatically while running)
   - Diff: changes from the base branch, shown GitHub-style as a file tree (folders) plus per-file diffs with line numbers. Hover over a line and press "+" to write a comment. Comments collect as drafts (you can edit and delete them), and "Send to agent" at the top sends them together as a follow-up instruction, with the file name, line number, and line attached. While the agent is working you can only write them; you can send when follow-up instructions can be sent. Drafts disappear when the app closes
+  - Guided tour (Diff tab): "Create guided tour" asks the agent to reorder the diff into the order it is best read in (what the change is for, then how it is used, then UI, settings, tests and docs) and to add a one- or two-line explanation to each file. While the tour is on, the left side lists the files as numbered steps with their explanations, the files are shown in that order with the explanation under each header, and "← Previous" / "Next →" step through them one file at a time. "Guided tour" switches between the tour order and the usual folder tree. If the diff changes after the tour was made, the tour says so and "Recreate" makes a new one. The tour is kept on the card
+  - Risk markers: in a diff waiting for review, places to look at carefully are found from file paths and changed lines (high: authentication, payments, data deletion, DB migrations, secrets; medium: config files, public API shape changes such as removed or rewritten exports and routes, and large diffs of 800+ lines). The card shows e.g. "Risk: High (DB migration)" (hover for reasons and files), and the Diff tab lists the files per reason at the top (click to jump to the diff) and marks them in the file tree and file headers. Tests and docs are not judged by their contents, and lock files are skipped. The rules are fixed patterns, so some risky changes may not be caught
   - Instruction: the first instruction (editable before starting)
   - Follow-up instruction: runs as a continuation of the same session (`--resume`)
   - Switch the agent or model in a follow-up: the "Agent" and "Model" fields above the input box change who works on the task from that follow-up on (tasks and conversations; leave them as they are to keep the current one). Changing only the model or the custom agent on the same CLI continues the same conversation. When the CLI changes (for example Claude Code → Codex), the old conversation cannot be reused, so a new conversation starts with a short handoff: the task's instructions, the latest part of the conversation up to 6,000 characters, the previous agent's TODOs, and `git log` / `git diff` commands to check the changes (the full diff is not pasted; the new agent reads only what it needs). The new agent stays for later follow-ups. You cannot switch in the middle of a Pipeline, on a finished task, while answering a question, or while waiting on background work

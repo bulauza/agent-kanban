@@ -707,6 +707,7 @@ function cardHtml(c) {
       ${isSpecPending(c) ? tr('<div class="card-msg card-spec">{v}内容が詰まっていないので、開発を開始できません。開いて質問に答えてください</div>', { v: (icon('note')) }) : ''}
       ${hasSubtaskProposal(c) ? tr('<div class="card-msg card-spec">{v}サブタスクに分けて進めることを提案しています。開いて、サブタスクでやるかを選んでください</div>', { v: (icon('branch')) }) : ''}
       ${baseSyncCardHtml(c)}
+      ${cardRiskHtml(c)}
       ${subtasksRunning(c) ? `<div class="card-msg card-sub${subNeedsYou(c) ? ' card-act' : ''}">${icon('branch')}<span>${esc(subPhaseText(c))}</span></div>` : ''}
       ${c.budgetHold ? `<div class="card-msg card-act">${icon('pause')}<span>${esc(tr('予算の上限で止めました。開いて、続けるかを選んでください'))}</span></div>` : ''}
       ${isInterrupted(c) ? tr('<div class="int-quick"><button class="btn small primary" data-resume="{id}" title="中断したところから続けます">{v}再開</button></div>', { id: (c.id), v: (icon('play')) }) : ''}
@@ -718,6 +719,14 @@ function cardHtml(c) {
         ${c.costUsd ? `<span class="card-cost">$${c.costUsd.toFixed(2)}</span>` : ''}
       </div>
     </div>`;
+}
+
+// 差分の「危ないところ」（renderer/diff-risk.js。c.risk はアプリ本体がレビュー待ちの差分から作る）
+function cardRiskHtml(c) {
+  const r = c.risk;
+  if (!r || !r.reasons || !r.reasons.length || !(c.status === 'review' || c.status === 'failed')) return '';
+  const tip = [tr('注意して見るところ（差分のタブで印を付けています）'), ...DiffRisk.detailLines(r)].join('\n');
+  return `<div class="card-skill-row"><span class="risk-chip lvl-${esc(r.level)}" title="${esc(tip)}">${icon('alert')}${esc(DiffRisk.summary(r))}</span></div>`;
 }
 
 // 進捗の見える化（renderer/agent-sprite.js）: エージェントのロボットと TODO の進み具合を Canvas で動かす
@@ -3389,7 +3398,7 @@ const DIFF_BIG = 600; // これより行数が多いファイルは最初は折�
 // 折りたたみ・表示状態（更新しても保つ）
 // split: 左右に並べて表示する（次に開いたときも同じ表示にする）。full: 画面に大きくモーダルで出す
 const DIFF_SPLIT_KEY = 'agent-kanban.diffSplit';
-const diffUi = { cardId: null, collapsedDirs: new Set(), collapsedFiles: new Set(), openedBig: new Set(), tree: true, active: null, split: localStorage.getItem(DIFF_SPLIT_KEY) === '1', full: false, files: [], comments: new Map(), form: null, nextComment: 1, sending: false };
+const diffUi = { cardId: null, collapsedDirs: new Set(), collapsedFiles: new Set(), openedBig: new Set(), tree: true, active: null, split: localStorage.getItem(DIFF_SPLIT_KEY) === '1', full: false, files: [], risk: null, comments: new Map(), form: null, nextComment: 1, sending: false, tourOn: true, step: 0, tourSig: '', redraw: null };
 
 function diffTreeHtml(node, depth) {
   const pad = (d) => `style="padding-left:${8 + d * 14}px"`;
@@ -3402,7 +3411,7 @@ function diffTreeHtml(node, depth) {
   for (const f of node.files) {
     const [, cls] = DIFF_STATUS[f.file.status] || ['', 'fm'];
     const nums = f.file.binary ? '' : `<span class="dv-n"><span class="add">+${f.file.add}</span> <span class="del">-${f.file.del}</span></span>`;
-    html += `<li><div class="dv-row dv-file ${diffUi.active === f.file.path ? 'active' : ''}" data-file="${f.index}" ${pad(depth)} title="${esc(f.file.path)}"><span class="dv-dot ${cls}"></span><span class="dv-name">${esc(f.name)}</span>${nums}</div></li>`;
+    html += `<li><div class="dv-row dv-file ${diffUi.active === f.file.path ? 'active' : ''}" data-file="${f.index}" ${pad(depth)} title="${esc(f.file.path)}"><span class="dv-dot ${cls}"></span><span class="dv-name">${esc(f.name)}</span>${diffRiskMark(f.file.path)}${nums}</div></li>`;
   }
   return html;
 }
@@ -3567,7 +3576,33 @@ function diffLinesHtml(file) {
   return `<table class="dv-tbl"><tbody>${rows.join('')}</tbody></table>`;
 }
 
-function diffFileHtml(file, index) {
+// 差分のファイルに付ける「危ないところ」の印（diffUi.risk は今の差分から作る）
+function diffRiskMark(path, withText) {
+  const rs = DiffRisk.reasonsForFile(diffUi.risk, path);
+  if (!rs.length) return '';
+  const level = rs[0].level;
+  const names = rs.map((r) => DiffRisk.labelOf(r.kind)).join(tr('・'));
+  const tip = tr('注意: {names}', { names });
+  return withText
+    ? `<span class="risk-chip lvl-${level}" title="${esc(tip)}">${icon('alert')}${esc(names)}</span>`
+    : `<span class="dv-risk-dot lvl-${level}" title="${esc(tip)}"></span>`;
+}
+
+// 差分の上に出す「どこから読むか」: 度合いの高い順に、理由と当てはまったファイル
+function diffRiskHtml(files) {
+  const r = diffUi.risk;
+  if (!r || !r.reasons.length) return '';
+  const indexOf = new Map(files.map((f, i) => [f.path, i]));
+  const rows = r.reasons.map((x) => {
+    const links = x.files.map((p) => `<button class="dv-risk-file" data-risk-file="${indexOf.get(p)}" title="${esc(p)}">${esc(p.split('/').pop())}</button>`).join('');
+    const more = x.count > x.files.length ? `<span class="muted">${esc(tr('ほか {n} ファイル', { n: x.count - x.files.length }))}</span>` : '';
+    const lines = x.kind === 'large' ? `<span class="muted">${esc(tr('{n} 行', { n: r.lines }))}</span>` : '';
+    return `<li><span class="risk-chip lvl-${x.level}">${esc(DiffRisk.levelLabel(x.level))}</span><b>${esc(DiffRisk.labelOf(x.kind))}</b>${links}${more}${lines}</li>`;
+  });
+  return `<div class="dv-risk lvl-${r.level}"><div class="dv-risk-head">${icon('alert')}<b>${esc(DiffRisk.summary(r))}</b><span class="muted">${esc(tr('注意して見るところです。ファイル名を押すと、その差分へ移ります'))}</span></div><ul>${rows.join('')}</ul></div>`;
+}
+
+function diffFileHtml(file, index, step = 0, note = '') {
   const [label, cls] = DIFF_STATUS[file.status] || [file.status, 'fm'];
   const lines = file.hunks.reduce((n, h) => n + h.lines.length, 0);
   const big = lines > DIFF_BIG && !diffUi.openedBig.has(file.path);
@@ -3578,17 +3613,63 @@ function diffFileHtml(file, index) {
     ? tr('<div class="dv-note">差分が大きいので折りたたんでいます（{lines} 行）<button class="btn small ghost" data-open-big="{index}">表示する</button></div>', { lines, index })
     : diffLinesHtml(file);
   return `<section class="dv-fileblock ${collapsed ? 'collapsed' : ''}" id="dvf-${index}" data-path="${esc(file.path)}">
-    <header class="dv-fhead" data-toggle="${index}"><span class="dv-caret">▾</span><span class="wt-fs ${cls}">${label}</span><span class="dv-fpath" title="${esc(file.path)}">${name}</span><span class="dv-fnums">${nums}</span>${changeBar(file.add, file.del, Math.max(file.add + file.del, 1))}</header>
-    <div class="dv-fbody">${body}</div></section>`;
+    <header class="dv-fhead" data-toggle="${index}"><span class="dv-caret">▾</span>${step ? `<span class="dv-stepno">${step}</span>` : ''}<span class="wt-fs ${cls}">${label}</span><span class="dv-fpath" title="${esc(file.path)}">${name}</span>${diffRiskMark(file.path, true)}<span class="dv-fnums">${nums}</span>${changeBar(file.add, file.del, Math.max(file.add + file.del, 1))}</header>
+    ${note ? `<div class="dv-tnote">${esc(note)}</div>` : ''}<div class="dv-fbody">${body}</div></section>`;
 }
 
-function diffHtml(text, files) {
+// ---- 変更の説明ツアー（読む順に並べ、ファイルごとの説明を付けて「次へ」で見ていく） ----
+
+// 並べ替えに使えるツアー（作り直している途中・失敗したときも、前にできたものを使う）
+function usableTour(c) {
+  const t = c && c.diffTour;
+  return t && Array.isArray(t.steps) && t.steps.length ? t : null;
+}
+
+const touring = (c) => !!(diffUi.tourOn && usableTour(c));
+
+function diffTourListHtml(files, order, tour) {
+  return order
+    .map((i, n) => {
+      const f = files[i];
+      const [, cls] = DIFF_STATUS[f.status] || [f.status, 'fm'];
+      const note = DiffTour.noteFor(tour, f.path);
+      return `<li><div class="dv-row dv-file dv-step ${diffUi.active === f.path ? 'active' : ''}" data-file="${i}" data-step="${n}" title="${esc(f.path)}"><span class="dv-stepno">${n + 1}</span><span class="dv-dot ${cls}"></span><span class="dv-sbody"><span class="dv-name">${esc(f.path)}</span>${note ? `<span class="dv-snote">${esc(note)}</span>` : ''}</span></div></li>`;
+    })
+    .join('');
+}
+
+function diffTourBtnHtml(c) {
+  const t = c.diffTour;
+  if (t && t.state === 'running') return `<button class="btn small ghost" id="diffTourBtn" disabled>${tr('説明ツアーを作っています…')}</button>`;
+  if (usableTour(c)) return `<button class="btn small ghost ${diffUi.tourOn ? 'on' : ''}" id="diffTourBtn" data-tour="toggle" title="${tr('読む順に並べ、ファイルごとの説明を付けて表示します')}">${tr('説明ツアー')}</button>`;
+  return `<button class="btn small ghost" id="diffTourBtn" data-tour="make" title="${tr('エージェントに、変更を読む順に並べ直し、ファイルごとに1〜2行の説明を付けてもらいます')}">${tr('説明ツアーを作る')}</button>`;
+}
+
+function diffTourBarHtml(c, files, order) {
+  const t = c.diffTour;
+  const tour = usableTour(c);
+  const err = t && t.state === 'error' && t.error ? `<div class="dv-tour-err">${tr('説明ツアーを作れませんでした: {message}', { message: esc(t.error) })} <button class="btn small ghost" data-tour="make">${tr('もう一度')}</button></div>` : '';
+  if (!tour || !diffUi.tourOn) return err ? `<div class="dv-tour">${err}</div>` : '';
+  const n = order.length;
+  const step = Math.min(Math.max(diffUi.step, 0), n - 1);
+  const f = files[order[step]];
+  const note = DiffTour.noteFor(tour, f.path);
+  const stale = tour.key && tour.key !== DiffTour.tourKey(files) ? `<div class="dv-tour-stale">${tr('ツアーを作ったあとで差分が変わりました。')} <button class="btn small ghost" data-tour="make">${tr('作り直す')}</button></div>` : '';
+  return `<div class="dv-tour">${tour.summary ? `<div class="dv-tour-sum">${esc(tour.summary)}</div>` : ''}${stale}${err}
+    <div class="dv-tour-row"><button class="btn small ghost" data-tour="prev" ${step <= 0 ? 'disabled' : ''}>${tr('← 前へ')}</button><span class="dv-tour-pos">${step + 1} / ${n}</span><button class="btn small" data-tour="next" ${step >= n - 1 ? 'disabled' : ''}>${tr('次へ →')}</button>
+    <span class="dv-tour-cur"><code>${esc(f.path)}</code>${note ? ` — ${esc(note)}` : ''}</span>
+    ${stale || (t && t.state === 'running') ? '' : `<button class="btn small ghost" data-tour="make" title="${tr('今の差分で、説明ツアーを作り直します')}">${tr('作り直す')}</button>`}</div></div>`;
+}
+
+function diffHtml(text, files, c) {
   if (!text.trim() || !files.length) return tr('<div class="muted pad">まだ変更はありません</div>');
+  diffUi.risk = DiffRisk.analyze(files);
   const tree = DiffParse.buildTree(files);
-  const order = DiffParse.treeOrder(tree);
+  const tour = touring(c) ? usableTour(c) : null;
+  const order = tour ? DiffTour.tourOrder(files, tour) : DiffParse.treeOrder(tree);
   const add = files.reduce((n, f) => n + f.add, 0);
   const del = files.reduce((n, f) => n + f.del, 0);
-  return tr('<div class="dv {v}">\n    <div class="diff-stat"><button class="btn small ghost" id="toggleDiffTree" title="ファイルツリーの表示を切り替えます">{v2}</button>\n      <span><b>{length}</b> ファイル <span class="add">+{add}</span> <span class="del">-{del}</span></span>\n      <span class="spacer"></span>\n      <span class="dv-mode" role="group" aria-label="差分の並べ方"><button class="btn small ghost {v3}" data-diff-mode="unified" title="変更前と変更後を上下に並べます">上下</button><button class="btn small ghost {v4}" data-diff-mode="split" title="変更前を左、変更後を右に並べます">左右</button></span>\n      <button class="btn small ghost" id="diffExpandAll">すべて開く</button><button class="btn small ghost" id="diffCollapseAll">すべて閉じる</button>\n      <button class="btn small ghost" id="refreshDiff">更新</button>\n      <button class="btn small ghost" id="toggleDiffFull" title="{v5}">{v6}</button></div>\n    <div class="dv-main">\n      <nav class="dv-tree" id="diffTree"><ul>{v7}</ul></nav>\n      <div class="dv-files" id="diffFiles">{v8}</div>\n    </div></div>', { v: (diffUi.tree ? '' : 'no-tree'), v2: (icon('sidebar')), length: (files.length), add, del, v3: (diffUi.split ? '' : 'on'), v4: (diffUi.split ? 'on' : ''), v5: (diffUi.full ? tr('大きな表示を閉じます（Esc）') : tr('画面に大きく表示します')), v6: (diffUi.full ? icon('minimize') : icon('maximize')), v7: (diffTreeHtml(tree, 0)), v8: (order.map((i) => diffFileHtml(files[i], i)).join('')) });
+  return tr('<div class="dv {v}">\n    <div class="diff-stat"><button class="btn small ghost" id="toggleDiffTree" title="ファイルツリーの表示を切り替えます">{v2}</button>\n      <span><b>{length}</b> ファイル <span class="add">+{add}</span> <span class="del">-{del}</span></span>\n      <span class="spacer"></span>\n      <span class="dv-mode" role="group" aria-label="差分の並べ方"><button class="btn small ghost {v3}" data-diff-mode="unified" title="変更前と変更後を上下に並べます">上下</button><button class="btn small ghost {v4}" data-diff-mode="split" title="変更前を左、変更後を右に並べます">左右</button></span>\n      <button class="btn small ghost" id="diffExpandAll">すべて開く</button><button class="btn small ghost" id="diffCollapseAll">すべて閉じる</button>\n      <button class="btn small ghost" id="refreshDiff">更新</button>\n      <button class="btn small ghost" id="toggleDiffFull" title="{v5}">{v6}</button></div>\n    <div class="dv-main">\n      <nav class="dv-tree" id="diffTree"><ul>{v7}</ul></nav>\n      <div class="dv-files" id="diffFiles">{v8}</div>\n    </div></div>', { v: (diffUi.tree ? '' : 'no-tree'), v2: (icon('sidebar')), length: (files.length), add, del, v3: (diffUi.split ? '' : 'on'), v4: (diffUi.split ? 'on' : ''), v5: (diffUi.full ? tr('大きな表示を閉じます（Esc）') : tr('画面に大きく表示します')), v6: (diffUi.full ? icon('minimize') : icon('maximize')), v7: (tour ? diffTourListHtml(files, order, tour) : diffTreeHtml(tree, 0)), v8: (order.map((i, n) => (tour ? diffFileHtml(files[i], i, n + 1, DiffTour.noteFor(tour, files[i].path)) : diffFileHtml(files[i], i))).join('')) });
 }
 
 function bindDiff(body, c, files, rerender) {
@@ -3647,6 +3728,17 @@ function bindDiff(body, c, files, rerender) {
       filesEl.scrollTop = Math.max(0, sec.offsetTop - 10);
     };
   });
+  body.querySelectorAll('[data-risk-file]').forEach((el) => {
+    el.onclick = () => {
+      const i = el.dataset.riskFile;
+      const f = files[i];
+      const sec = $(`dvf-${i}`);
+      if (!f || !sec) return;
+      if (diffUi.collapsedFiles.delete(f.path)) sec.classList.remove('collapsed');
+      setActive(f.path);
+      filesEl.scrollTop = Math.max(0, sec.offsetTop - 10);
+    };
+  });
   body.querySelectorAll('.dv-fhead').forEach((el) => {
     el.onclick = () => {
       const f = files[el.dataset.toggle];
@@ -3685,6 +3777,7 @@ async function renderDiff(c) {
     diffUi.openedBig.clear();
     diffUi.form = null;
   }
+  if (!same) diffUi.step = 0;
   const prev = same ? $('diffFiles') : null;
   if (!prev) diffUi.full = false; // 別のタスク・別のタブから来たときは、普通の表示で開く
   const top = prev ? prev.scrollTop : 0;
@@ -3698,17 +3791,77 @@ async function renderDiff(c) {
   const draw = () => {
     const keep = first || !$('diffFiles') ? top : $('diffFiles').scrollTop;
     first = false;
-    body.innerHTML = diffHtml(text, files);
+    const cur = card(c.id) || c;
+    diffUi.tourSig = diffTourSig(cur);
+    body.innerHTML = diffHtml(text, files, cur);
     applyDiffFull(body, draw);
     const r = $('refreshDiff');
     if (r) r.onclick = () => renderDiff(card(c.id) || c);
     const stat = body.querySelector('.diff-stat');
-    if (stat) stat.insertAdjacentHTML('afterend', '<div class="dv-cbar hidden" id="diffCommentBar"></div>');
+    if (stat) {
+      stat.querySelector('.spacer').insertAdjacentHTML('afterend', diffTourBtnHtml(cur));
+      const order = touring(cur) ? DiffTour.tourOrder(files, usableTour(cur)) : [];
+      stat.insertAdjacentHTML('afterend', `${diffTourBarHtml(cur, files, order)}<div class="dv-cbar hidden" id="diffCommentBar"></div>${diffRiskHtml(files)}`);
+      bindDiffTour(body, cur, files, order, draw);
+    }
     bindDiff(body, c, files, draw);
     drawDiffCommentBar(card(c.id) || c);
     if ($('diffFiles')) $('diffFiles').scrollTop = keep;
   };
+  diffUi.redraw = draw;
   draw();
+}
+
+// 画面の描き直しが要るツアーの変化（作り始めた・できた・失敗した）
+function diffTourSig(c) {
+  const t = c && c.diffTour;
+  return t ? `${c.id}:${t.state}:${t.at || 0}:${t.error || ''}` : `${c ? c.id : ''}:`;
+}
+
+function bindDiffTour(body, c, files, order, rerender) {
+  const go = (step) => {
+    diffUi.step = Math.min(Math.max(step, 0), order.length - 1);
+    const i = order[diffUi.step];
+    diffUi.active = files[i].path;
+    diffUi.collapsedFiles.delete(files[i].path);
+    rerender();
+    const filesEl = $('diffFiles');
+    const sec = $(`dvf-${i}`);
+    if (filesEl && sec) filesEl.scrollTop = Math.max(0, sec.offsetTop - 10);
+  };
+  const bindButtons = (scope) => {
+    scope.querySelectorAll('[data-tour]').forEach((b) => {
+      b.onclick = async () => {
+        const act = b.dataset.tour;
+        if (act === 'toggle') {
+          diffUi.tourOn = !diffUi.tourOn;
+          return rerender();
+        }
+        if (act === 'make') {
+          diffUi.tourOn = true;
+          b.disabled = true;
+          await run(() => api.diffTour(c.id));
+          return;
+        }
+        if (act === 'prev') return go(diffUi.step - 1);
+        if (act === 'next') return go(diffUi.step + 1);
+      };
+    });
+  };
+  bindButtons(body);
+  // 左の一覧で選んだファイルを、今のステップにする（ファイルへの移動は bindDiff が行う）
+  body.querySelectorAll('.dv-step').forEach((el) => {
+    el.addEventListener('click', () => {
+      diffUi.step = Number(el.dataset.step) || 0;
+      const bar = body.querySelector('.dv-tour');
+      if (!bar) return;
+      const fresh = document.createElement('div');
+      fresh.innerHTML = diffTourBarHtml(c, files, order);
+      const next = fresh.firstElementChild;
+      bar.replaceWith(next);
+      bindButtons(next);
+    });
+  });
 }
 
 // 差分を画面に大きくモーダルで出す（.dv をそのまま画面いっぱいに広げ、後ろを暗くする）
@@ -4539,7 +4692,7 @@ function newTask(opts = {}) {
      : from ? `<p class="muted small">${tr('会話「{title}」の続きとして、タスクを始めます（会話の内容をエージェントが引き継ぎます。会話そのものはそのまま残ります）。', { title: esc(from.title) })}</p>` : ''}
      <label class="field"><span>${tr('タイトル（省略すると指示の1行目）')}</span><input id="nTitle" placeholder="${esc(tr('例: ログイン画面にパスワード表示ボタンを追加'))}" /></label>
      ${agentFieldHtml('n', from && from.persona && findCustomAgent(from.persona.id) && !from.relay ? CUSTOM_PREFIX + from.persona.id : from && enabledAgents().includes(agentOf(from)) ? agentOf(from) : undefined)}
-     <div class="field"><span>${tr('エージェントへの指示')}</span><div id="nSkill" class="skill-slot"></div><textarea id="nPrompt" rows="10" placeholder="${esc(tr('やってほしいことを具体的に書いてください。テストの実行方法なども書いておくと確実です。画像やファイルは貼り付け・ドラッグ＆ドロップでも添付できます。'))}"></textarea><div id="nAttach" class="attach-bar"></div></div>
+     <div class="field"><span>${tr('エージェントへの指示')}</span><div id="nSkill" class="skill-slot"></div><textarea id="nPrompt" rows="10" placeholder="${esc(tr('やってほしいことを具体的に書いてください。テストの実行方法なども書いておくと確実です。画像やファイルは貼り付け・ドラッグ＆ドロップでも添付できます。'))}"></textarea><div id="nAttach" class="attach-bar"></div><div id="nLint" class="prompt-lint hidden" aria-live="polite"></div></div>
      <div id="nEstimate" class="estimate hidden" aria-live="polite"></div>
      <details class="more-opts" id="nMore">
        <summary>${icon('settings')}<span>${tr('詳しい設定')}</span><small class="muted">${tr('モデル・引き継ぐ会話・スプリント・ソースを変えないタスク')}</small></summary>
@@ -4575,6 +4728,7 @@ function newTask(opts = {}) {
       $('nAgent').addEventListener('change', drawSkill);
       const att = attachField({ box: $('nAttach'), input: $('nPrompt'), drop: $('nPrompt').closest('.field'), initial: opts.attachments });
       bindEstimate();
+      bindPromptLint({ box: $('nLint'), input: $('nPrompt'), titleInput: $('nTitle'), exclude: from ? from.id : null });
       const submit = async () => {
         const files = att.list();
         const id = await runBusy(tr('タスクを作成しています…'), () => api.createCard({ title: $('nTitle').value, prompt: $('nPrompt').value, autoStart: $('nStart').checked, session: readSessionField('n'), skill: skillsOnFor(skillAgentOf($('nAgent').value)) ? skill : null, agent: $('nAgent').value, model: readModelField('n', $('nAgent').value), fromChat: from ? from.id : undefined, attachments: files.length ? files : undefined, readOnly: $('nReadOnly').checked || undefined, cycleIds: CycleView.readField('n') }));
@@ -4666,6 +4820,58 @@ function bindEstimate() {
 }
 // モデルの欄を出しているか（Pipeline・競争・カスタムエージェントのときは隠している）
 const readModelFieldVisible = (idp) => $(`${idp}Model`) && !$(`${idp}Model`).closest('.field').classList.contains('hidden');
+// 指示の点検: 書いているあいだに、足りない点（完了の条件・対象・あいまいな言葉）を軽く指摘し、
+// 似た過去のタスクの指示から書き足す案を出す（判断は renderer/prompt-lint.js）。
+// 打つたびではなく、手を止めたときに出す。「×」で閉じたら、このダイアログではもう出さない。設定で止められる
+const PROMPT_LINT_DELAY = 600;
+function promptLintIssueText(x) {
+  if (x.id === 'done') return tr('完了の条件がありません。どうなれば完了か（例: どのテストが通ればよいか・画面がどう動けばよいか）を書くと、エージェントが確かめてから終われます');
+  if (x.id === 'target') return tr('対象があいまいです。触るファイル・関数・画面などの場所を書くと、探し回らずに済みます');
+  return tr('あいまいな言葉があります（{words}）。どうしてほしいかを具体的に書くと、思った通りになりやすくなります', { words: x.words.map((w) => `「${esc(w)}」`).join(tr('、')) });
+}
+function bindPromptLint({ box, input, titleInput, exclude }) {
+  if (!box || !input || typeof PromptLint === 'undefined' || state.board.settings.promptLint === false) return;
+  let timer = null;
+  let closed = false;
+  const draw = () => {
+    if (closed) return;
+    const issues = PromptLint.check(input.value);
+    if (!issues.length) {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      return;
+    }
+    const pool = state.board.cards.filter((c) => !isChat(c) && c.id !== exclude && c.prompt);
+    const sugg = PromptLint.suggest(input.value, pool, { title: titleInput ? titleInput.value : '', issues });
+    box.innerHTML = `<div class="pl-head">${icon('zap')}<b>${tr('指示の点検')}</b><button type="button" class="pl-close" data-pl-close title="${esc(tr('このダイアログでは点検を出さない'))}" aria-label="${esc(tr('閉じる'))}">×</button></div>
+      <ul class="pl-issues">${issues.map((x) => `<li>${promptLintIssueText(x)}</li>`).join('')}</ul>
+      ${sugg
+        .map(
+          (s) => `<div class="pl-sugg"><div class="muted small">${tr('似た過去のタスク「{title}」の指示から', { title: esc(s.card.title) })}</div>
+        ${s.lines.map((l) => `<div class="pl-line"><span class="pl-kind">${l.kind === 'done' ? tr('完了の条件') : tr('対象')}</span><span class="pl-text">${esc(l.text)}</span><button type="button" class="btn ghost small" data-pl-add="${esc(l.text)}">${tr('書き足す')}</button></div>`).join('')}</div>`,
+        )
+        .join('')}`;
+    box.classList.remove('hidden');
+  };
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(draw, PROMPT_LINT_DELAY);
+  });
+  box.addEventListener('click', (e) => {
+    if (e.target.closest('[data-pl-close]')) {
+      closed = true;
+      clearTimeout(timer);
+      box.classList.add('hidden');
+      return;
+    }
+    const add = e.target.closest('[data-pl-add]');
+    if (!add) return;
+    input.value = PromptLint.appendLine(input.value, add.dataset.plAdd);
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+    draw();
+  });
+}
 
 // カードのコードのホスト。MR を作ったあとは URL で、作る前はプロジェクトの設定で決める
 const reviewHostOfCard = (c) => (c && c.prUrl ? IssueRef.reviewHostOf(c.prUrl) : state.board.settings.codeHost) || '';
@@ -5168,7 +5374,9 @@ function openWorktreeCleanup() {
 async function createFromIssues(numbers, extra, autoStart, session, skill, agent, model) {
   const r = await runBusy(tr('Issue を読み込んでタスクを作成しています…'), () => api.createFromIssues({ numbers, extra, autoStart, session, skill, agent, model, cycleIds: CycleView.newTaskIds() }));
   if (!r) return false;
-  if (r.errors.length) toast(r.errors.join('\n'));
+  // 似たタスク（完了済み・作業中）があれば、二重の作業にならないよう、作ったことと一緒に知らせる
+  const similar = r.similar || [];
+  if (r.errors.length || similar.length) toast([...r.errors, ...similar].join('\n'));
   else toast(tr('{n} 件のタスクを Issue から作りました', { n: r.ids.length }), 'ok');
   await refreshBoardFor(r.ids);
   if (r.ids.length === 1) select(r.ids[0]);
@@ -5944,6 +6152,7 @@ function renderSettingsView() {
       <label class="field"><span>${tr('進捗のアニメーション')}</span>
         <select id="sProgressScene">${PROGRESS_SCENES.map(([v, l]) => `<option value="${v}" ${AgentSprite.cleanScene(s.progressScene) === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
         <small>${tr('ボードのカードと「進捗」タブで、エージェントが動くアニメーションです。「ランダム」にすると、タスクごとにどれかを選びます（同じタスクはいつも同じ）。')}</small></label>
+      <label class="check"><input type="checkbox" id="sPromptLint" ${s.promptLint !== false ? 'checked' : ''} /> ${tr('新しいタスクの指示を書いているあいだに、足りない点（完了の条件・対象のファイルなど）を指摘し、似た過去のタスクから書き足す案を出す')}</label>
       <label class="check"><input type="checkbox" id="sSuggestSkills" ${s.suggestSkillsOnDone !== false ? 'checked' : ''} /> ${tr('タスクが完了したとき、前に完了したタスクと似た作業が続いていたら、スキルにしないか通知で聞く（右上のベル）')}</label>
       <label class="check"><input type="checkbox" id="sDeleteSessions" ${s.deleteSessionsOnMerge !== false ? 'checked' : ''} /> ${tr('マージして完了したら、そのタスクの作業に使った Claude Code の会話（セッション）を消す（引き継いだ元の会話は残します）')}</label>`,
     update: `<div id="updPanel" class="gh-panel upd-panel">${updatePanelHtml(state.update)}</div>`,
@@ -6740,6 +6949,8 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         ...($('sIssueComments').checked !== (s.issueComments !== false) ? { issueComments: $('sIssueComments').checked } : {}),
         issueStatusSync: $('sIssueSync').checked,
         suggestSkillsOnDone: $('sSuggestSkills').checked,
+        // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
+        ...($('sPromptLint').checked !== (s.promptLint !== false) ? { promptLint: $('sPromptLint').checked } : {}),
         deleteSessionsOnMerge: $('sDeleteSessions').checked,
         specCheck: $('sSpecCheck').checked,
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
@@ -7732,6 +7943,8 @@ api.onBoard((board) => {
       state.wtStatus = `${c.id}:${c.status}:${c.worktreePath || ''}`;
       if (state.tab === 'progress' || state.tab === 'subtasks') scheduleProgress();
       if (state.tab === 'diff') drawDiffCommentBar(c); // 「送る」を押せるかは、タスクの状態で変わる
+      // 説明ツアーができた・失敗したら描き直す（差分は読み直さない）
+      if (state.tab === 'diff' && diffUi.cardId === c.id && diffUi.redraw && diffUi.tourSig !== diffTourSig(c)) diffUi.redraw();
       // 開始して worktree ができたら、案内の代わりにターミナルを出す（出しているターミナルは作り直さない）
       if (state.tab === 'terminal') renderDetailBody();
       if (state.tab === 'browser') BrowserView.update(c); // 選んだ部品を送れるかは、タスクの状態で変わる
