@@ -719,6 +719,19 @@ body.resizing-row { cursor: row-resize; user-select: none; }
 .skill-chip.small { padding: 0 8px; font-size: 11px; }
 .readonly-chip { display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; border-radius: 999px; background: color-mix(in srgb, var(--muted, #888) 18%, transparent); font-size: 11px; font-weight: 600; }
 .readonly-chip svg { width: 11px; height: 11px; }
+/* AI の改善の提案（src/improve.js）: カードのしるし・理由・「タスクにする」「見送る」 */
+.proposal-chip { display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; border-radius: 999px; background: color-mix(in srgb, #b66dff 16%, transparent); color: #9b4dff; font-size: 11px; font-weight: 600; }
+.proposal-chip svg { width: 11px; height: 11px; }
+.proposal-chip .proposal-src { font-weight: 500; opacity: 0.85; }
+.proposal-chip .proposal-src::before { content: '·'; margin: 0 4px 0 2px; }
+.card:has(.proposal-chip.pending) { border-style: dashed; }
+.card-msg.proposal-reason { color: var(--muted); font-size: 12px; }
+.proposal-actions { display: flex; gap: 6px; }
+.proposal-info { margin: 0 0 12px; padding: 10px 12px; border-radius: 8px; border: 1px dashed color-mix(in srgb, #b66dff 45%, transparent); background: color-mix(in srgb, #b66dff 7%, transparent); }
+.proposal-info-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: #9b4dff; }
+.proposal-info-head svg { width: 14px; height: 14px; }
+.proposal-info-head .muted { color: var(--muted); }
+.proposal-info p { margin: 6px 0 0; }
 .chip-x { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 14px; line-height: 1; padding: 0 6px; border-radius: 999px; }
 .chip-x:hover { background: color-mix(in srgb, var(--accent) 25%, transparent); }
 .card-skill { color: var(--accent); font-family: var(--mono); }

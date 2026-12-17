@@ -284,7 +284,25 @@ Choose "Issue watch" under "Type" in a schedule, and at each repeat it checks th
 - **Run history**: only card creation and failures are kept. A check with no new Issues only updates "Last checked" in the detail view. If reading keeps failing, you are notified only the first time
 - **Check now**: "Check now" in the detail view checks without waiting. Cards are handled according to the schedule's setting
 
-> The Issue body and comments become instructions to the agent as they are. Anyone can write them in a public repository, so narrow the target by label or author when you choose "Start automatically". Only people with write access can add labels. Also, even when the project's permission mode is "Allow everything automatically", tasks created from Issues run with file edits automatic and commands needing approval (`acceptEdits`). A malicious Issue can never run commands without approval.
+> The Issue body and comments become instructions to the agent as they are. Anyone can write them in a public repository, so narrow the target by label or author when you choose "Start automatically".
+
+### Have AI propose improvement tasks (Improvement proposals)
+
+Choose "Improvement proposals" under "Type" in a schedule, and at each repeat (once a day suits it) the app reviews the repository and places improvement candidates as cards in a **Proposals** column at the left of the board. The column only appears while there are proposals to choose from.
+
+| Setting | What it does |
+|---|---|
+| Signals to look at | TODO / FIXME comments (`git grep`), lint warnings (runs the `lint` script in `package.json`; scripts that rewrite files, such as ones with `--fix` or `--write`, are not run), outdated npm dependencies (`npm outdated`), flaky tests (the records of "Spot flaky tests"), and low coverage (reads `coverage/coverage-summary.json` or `lcov.info` if present; without a report the agent judges from the code) |
+| Maximum proposals per run | 1–10 (5 by default) |
+| Agent / model | The agent that writes the proposals, and the agent the created tasks use. Pipelines and competitions write the proposals with the default agent |
+| Additional instructions | Optional. Areas to focus on, things to avoid, and so on |
+
+- **In idle time**: when the time comes, it waits until no task is running or queued in that repository, then runs. If tasks keep running for 6 hours or until the next scheduled time, that run is skipped
+- **Nothing starts by itself**: proposals stay in the Proposals column and cannot be started. "Make a task" (on the card or in the detail panel) turns one into a normal Todo task; start it as usual. "Dismiss" removes it, and the same proposal is not made again
+- **You can see it came from AI**: cards made from proposals keep an "AI proposal" chip with the signal it came from, even after they become tasks. The Info tab shows which agent proposed it, from which signal, and why
+- **No duplicates**: titles that match an existing task or a dismissed proposal are not proposed again
+- **Propose now**: "Propose now" in the schedule's detail view runs it right away, without waiting for running tasks
+- No files are changed while proposals are made. If you defined your own board columns, a column whose condition is "AI improvement proposal" (`proposal: true`) is used instead of adding one Only people with write access can add labels. Also, even when the project's permission mode is "Allow everything automatically", tasks created from Issues run with file edits automatic and commands needing approval (`acceptEdits`). A malicious Issue can never run commands without approval.
 
 ## Set a task aside for later (pause it and bring it back at a set time)
 

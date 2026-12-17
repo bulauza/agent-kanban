@@ -9,6 +9,7 @@ const TimelineModel = require('../renderer/timeline-model');
 const I18n = require('../renderer/i18n');
 const Shared = require('./shared-settings');
 const Flaky = require('./flaky-checks');
+const Improve = require('./improve');
 const { tr } = I18n;
 
 // Pipelineのフローチャート（プロジェクトごと）の初期値: 前と同じ「実装 → レビュー」
@@ -724,7 +725,7 @@ class Store {
     this.file = file;
     // 言語は main.js が setLanguage したあとに new Store する。ここでは setLanguage しない
     // 読めないときの初期 language は、その時点の表示言語（欠けたファイルは en、壊れたファイルは ja）
-    this.data = { settings: { ...DEFAULT_SETTINGS, language: I18n.getLanguage(), relaySteps: defaultRelaySteps(), relayFlow: cloneFlow(defaultRelayFlow()), agentsUnset: true }, cards: [], removedCost: {}, costLog: [], weeklyResetAt: 0, notifications: [], schedules: [], cycles: [], ciRuns: [], flakyDismissed: {}, hooks: [] };
+    this.data = { settings: { ...DEFAULT_SETTINGS, language: I18n.getLanguage(), relaySteps: defaultRelaySteps(), relayFlow: cloneFlow(defaultRelayFlow()), agentsUnset: true }, cards: [], removedCost: {}, costLog: [], weeklyResetAt: 0, notifications: [], schedules: [], cycles: [], ciRuns: [], flakyDismissed: {}, hooks: [], proposalDismissed: {} };
     this.timer = null;
     this.load();
   }
@@ -743,6 +744,7 @@ class Store {
       this.data.cycles = cleanCycles(raw.cycles);
       this.data.ciRuns = Flaky.cleanRuns(raw.ciRuns);
       this.data.flakyDismissed = Flaky.cleanDismissed(raw.flakyDismissed);
+      this.data.proposalDismissed = Improve.cleanDismissed(raw.proposalDismissed);
       // フック（src/hooks.js）。この PC の中だけの設定なので、settings（遠隔操作・スマホにも渡る）には入れない
       this.data.hooks = require('./hooks').cleanHooks(raw.hooks);
       migrateSettings(this.data.settings, raw.settings || {}, this.data.cards);
@@ -888,6 +890,16 @@ class Store {
   dismissFlakyCheck(repo, name) {
     const m = (this.data.flakyDismissed[repo] = this.data.flakyDismissed[repo] || {});
     m[name] = Date.now();
+    this.save();
+  }
+
+  /** 改善の提案で「見送る」を押した提案のタイトル（同じ提案をもう出さない） */
+  dismissedProposals(repo) {
+    return this.data.proposalDismissed[repo] || [];
+  }
+
+  dismissProposal(repo, title) {
+    Improve.addDismissed(this.data.proposalDismissed, repo, title);
     this.save();
   }
 

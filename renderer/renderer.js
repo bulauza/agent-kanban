@@ -8,9 +8,38 @@ if (typeof I18n === 'undefined') {
 }
 
 // ボードの列とレーン（プロジェクトごと。リポジトリの .worktree-kanban/board.json。なければ今までの4つの列）
+// AI の改善の提案（まだ選んでいないもの）があれば、左端に「提案」の列を足す
 function boardConfig() {
   const bc = state.board && state.board.boardColumns;
-  return (bc && bc.config) || BoardColumns.defaultConfig();
+  return BoardColumns.withProposals((bc && bc.config) || BoardColumns.defaultConfig(), (state.board && state.board.cards) || []);
+}
+// 改善タスクの提案（src/improve.js）: どの手がかりから出た提案か
+function proposalSourceLabel(source) {
+  return { todo: tr('TODO / FIXME'), lint: tr('lint の警告'), deps: tr('古い依存'), flaky: tr('不安定なテスト'), coverage: tr('カバレッジ') }[source] || tr('その他');
+}
+const isProposal = (c) => BoardColumns.isProposal(c);
+// カードの「AI の提案」のしるし。タスクにしたあとも残す（AI が出したタスクだと分かるように）
+function proposalChipHtml(c) {
+  if (!c || !c.proposal) return '';
+  const p = c.proposal;
+  const by = p.by ? agentShort(p.by) : 'AI';
+  const title = tr('{by} が「{source}」から提案したタスクです', { by, source: proposalSourceLabel(p.source) }) + (p.reason ? `\n${p.reason}` : '');
+  return `<div class="card-skill-row"><span class="proposal-chip${isProposal(c) ? ' pending' : ''}" title="${esc(title)}">${icon('zap')}${esc(tr('AI の提案'))}<span class="proposal-src">${esc(proposalSourceLabel(p.source))}</span></span></div>`;
+}
+// まだ選んでいない提案のカード: 理由と「タスクにする」「見送る」
+function proposalActionsHtml(c) {
+  if (!isProposal(c)) return '';
+  return `${c.proposal.reason ? `<div class="card-msg proposal-reason">${esc(c.proposal.reason)}</div>` : ''}
+    <div class="int-quick proposal-actions">
+      <button class="btn small primary" data-proposal-accept="${esc(c.id)}" title="${esc(tr('Todo のタスクにします。開始は、いつものように「開始」を押してから'))}">${icon('check')}${esc(tr('タスクにする'))}</button>
+      <button class="btn small ghost" data-proposal-dismiss="${esc(c.id)}" title="${esc(tr('この提案を消します。同じ提案はもう出しません'))}">${esc(tr('見送る'))}</button>
+    </div>`;
+}
+function acceptProposal(id) {
+  return runBusy(tr('タスクにしています…'), () => api.acceptProposal(id), tr('Todo のタスクにしました'));
+}
+function dismissProposal(id) {
+  return runBusy(tr('見送っています…'), () => api.dismissProposal(id), tr('提案を見送りました'));
 }
 // 画面に出す列（key・label はスイムレーンの表示と共通の形）
 function boardColumns() {
@@ -889,6 +918,7 @@ function cardHtml(c) {
       <div class="card-title">${c.issue ? tr('<a class="issue-chip" data-url="{url}" title="Issue を開く">{key}</a> {v}', { url: (esc(c.issue.url)), key: (esc(IssueRef.keyOf(c.issue))), v: (esc(IssueRef.stripKey(c.title, c.issue))) }) : esc(c.title)}</div>
       ${orchChipsHtml(c)}
       ${CycleView.chipsHtml(c)}
+      ${proposalChipHtml(c)}
       ${c.readOnly ? tr('<div class="card-skill-row"><span class="readonly-chip" title="ソースを変更しないタスク: worktree を作らず、ファイルを書き換えるツールを止めて動かします。確かめたら「完了にする」で完了にします">{v}ソース変更なし</span></div>', { v: (icon('lock')) }) : ''}
       ${c.skill ? tr('<div class="card-skill-row"><span class="skill-chip small" title="最初の指示で使うスキル">{v}/{skill}</span></div>', { v: (icon('zap')), skill: (esc(c.skill)) }) : ''}
       ${c.error && c.status === 'failed' ? `<div class="card-err">${icon('alert')}<span>${esc(c.error)}</span></div>` : ''}
@@ -912,6 +942,7 @@ function cardHtml(c) {
       ${c.paused && c.status === 'queued' ? `<div class="card-msg">${icon('pause')}<span>${esc(tr('優先度の高いタスクに席を譲って一時停止中です。席が空いたら、続きから自動で再開します'))}</span></div>` : ''}
       ${isInterrupted(c) ? tr('<div class="int-quick"><button class="btn small primary" data-resume="{id}" title="中断したところから続けます">{v}再開</button></div>', { id: (c.id), v: (icon('play')) }) : ''}
       ${canCompleteNoGit(c) ? tr('<div class="int-quick"><button class="btn small primary" data-complete="{id}" title="{COMPLETE_TITLE}">{v}完了にする</button></div>', { id: (c.id), COMPLETE_TITLE, v: (icon('check')) }) : ''}
+      ${proposalActionsHtml(c)}
       ${questionCompactHtml(c)}
       ${permissionBlock(c, true)}
       <div class="card-meta">
@@ -1453,6 +1484,18 @@ function boardClick(e) {
   if (cp) {
     e.stopPropagation();
     completeNoGit(card(cp.dataset.complete));
+    return;
+  }
+  const pa = e.target.closest('[data-proposal-accept]');
+  if (pa) {
+    e.stopPropagation();
+    acceptProposal(pa.dataset.proposalAccept);
+    return;
+  }
+  const pd = e.target.closest('[data-proposal-dismiss]');
+  if (pd) {
+    e.stopPropagation();
+    dismissProposal(pd.dataset.proposalDismiss);
     return;
   }
   const tf = e.target.closest('[data-testfix]');
@@ -3110,7 +3153,7 @@ function openInEditor(c, id) {
 function renderDetailHead() {
   const c = card(state.selected);
   if (!c) return closeDetailOrBack();
-  const sig = JSON.stringify([c.conflict, c.conflictResolved, c.baseSync, c.status, c.title, c.error, c.branch, c.worktreePath, c.costUsd, c.permissions, c.alwaysAllow, c.mergedInto, c.pushedTo, c.prUrl, c.prBase, c.prState, c.prMergeable, c.prChecks, c.ciFix, c.testReport && [c.testReport.script, c.testReport.ci].map((r) => r && [r.at, r.passed, r.failed, r.failedTests, r.newFailed]), c.testFix, c.doneChecklist && [c.doneChecklist.at, c.doneChecklist.items], c.prReview, c.reviewFix, state.board.settings.integration, c.sessionId, c.forkNext, c.sessions, c.questions, c.awaitingReply, c.specState, c.specQuestions, c.planGate, c.interrupted, c.agent, c.relay, c.compete, competitors(c).map((x) => [x.id, x.status, x.branch]), relayKidsSig(c), c.subtasks, c.subtaskProposal, c.subtaskOf, subKidsSig(c), c.cycleIds, state.board.cycles, c.mergeQueue, c.mergeQueueError, mergeQueuePos(c), editorUi.list, editorUi.preferred, viewingHost(), c.later, c.humanTasks]);
+  const sig = JSON.stringify([c.conflict, c.conflictResolved, c.baseSync, c.status, c.title, c.error, c.branch, c.worktreePath, c.costUsd, c.permissions, c.alwaysAllow, c.mergedInto, c.pushedTo, c.prUrl, c.prBase, c.prState, c.prMergeable, c.prChecks, c.ciFix, c.testReport && [c.testReport.script, c.testReport.ci].map((r) => r && [r.at, r.passed, r.failed, r.failedTests, r.newFailed]), c.testFix, c.doneChecklist && [c.doneChecklist.at, c.doneChecklist.items], c.prReview, c.reviewFix, state.board.settings.integration, c.sessionId, c.forkNext, c.sessions, c.questions, c.awaitingReply, c.specState, c.specQuestions, c.planGate, c.interrupted, c.agent, c.relay, c.compete, competitors(c).map((x) => [x.id, x.status, x.branch]), relayKidsSig(c), c.subtasks, c.subtaskProposal, c.subtaskOf, subKidsSig(c), c.cycleIds, state.board.cycles, c.mergeQueue, c.mergeQueueError, mergeQueuePos(c), editorUi.list, editorUi.preferred, viewingHost(), c.later, c.humanTasks, c.proposal]);
   if (sig === state.headSig) return;
   state.headSig = sig;
   const s = c.status;
@@ -3123,7 +3166,9 @@ function renderDetailHead() {
     tr('<button class="btn danger" data-act="discard">削除</button>'),
   ].filter(Boolean) : [
     isInterrupted(c) && tr('<button class="btn primary" data-act="resume" title="中断したところから続けます">{v}再開</button>', { v: (icon('play')) }),
-    s === 'todo' && !isInterrupted(c) && tr('<button class="btn primary" data-act="start">{v}開始</button>', { v: (icon('play')) }),
+    isProposal(c) && `<button class="btn primary" data-act="acceptProposal" title="${esc(tr('Todo のタスクにします。開始は、いつものように「開始」を押してから'))}">${icon('check')}${esc(tr('タスクにする'))}</button>`,
+    isProposal(c) && `<button class="btn ghost" data-act="dismissProposal" title="${esc(tr('この提案を消します。同じ提案はもう出しません'))}">${esc(tr('見送る'))}</button>`,
+    s === 'todo' && !isInterrupted(c) && !isProposal(c) && tr('<button class="btn primary" data-act="start">{v}開始</button>', { v: (icon('play')) }),
     (s === 'running' || s === 'queued') && tr('<button class="btn" data-act="stop">{v}停止</button>', { v: (icon('stop')) }),
     (s === 'review' || s === 'failed') && isNoGit(c) &&
       tr('<button class="btn primary" data-act="complete" title="{COMPLETE_TITLE}">{v}完了にする</button>', { COMPLETE_TITLE, v: (icon('check')) }),
@@ -3145,7 +3190,7 @@ function renderDetailHead() {
     canRecap(c) && `<button class="btn ghost" data-act="recap" title="${esc(tr('このタスクの流れ（指示 → 主な操作 → 画面の変化 → マージ）を、GIF とスライドにまとめます'))}">${icon('image')}${esc(tr('振り返り'))}</button>`,
     AppView.canSchedule(c) && tr('<button class="btn ghost" data-act="schedule" title="このタスクの内容をコピーして、スケジュールに登録します（添付ファイルはコピーしません）">{v}スケジュール登録</button>', { v: (icon('calendar')) }),
     // 完了したタスク（完了後の会話の途中も含む）は削除できない
-    s !== 'done' && !c.afterDone && tr('<button class="btn danger" data-act="discard">破棄</button>'),
+    s !== 'done' && !c.afterDone && !isProposal(c) && tr('<button class="btn danger" data-act="discard">破棄</button>'),
   ].filter(Boolean);
   // タイトルを書き換えている途中は、タイトルの段を描き直さない（入力が消えないように）
   if (state.titleEdit && state.titleEdit !== c.id) state.titleEdit = null; // 書き換えの途中でほかのタスクを開いた
@@ -3178,11 +3223,24 @@ function renderDetailHead() {
     : tr('エージェントの作業中は送れません');
 }
 
+// 詳細の「情報」タブの上: AI の改善の提案から作ったタスクなら、どこから・なぜ提案したか
+function proposalInfoHtml(c) {
+  const p = c && c.proposal;
+  if (!p) return '';
+  const by = p.by ? agentShort(p.by) : 'AI';
+  const note = isProposal(c) ? tr('まだ選んでいない提案です。「タスクにする」を押すと Todo のタスクになり、開始できるようになります') : tr('提案からタスクにしました');
+  return `<div class="proposal-info">
+    <div class="proposal-info-head">${icon('zap')}<b>${esc(tr('AI の提案'))}</b><span class="muted small">${esc(tr('{by} が「{source}」から提案', { by, source: proposalSourceLabel(p.source) }))}${p.at ? ` · ${esc(timeAgo(p.at))}` : ''}</span></div>
+    ${p.reason ? `<p>${esc(p.reason)}</p>` : ''}
+    <p class="muted small">${esc(note)}</p>
+  </div>`;
+}
+
 // 詳細の「情報」タブ: エージェント・会話・ブランチ・worktree・PR・コストなど
 function detailMetaHtml(c) {
   const s = c.status;
   const chat = isChat(c);
-  return checklistDetailHtml(c) + testsDetailHtml(c) + humanTasksDetailHtml(c) + priorityDetailHtml(c) + tr('<dl class="d-meta">\n      {v}\n      {v2}\n      <dt>モデル</dt><dd>{v3}</dd>\n      {v4}\n      {v5}\n      {v6}\n      {v7}\n      {v8}\n      {v9}\n      {v10}\n      {v11}\n      {v12}\n      {v13}\n    </dl>', { v: (c.issue ? `<dt>Issue</dt><dd><a class="issue-chip" data-url="${esc(c.issue.url)}">${esc(IssueRef.keyOf(c.issue))}</a> ${esc(c.issue.url)}</dd>` : ''), v2: (!chat || c.persona ? tr('<dt>エージェント</dt><dd>{v}{v2}{v3}</dd>', { v: (personaIcon(c.persona, agentOf(c))), v2: (esc(whoLabel(agentOf(c), c.persona))), v3: (c.persona && c.persona.description ? ` <span class="muted small">${esc(c.persona.description)}</span>` : '') }) : ''), v3: (c.model ? esc(c.model) : settingsModel(agentOf(c)) ? tr('{v} <span class="muted small">（設定の既定）</span>', { v: (esc(settingsModel(agentOf(c)))) }) : tr('<span class="muted small">CLI の既定</span>')), v4: (sessionRowHtml(c)), v5: (chat ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（worktree は作りません）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v6: (!chat && c.readOnly ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（ソースを変更しないタスク。worktree は作らず、ファイルを書き換えるツールを止めて、このフォルダで動かします。作ったものはチャットに出ます）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v7: (!chat && isNoGit(c) && !c.readOnly ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（git で管理していないフォルダ。worktree は作らず、このフォルダで直接動かします）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v8: (c.branch ? tr('<dt>ブランチ</dt><dd>{branch} ← {baseBranch}</dd>', { branch: (esc(c.branch)), baseBranch: (esc(c.baseBranch)) }) : ''), v9: (c.worktreePath ? `<dt>worktree</dt><dd class="mono">${esc(c.worktreePath)}</dd>` : ''), v10: (c.prUrl ? `<dt>${prTr(c, 'PR')}</dt><dd><a class="issue-chip" data-url="${esc(c.prUrl)}">${esc(c.prUrl)}</a>${c.prBase ? ` → ${esc(c.prBase)}` : ''}${c.prState === 'MERGED' ? tr('（マージ済み）') : c.prState === 'CLOSED' ? tr('（閉じられました）') : ''}${c.prState === 'OPEN' && c.prMergeable === 'CONFLICTING' ? tr(' <span class="badge b-conflict">コンフリクト</span>{v}', { v: (c.worktreePath && !c.conflict && (s === 'review' || s === 'failed') ? tr(' <button class="btn small" data-act="prConflict">解消する</button>') : '') }) : ''}${ciBadgeHtml(c, s)}${reviewBadgeHtml(c, s)}</dd>` : ''), v11: ((c.mergedInto || []).length ? tr('<dt>マージ済み</dt><dd>{v}</dd>', { v: (c.mergedInto.map((b) => esc(b) + ((c.pushedTo || []).includes(b) ? tr('（origin にも push 済み）') : '')).join(', ')) }) : ''), v12: (c.costUsd ? tr('<dt>コスト</dt><dd>${v}</dd>', { v: (c.costUsd.toFixed(3)) }) : ''), v13: ((c.alwaysAllow || []).length ? tr('<dt>常に許可</dt><dd>{v}</dd>', { v: (c.alwaysAllow.map(esc).join(', ')) }) : '') });
+  return proposalInfoHtml(c) + checklistDetailHtml(c) + testsDetailHtml(c) + humanTasksDetailHtml(c) + priorityDetailHtml(c) + tr('<dl class="d-meta">\n      {v}\n      {v2}\n      <dt>モデル</dt><dd>{v3}</dd>\n      {v4}\n      {v5}\n      {v6}\n      {v7}\n      {v8}\n      {v9}\n      {v10}\n      {v11}\n      {v12}\n      {v13}\n    </dl>', { v: (c.issue ? `<dt>Issue</dt><dd><a class="issue-chip" data-url="${esc(c.issue.url)}">${esc(IssueRef.keyOf(c.issue))}</a> ${esc(c.issue.url)}</dd>` : ''), v2: (!chat || c.persona ? tr('<dt>エージェント</dt><dd>{v}{v2}{v3}</dd>', { v: (personaIcon(c.persona, agentOf(c))), v2: (esc(whoLabel(agentOf(c), c.persona))), v3: (c.persona && c.persona.description ? ` <span class="muted small">${esc(c.persona.description)}</span>` : '') }) : ''), v3: (c.model ? esc(c.model) : settingsModel(agentOf(c)) ? tr('{v} <span class="muted small">（設定の既定）</span>', { v: (esc(settingsModel(agentOf(c)))) }) : tr('<span class="muted small">CLI の既定</span>')), v4: (sessionRowHtml(c)), v5: (chat ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（worktree は作りません）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v6: (!chat && c.readOnly ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（ソースを変更しないタスク。worktree は作らず、ファイルを書き換えるツールを止めて、このフォルダで動かします。作ったものはチャットに出ます）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v7: (!chat && isNoGit(c) && !c.readOnly ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（git で管理していないフォルダ。worktree は作らず、このフォルダで直接動かします）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v8: (c.branch ? tr('<dt>ブランチ</dt><dd>{branch} ← {baseBranch}</dd>', { branch: (esc(c.branch)), baseBranch: (esc(c.baseBranch)) }) : ''), v9: (c.worktreePath ? `<dt>worktree</dt><dd class="mono">${esc(c.worktreePath)}</dd>` : ''), v10: (c.prUrl ? `<dt>${prTr(c, 'PR')}</dt><dd><a class="issue-chip" data-url="${esc(c.prUrl)}">${esc(c.prUrl)}</a>${c.prBase ? ` → ${esc(c.prBase)}` : ''}${c.prState === 'MERGED' ? tr('（マージ済み）') : c.prState === 'CLOSED' ? tr('（閉じられました）') : ''}${c.prState === 'OPEN' && c.prMergeable === 'CONFLICTING' ? tr(' <span class="badge b-conflict">コンフリクト</span>{v}', { v: (c.worktreePath && !c.conflict && (s === 'review' || s === 'failed') ? tr(' <button class="btn small" data-act="prConflict">解消する</button>') : '') }) : ''}${ciBadgeHtml(c, s)}${reviewBadgeHtml(c, s)}</dd>` : ''), v11: ((c.mergedInto || []).length ? tr('<dt>マージ済み</dt><dd>{v}</dd>', { v: (c.mergedInto.map((b) => esc(b) + ((c.pushedTo || []).includes(b) ? tr('（origin にも push 済み）') : '')).join(', ')) }) : ''), v12: (c.costUsd ? tr('<dt>コスト</dt><dd>${v}</dd>', { v: (c.costUsd.toFixed(3)) }) : ''), v13: ((c.alwaysAllow || []).length ? tr('<dt>常に許可</dt><dd>{v}</dd>', { v: (c.alwaysAllow.map(esc).join(', ')) }) : '') });
 }
 
 // 情報タブの優先度: 変える欄と、待機中なら「今すぐ始める」
@@ -3360,6 +3418,8 @@ async function detailAction(e) {
     return rewindCard(c, btn.dataset.cp);
   }
   if (act === 'start') runBusy(tr('タスクを開始しています…'), () => api.start(c.id));
+  if (act === 'acceptProposal') acceptProposal(c.id);
+  if (act === 'dismissProposal') dismissProposal(c.id);
   if (act === 'resume') runBusy(tr('再開しています…'), () => api.resume(c.id), tr('再開しました'));
   if (act === 'dismissInterrupted') run(() => api.dismissInterrupted(c.id));
   if (act === 'later') openLaterDialog(c);

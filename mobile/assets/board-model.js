@@ -58,7 +58,8 @@
   // config: ボードの列の設定（board.boardColumns.config。省くと今までの4つの列）
   function model(cards, config) {
     const list = Array.isArray(cards) ? cards : [];
-    const cfg = BCols().cleanConfig(config && Array.isArray(config.columns) && config.columns.length ? config : BCols().defaultConfig());
+    // AI の改善の提案（まだ選んでいないもの）があれば、デスクトップと同じく左端に「提案」の列を足す
+    const cfg = BCols().withProposals(BCols().cleanConfig(config && Array.isArray(config.columns) && config.columns.length ? config : BCols().defaultConfig()), list);
     // 画面に出す列（key・label・レーン）
     const columns = () => cfg.columns.map((c) => ({ key: c.id, label: () => c.name, stage: c.stage, description: c.description, lanes: c.lanes }));
     const places = new Map();
