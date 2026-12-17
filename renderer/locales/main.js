@@ -779,4 +779,6 @@
   "金額の上限をなくして続けます": {"en": "Continuing with no cost limit", "es": "Se continúa sin límite de coste", "fr": "Reprise sans limite de coût", "zh": "取消金额上限并继续"},
   "落ちたテスト: {names}": {"en": "Failed tests: {names}", "es": "Pruebas fallidas: {names}", "fr": "Tests en échec : {names}", "zh": "失败的测试：{names}"},
   "{name}は終わりましたが、テストが {n} 件落ちています": {"en": "{name} finished, but {n} tests failed", "es": "{name} terminó, pero fallaron {n} pruebas", "fr": "{name} s’est terminé, mais {n} tests ont échoué", "zh": "{name}已结束，但有 {n} 个测试失败"},
+  "完了の条件: 満たした {met} / 未確認 {unverified}（全 {total} 項目）": {"en": "Done criteria: {met} met / {unverified} unverified ({total} items)", "es": "Criterios de finalización: {met} cumplidos / {unverified} sin verificar ({total} elementos)", "fr": "Critères de fin : {met} remplis / {unverified} non vérifiés ({total} éléments)", "zh": "完成条件：已满足 {met} / 未确认 {unverified}（共 {total} 项）"},
+  "完了の条件を {total} 項目に書き出しました": {"en": "Wrote down {total} done criteria", "es": "Se anotaron {total} criterios de finalización", "fr": "{total} critères de fin ont été notés", "zh": "已列出 {total} 项完成条件"},
 });

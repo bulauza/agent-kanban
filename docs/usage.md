@@ -70,6 +70,14 @@ Scripts run in sh / bash on macOS, Linux, and WSL, and stop at the first line th
 | `WORKTREE_KANBAN_PORT_COUNT` | How many ports this task can use |
 | `PORT` | The same number as `WORKTREE_KANBAN_PORT` |
 
+### Done criteria checklist
+
+When a task starts, the agent writes down 3–7 items for "what counts as done" from the instructions, and the card shows "Done criteria 0/5 met · Not checked yet". Besides what the instructions say, the items include what was decided in the spec check and conditions added when the request was reviewed.
+
+When the agent finishes and the task goes to review, it marks each item "met" or "unverified" with evidence: the names of the tests it checked, the screens it looked at (such as the screen comparison), or places in the diff (such as `src/foo.js:120`). A "met" without evidence is treated as "unverified". The card shows "3/5 met · 2 unverified", and the detail panel's "Info" tab lists each item with its result and evidence, so a reviewer can tell from the checklist alone whether anything was left undone.
+
+After a follow-up instruction, the agent is shown the current checklist and asked to add or change items for the follow-up and report them again. The agent writes the checklist as a ` ```done-checklist ` block (JSON) at the end of its reply; the block is not shown in the chat.
+
 ### Test results on the card
 
 Test results are read from the output of the setup and run scripts and from the PR's CI, and the card shows "◯ passed / ◯ failed / ◯ newly failed". "Newly failed" means tests that did not fail in the previous result from the same source (script or CI); it is 0 for the first result.

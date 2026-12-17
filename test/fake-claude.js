@@ -197,6 +197,17 @@ async function turn(prompt, sessionId) {
     out({ type: 'result', subtype: 'success', is_error: false, result: '[[PROGRESS:40]]\n直しました', session_id: sessionId, total_cost_usd: 0, duration_ms: 10 });
     return;
   }
+  // [checklist] があれば（完了の条件のチェックリストを頼まれていれば）、満たした／未確認と根拠を付けたブロックで返す
+  if (prompt.includes('[checklist]') && prompt.includes('```done-checklist')) {
+    const items = [
+      { item: 'ボタンを押すと保存される', status: 'met', evidence: 'test/save.test.js の「保存できる」' },
+      { item: '既存のテストがすべて通る', status: 'met', evidence: 'npm test（120 件すべて通った）' },
+      { item: 'スマホの画面でも崩れない', status: 'unverified', evidence: '画面の比較を動かせなかった' },
+    ];
+    out({ type: 'assistant', message: { content: [{ type: 'text', text: `直しました。\n\n\`\`\`done-checklist\n${JSON.stringify(items)}\n\`\`\`` }] } });
+    out({ type: 'result', subtype: 'success', is_error: false, result: '直しました。', session_id: sessionId, total_cost_usd: 0, duration_ms: 10 });
+    return;
+  }
   if (prompt.includes('[q]')) {
     out({ type: 'assistant', message: { content: [{ type: 'text', text: 'どちらの方法で進めますか？\n- A: 速い\n- B: 安全' }] } });
     out({ type: 'result', subtype: 'success', is_error: false, result: 'どちらの方法で進めますか？', session_id: sessionId, total_cost_usd: 0, duration_ms: 10 });

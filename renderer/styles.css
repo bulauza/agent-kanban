@@ -763,6 +763,21 @@ body.resizing-row { cursor: row-resize; user-select: none; }
 .t-head b { margin-right: 6px; }
 .t-list { margin: 4px 0; padding-left: 18px; max-height: 220px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
 .t-list .mono { overflow-wrap: anywhere; }
+/* 完了の条件のチェックリスト */
+.card-checklist { margin-top: 6px; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; font-size: 12px; color: var(--muted); }
+.card-checklist svg { width: 13px; height: 13px; }
+.card-checklist.all-met svg { color: var(--ok); }
+.card-checklist.has-unverified svg { color: var(--err); }
+.d-checklist { margin: 0 0 12px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
+.dc-list { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.dc-list li { display: flex; gap: 8px; align-items: flex-start; }
+.dc-mark { flex: none; display: inline-flex; align-items: center; gap: 3px; min-width: 6.5em; font-size: 12px; font-weight: 600; }
+.dc-mark svg { width: 13px; height: 13px; }
+.dc-met .dc-mark { color: var(--ok); }
+.dc-unverified .dc-mark { color: var(--err); }
+.dc-todo .dc-mark { color: var(--muted); }
+.dc-body { min-width: 0; }
+.dc-ev { overflow-wrap: anywhere; }
 .card.conflicting { border-left-color: var(--err); border-color: color-mix(in srgb, var(--err) 55%, transparent); }
 .cf-box { margin-top: 10px; padding: 10px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--err) 50%, transparent); background: color-mix(in srgb, var(--err) 7%, var(--panel)); }
 .cf-box.ok { border-color: color-mix(in srgb, var(--ok) 50%, transparent); background: color-mix(in srgb, var(--ok) 7%, var(--panel)); }
