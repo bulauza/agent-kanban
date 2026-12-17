@@ -53,7 +53,7 @@ Under "Branches and landing" in Settings, you can write three scripts per projec
 
 - **Setup**: runs right after the worktree is created, before the agent starts (`npm install`, copying `.env`, and so on). If it fails, the agent does not start and the task ends in an error. If you fix it and retry, it runs again from setup. While it is running, you can stop it with "Pause"
 - **Cleanup**: runs just before a worktree is removed by a merge, PR, or discard. If it fails, or has not finished after 5 minutes, a warning is logged and the worktree is removed anyway
-- **Run**: a command for checking by hand, such as a development server. It never starts automatically
+- **Run**: a command for checking by hand, such as a development server. It never starts automatically (except in the [merge queue](#merge-queue), which runs it as a test after setup)
 
 The buttons on the "worktree" tab in the detail panel start and stop the run script, and let you run setup and cleanup by hand (running cleanup by hand does not remove the worktree). Output appears there too. Only one script can run at a time per task. The run script is stopped when the worktree is removed and when the app quits.
 
@@ -114,6 +114,15 @@ When you start a new task (written by hand or created from an Issue), the agent 
 - Each time you answer, the agent judges again and asks further questions if needed. Once the spec is settled, it summarizes the decided spec and starts development in the same conversation
 - During the spec check, the Issue's Status in Projects does not move to review (it stays In progress)
 - You can turn this off with "If a new task is not specific enough, talk with the agent to pin down the spec before development starts" in Settings
+
+## The repository's "what was learned" notes
+When a task is completed or sent back (you send a follow-up asking for fixes to a task in review), the agent writes down short "pitfalls in this repository" (for example, "Run tests with npm run test:unit; e2e is slow, so do not use it"). This keeps the same send-backs from happening again.
+
+- The suggestions appear at the end of the task's "Chat" tab (and in 🔔). Edit each one if needed, then choose "Approve and add" or "Skip"
+- Only the approved ones are added as bullet points to `.worktree-kanban/notes.md` in the repository. Items already in the notes are not added again
+- The notes are passed along with the first instruction of the next tasks. You can also edit the file by hand. Commit it to share the same notes with your team
+- To write the suggestions, the task's agent is called once more on its own (it does not change files; if there is nothing worth noting, nothing appears)
+- You can turn this off with "When a task is completed or sent back, have the agent write down the pitfalls of this repository" in Settings (per project)
 
 ## Run tasks at a set time (Task scheduler)
 
@@ -309,6 +318,16 @@ From the "btw" tab of a running card, you can send a message to Claude without s
 Press "Merge…" to choose the target branch. You can also create a new branch, or keep working on the task after the merge.
 
 ![Dialog for choosing the merge target branch](images/en/merge-dialog.png)
+
+## Merge queue
+Put reviewed cards in the "queue", and the app works through them one at a time per repository: catch up with the merge target (base) → test → merge. This helps you wrap up many tasks at once when you run lots of them in parallel.
+
+- **Adding a card**: In the "Merge…" dialog, choose the target, whether to push, and whether to keep the task after merging, then press "Add to merge queue" (not available when merging into a new branch). The card shows its place, such as "Merge queue #2"
+- **1. Catch up with the base**: New commits on the target are merged into the task branch (when pushing, the local target is first brought up to date with origin). If this conflicts, the merge is undone, the card leaves the queue and shows a "conflict"; resolve it as usual, then add it again
+- **2. Test**: The project's **setup** and then **run** scripts run in the worktree (each passes with exit code 0; any that are not set are skipped, and if neither is set the card goes on without tests). You can see the output in the "worktree" tab of the details. If a test fails, the card is not merged: it leaves the queue, and the reason is shown on the card and in the chat, with a notification. Make the run script something that finishes (such as tests). If it does not finish in 30 minutes, it fails with a timeout
+- **3. Merge**: If the target moved during testing, it catches up and tests again (up to 3 times). Then it merges the same way as "Merge…"
+- **Removing a card**: Press "Remove from queue" at the top of the details. During a test, the running script is stopped first. Sending a follow-up instruction while waiting also removes it from the queue (add it again when done)
+- While a card is being processed, you cannot send follow-ups, discard it, create a PR, or move it between columns. If you quit the app, the queue continues on the next launch
 
 ## Choose a direct merge or a PR
 Under "How to land after review" in Settings, choose per project between **Create a PR** (push to origin and `gh pr create`; the default) and **Merge directly** (local `git merge`). A project opened for the first time starts with "Create a PR" (repositories with no origin or not on GitHub or a connected GitLab, and folders not managed by git, start with "Merge directly"). With PRs, the button on a card in review becomes "Create PR…", where you set the base branch, title, and body (a task created from an Issue gets `Closes #number`). If the repository has a PR template (`.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE/`, `.gitlab/merge_request_templates/`, and so on) or docs that mention how to write PRs (`CONTRIBUTING.md`, `CLAUDE.md`, `AGENTS.md`, and so on), the task's agent writes the title and body following them when the dialog opens (you can edit the result before creating the PR, or press "Rewrite" to have it written again). "PR description template" and "PR rules" in Settings, if set, take priority over the repository's template and docs. Without any of them, the usual default text is used. The same happens when a PR is created from the CLI or MCP without a body. If you press it again after changes from a follow-up instruction, it pushes to the same PR and updates it. Creating a PR requires gh to be installed and signed in. If origin belongs to a connected GitLab, the app creates an MR with the API instead of `gh` ([integrations.md](integrations.md#gitlab)).

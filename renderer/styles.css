@@ -814,6 +814,8 @@ body.resizing-row { cursor: row-resize; user-select: none; }
 .int-banner { padding: 8px 16px; background: color-mix(in srgb, var(--warn) 12%, var(--panel)); border-bottom: 1px solid color-mix(in srgb, var(--warn) 50%, transparent); font-size: 12.5px; display: flex; align-items: center; gap: 10px; }
 .int-box { margin-top: 10px; padding: 10px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--warn) 50%, transparent); background: color-mix(in srgb, var(--warn) 8%, var(--panel)); }
 .int-box p { margin: 6px 0; }
+.budget-raise { display: inline-flex; align-items: center; gap: 4px; margin-right: 6px; font-size: 12px; }
+.budget-raise input { width: 90px; }
 .int-quick { margin-top: 6px; }
 
 /* ローディング（マージ・push など時間のかかる操作の最中） */
@@ -872,6 +874,10 @@ body.resizing-row { cursor: row-resize; user-select: none; }
 .orch-chip.agent { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
 .orch-chip.relay { background: color-mix(in srgb, var(--run) 16%, transparent); color: var(--run); }
 .orch-chip.compete { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.orch-chip.mqueue { background: color-mix(in srgb, var(--ok, #22c55e) 14%, transparent); color: var(--ok, #16a34a); }
+.orch-chip.mqueue.active { animation: mq-pulse 1.6s ease-in-out infinite; }
+@keyframes mq-pulse { 50% { opacity: 0.55; } }
+.d-actions > .orch-chip.mqueue { align-self: center; }
 .orch-chip.slack { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
 .orch-chip.schedule { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
 .relay-bar { display: flex; gap: 3px; margin: 2px 0 4px; }
@@ -1464,3 +1470,6 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 .vc-grid[class*='vc-zoom-'] img { cursor: zoom-out; }
 .vc-settings-box { margin-top: 8px; padding-left: 22px; }
 .vc-pw-row { display: flex; align-items: center; gap: 8px; margin: 2px 0 6px; }
+/* 「学んだこと」の提案 */
+.d-learn .ln-item { margin: 6px 0 8px; }
+.d-learn .ln-text { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: inherit; }

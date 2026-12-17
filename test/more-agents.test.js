@@ -37,6 +37,7 @@ function setup(extra = {}) {
     maxParallel: 3,
     enabledAgents: ['claude', ...NEW_AGENTS],
     specCheck: false,
+    learnNotes: false, // 「学んだこと」の提案（補助の呼び出し）は learnings.test.js で確かめる
     ...extra,
   });
   const agents = new AgentManager(store, { mcpScript: path.join(__dirname, '..', 'src', 'permission-mcp.js'), mcpDir: path.join(tmp, 'data', 'mcp'), nodeBin: process.execPath });
