@@ -102,6 +102,32 @@ test('テストが落ちたらキューから外してマージせず、次の�
   await waitFor(() => bad.status === 'done');
 });
 
+test('不安定なテストが落ちたら、キューから外す前に1回だけやり直す。結果を記録する', posixOnly, async () => {
+  // 1回目は落ち、2回目は通る実行スクリプト（worktree の外に回数を数える）
+  const ctx = setup();
+  const counter = path.join(ctx.tmp, 'count');
+  ctx.store.settings.runScript = `n=$(cat '${counter}' 2>/dev/null || echo 0); n=$((n+1)); echo $n > '${counter}'; [ $n -ge 2 ]`;
+  const c = await reviewCard(ctx, 'Flaky', { 'f.txt': 'x\n' });
+  // ほかのタスクで、同じコミットのまま落ちたあとに通った記録がある → 不安定
+  ctx.store.recordCheck({ repo: ctx.repo, name: 'merge-queue:run', card: 'other', sha: 'x', ok: false, at: Date.now() - 100 });
+  ctx.store.recordCheck({ repo: ctx.repo, name: 'merge-queue:run', card: 'other', sha: 'x', ok: true, at: Date.now() - 50 });
+  await ctx.agents.queueMerge(c.id, { target: 'main' });
+  await waitFor(() => c.status === 'done');
+  assert.match(logText(c), /1回だけ自動でやり直します/);
+  assert.match(logText(c), /やり直したら通りました/);
+  assert.strictEqual(fs.readFileSync(counter, 'utf8').trim(), '2');
+  assert.strictEqual(ctx.store.flakyChecks(ctx.repo)[0].tasks, 2);
+
+  // 不安定でないテストは、やり直さずにキューから外す
+  fs.writeFileSync(counter, '-5');
+  const d = await reviewCard(ctx, 'Stable', { 'g.txt': 'x\n' });
+  ctx.store.dismissFlakyCheck(ctx.repo, 'merge-queue:run');
+  await ctx.agents.queueMerge(d.id, { target: 'main' });
+  await waitFor(() => !d.mergeQueue);
+  assert.match(d.mergeQueueError, /実行スクリプトが失敗しました/);
+  assert.strictEqual(fs.readFileSync(counter, 'utf8').trim(), '-4');
+});
+
 test('追いつくときにコンフリクトしたら、取り込みを戻してコンフリクトとして出す', posixOnly, async () => {
   const ctx = setup();
   const a = await reviewCard(ctx, 'A', { 'README.md': 'from A\n' });

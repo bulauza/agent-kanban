@@ -246,9 +246,22 @@ function install(AgentManager, deps) {
       await this.ensureDevPort(c);
       this.mqStep(c, kind);
       this.log(c, 'system', tr('マージキューのテスト: {name}を実行します', { name: names[kind] }));
-      const run = await this.execScript(c, kind, script, { auto: true, timeoutMs: (this.opts && this.opts.mergeQueueTimeoutMs) || MERGE_QUEUE_SCRIPT_TIMEOUT_MS });
-      this.mqCheck(c);
-      if (!scriptPassed(run)) {
+      // 結果を記録し、不安定なテストが落ちたときは、キューから外す前に1回だけやり直す（名前は言語によらないものにする）
+      const sha = await git.revParse(c.worktreePath, 'HEAD').catch(() => '');
+      let run;
+      const res = await this.runTestWithFlakyRetry(c, {
+        name: `merge-queue:${kind}`,
+        sha,
+        src: 'queue',
+        runTest: async () => {
+          this.mqCheck(c);
+          if (run) await this.stopRunningScript(c.id);
+          run = await this.execScript(c, kind, script, { auto: true, timeoutMs: (this.opts && this.opts.mergeQueueTimeoutMs) || MERGE_QUEUE_SCRIPT_TIMEOUT_MS });
+          this.mqCheck(c);
+          return scriptPassed(run);
+        },
+      });
+      if (!res.ok) {
         const out = String(run.output || '').slice(-2000).trim();
         throw new Error(tr('{name}が失敗しました（{reason}）', { name: names[kind], reason: scriptFailReason(run) }) + (out ? `\n${out}` : ''));
       }
