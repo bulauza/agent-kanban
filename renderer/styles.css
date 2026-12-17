@@ -1796,6 +1796,37 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 .d-learn .ln-item { margin: 6px 0 8px; }
 .d-learn .ln-text { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: inherit; }
 
+/* 成果物のギャラリー（renderer/gallery-view.js） */
+.modal-box.gallery-box { width: 1080px; position: relative; }
+.gl-tools { gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+.gl-tools select, .gl-tools input { max-width: 100%; }
+.gl-card { max-width: 320px; }
+.gl-query { flex: 1; min-width: 160px; }
+.gl-kinds { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+.gl-kind { border: 1px solid var(--line); background: var(--panel-2); color: inherit; border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
+.gl-kind.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.gl-summary { margin: 4px 0 8px; }
+.gl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; max-height: 60vh; overflow: auto; padding: 2px; }
+.gl-grid > p { grid-column: 1 / -1; margin: 12px; }
+.gl-tile { display: flex; flex-direction: column; text-align: left; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); color: inherit; cursor: pointer; overflow: hidden; min-width: 0; }
+.gl-tile:hover, .gl-tile:focus-visible { border-color: var(--accent); }
+.gl-thumb { position: relative; display: flex; align-items: center; justify-content: center; aspect-ratio: 4 / 3; background: repeating-conic-gradient(color-mix(in srgb, var(--line) 50%, transparent) 0% 25%, transparent 0% 50%) 50% / 16px 16px; overflow: hidden; }
+.gl-thumb img, .gl-thumb video { width: 100%; height: 100%; object-fit: contain; }
+.gl-ph { display: flex; flex-direction: column; align-items: center; gap: 4px; opacity: 0.55; }
+.gl-ph .ic { width: 28px; height: 28px; }
+.gl-play { position: absolute; display: flex; width: 34px; height: 34px; align-items: center; justify-content: center; border-radius: 50%; background: rgba(0, 0, 0, 0.55); color: #fff; }
+.gl-k-gif::after, .gl-k-screen::after { position: absolute; top: 6px; left: 6px; font-size: 10px; padding: 1px 5px; border-radius: 4px; background: rgba(0, 0, 0, 0.6); color: #fff; }
+.gl-k-gif::after { content: 'GIF'; }
+.gl-cap { display: flex; flex-direction: column; gap: 1px; padding: 6px 8px 8px; font-size: 12px; min-width: 0; }
+.gl-cap > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gl-name { font-weight: 600; }
+.gl-meta, .gl-task { font-size: 11px; }
+.gl-viewer { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; background: var(--panel); border-radius: 14px; padding: 14px; }
+.gl-v-bar { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; margin-bottom: 10px; }
+.gl-v-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; word-break: break-all; }
+.gl-v-btns { display: flex; gap: 6px; flex-shrink: 0; align-items: center; }
+.gl-v-body { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: var(--panel-2); border-radius: 10px; overflow: auto; }
+.gl-v-body img, .gl-v-body video { max-width: 100%; max-height: 100%; object-fit: contain; }
 /* ---- 初めて使う人の案内（renderer/onboarding.js） ---- */
 .onb-welcome h3 { margin: 16px 0 6px; font-size: 13px; }
 .onb-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }

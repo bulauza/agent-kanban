@@ -11,7 +11,7 @@ function mergeOperationName() {
 }
 
 // extraEnv: git に足す環境変数（GIT_INDEX_FILE など。WSL のときは WSL の中へ渡す）
-function git(cwd, args, { allowExitCodes = [], network = false, timeout, env: extraEnv } = {}) {
+function git(cwd, args, { allowExitCodes = [], network = false, timeout, env: extraEnv, buffer = false } = {}) {
   return new Promise((resolve, reject) => {
     // ネットワークを使うときは、パスワード入力を待って止まらないようにする（認証はキーチェーンや SSH の設定を使う）
     const netEnv = network ? { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' } : {};
@@ -20,6 +20,7 @@ function git(cwd, args, { allowExitCodes = [], network = false, timeout, env: ex
     let file = 'git';
     let argv = args;
     let opts = { cwd, env, maxBuffer: 64 * 1024 * 1024, windowsHide: true, timeout: timeout ?? (network ? 120000 : 0) };
+    if (buffer) opts.encoding = 'buffer'; // バイナリ（画像など）をそのまま受け取る
     const w = wsl.parseWslPath(cwd);
     if (w) {
       const c = wsl.command(w.distro, w.linux, 'git', args.map((a) => (wsl.isWslPath(a) ? wsl.toLinux(a) : a)), {
@@ -32,7 +33,7 @@ function git(cwd, args, { allowExitCodes = [], network = false, timeout, env: ex
     execFile(file, argv, opts, (err, stdout, stderr) => {
       if (err) {
         if (typeof err.code === 'number' && allowExitCodes.includes(err.code)) return resolve(stdout);
-        const e = new Error(tr('git {v} に失敗しました: {v2}', { v: args.join(' '), v2: (stderr || err.message).trim() }));
+        const e = new Error(tr('git {v} に失敗しました: {v2}', { v: args.join(' '), v2: String(stderr || err.message).trim() }));
         e.stdout = stdout;
         e.stderr = stderr;
         return reject(e);
