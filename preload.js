@@ -111,6 +111,8 @@ contextBridge.exposeInMainWorld('api', {
   deleteSchedule: (id) => call('schedules:delete', { id }),
   // start が true で「今すぐ実行」、false で「タスクだけ作成」。作ったカードの ID を返す
   runSchedule: (a, b) => call('schedules:run', scheduleArg(a, b)),
+  previewDigest: (p) => call('digest:preview', p),
+  postDigest: (p) => call('digest:post', p),
   // サイクル（期間とゴールを持つ、タスクのまとまり）: { name, startDate, endDate, goal } / { id, ...変える項目, done } / タスクを入れるサイクル
   createCycle: (p) => call('cycles:create', p),
   updateCycle: (id, p) => call('cycles:update', { ...(p || {}), id }),

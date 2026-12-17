@@ -202,6 +202,22 @@ Choose "Issue watch" under "Type" in a schedule, and at each repeat it checks th
 
 > The Issue body and comments become instructions to the agent as they are. Anyone can write them in a public repository, so narrow the target by label or author when you choose "Start automatically". Only people with write access can add labels. Also, even when the project's permission mode is "Allow everything automatically", tasks created from Issues run with file edits automatic and commands needing approval (`acceptEdits`). A malicious Issue can never run commands without approval.
 
+## Write a daily or weekly digest
+
+Turn on "Use the daily & weekly digest" under General in Settings (off by default), and "Daily & weekly digest" appears in the "More" menu (…) of the header. Choose a period and a scope, and the app writes up these four things:
+
+| Item | What it covers |
+|---|---|
+| Merged | Tasks merged during the period (including merged PRs), with the PR URL |
+| Awaiting review | Tasks now in Review that are not stuck |
+| Stuck | Tasks that failed, wait for an answer to a question or a spec check, wait for approval, or have a conflict, with the reason |
+| Spent | The total amount spent during the period |
+
+- **Period**: "Last 24 hours" or "Last 7 days"
+- **Scope**: "This project" or "All projects". For all projects, each line starts with the project name
+- **What you can do with it**: "Copy" puts the text on the clipboard. "Post to Slack" posts to Slack's notification channel, and "Post to Notion" creates a subpage under Notion's "Page for the digest" (see [Integrations](integrations.md))
+- **Post at a set time every day**: in the task scheduler, choose "Write the daily & weekly digest" as the type, and set the period, scope, and where to post (Slack, Notion, or both). At the set time the digest is posted without creating a card, and the result is kept in the run history. You are notified if posting fails. While the digest is turned off in Settings, scheduled runs are skipped
+
 ## Split work into subtasks
 A large task can be split into several subtasks that separate agents work on in parallel or in order.
 

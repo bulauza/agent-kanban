@@ -1035,6 +1035,7 @@ function renderBoard() {
   renderRemoteInfo();
   // Claude Code を使わない設定なら、Claude Code の会話の一覧は出さない
   $('sessionsBtn').classList.toggle('hidden', !enabledAgents(settings).includes('claude'));
+  $('digestBtn').classList.toggle('hidden', settings.digestEnabled !== true); // 日・週のまとめ（設定でオンのときだけ）
   // 会話は同時実行数に数えない
   const running = cards.filter((c) => c.status === 'running' && !isChat(c)).length;
   renderNotifications();
@@ -6079,7 +6080,8 @@ function renderSettingsView() {
         <small>${tr('ボードのカードと「進捗」タブで、エージェントが動くアニメーションです。「ランダム」にすると、タスクごとにどれかを選びます（同じタスクはいつも同じ）。')}</small></label>
       <label class="check"><input type="checkbox" id="sPromptLint" ${s.promptLint !== false ? 'checked' : ''} /> ${tr('新しいタスクの指示を書いているあいだに、足りない点（完了の条件・対象のファイルなど）を指摘し、似た過去のタスクから書き足す案を出す')}</label>
       <label class="check"><input type="checkbox" id="sSuggestSkills" ${s.suggestSkillsOnDone !== false ? 'checked' : ''} /> ${tr('タスクが完了したとき、前に完了したタスクと似た作業が続いていたら、スキルにしないか通知で聞く（右上のベル）')}</label>
-      <label class="check"><input type="checkbox" id="sDeleteSessions" ${s.deleteSessionsOnMerge !== false ? 'checked' : ''} /> ${tr('マージして完了したら、そのタスクの作業に使った Claude Code の会話（セッション）を消す（引き継いだ元の会話は残します）')}</label>`,
+      <label class="check"><input type="checkbox" id="sDeleteSessions" ${s.deleteSessionsOnMerge !== false ? 'checked' : ''} /> ${tr('マージして完了したら、そのタスクの作業に使った Claude Code の会話（セッション）を消す（引き継いだ元の会話は残します）')}</label>
+      <label class="check"><input type="checkbox" id="sDigest" ${s.digestEnabled === true ? 'checked' : ''} /> ${tr('日・週のまとめを使う（今日マージしたもの・レビュー待ち・止まっているもの・使った金額を文章にして、コピー・Slack・Notion に投稿する。タスクスケジューラで毎日決まった時刻にも動かせる）')}</label>`,
     update: `<div id="updPanel" class="gh-panel upd-panel">${updatePanelHtml(state.update)}</div>`,
     integrations: `<small class="muted s-note">${tr('トークンは OS の安全な保存先の鍵で暗号化して保存し、保存したあとは画面に出しません。')}</small>
       <div id="sTrackers" class="tracker-list">${tr('連携先を確かめています…')}</div>`,
@@ -6850,6 +6852,7 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らないので、変えていなければエラーにしない）
         ...($('sCycleView').value !== CycleModel.cleanCycleView(s.cycleView) ? { cycleView: $('sCycleView').value } : {}),
         ...($('sProgressScene').value !== AgentSprite.cleanScene(s.progressScene) ? { progressScene: $('sProgressScene').value } : {}),
+        ...($('sDigest').checked !== (s.digestEnabled === true) ? { digestEnabled: $('sDigest').checked } : {}),
         model: $('sModel').value.trim(),
         claudePath: $('sClaude').value.trim() || 'claude',
         codexPath: $('sCodex').value.trim() || 'codex',
@@ -7603,6 +7606,7 @@ $('detail').addEventListener('animationend', (e) => {
 });
 $('sessionsBtn').onclick = openSessionManager;
 $('worktreesBtn').onclick = openWorktreeCleanup;
+$('digestBtn').onclick = () => (typeof window.DigestView?.open === 'function' ? window.DigestView.open() : toast(tr('日・週のまとめを読み込めませんでした')));
 $('rcBtn').onclick = openRemoteSettings;
 $('mobileBtn').onclick = openMobileSettings;
 // アプリの中のターミナル（renderer/terminal-view.js）。画面下のパネルと、タスク詳細の「ターミナル」タブ

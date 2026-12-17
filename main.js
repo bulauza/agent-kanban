@@ -103,6 +103,8 @@ const { Scheduler } = require('./src/scheduler');
 const trackersRegistry = require('./src/trackers');
 const { SecretStore } = require('./src/secrets');
 const { SlackBridge } = require('./src/slack');
+const { NotionPoster } = require('./src/notion');
+const { DigestRunner } = require('./src/digest');
 const { MobileServer } = require('./src/mobile-server');
 const { ApiServer, API_READ_CHANNELS, writeDiscovery: writeApiDiscovery, clearDiscovery: clearApiDiscovery } = require('./src/api-server');
 const { createApiOps } = require('./src/api-ops');
@@ -144,6 +146,7 @@ let store;
 let agents;
 let trackers; // 課題管理・チャットサービスとの連携（src/trackers）
 let slack; // Slack への通知と、Slack からの開始（src/slack.js）
+let digest = null; // 日・週のまとめ（src/digest.js）。画面とスケジューラから使う
 let permServer;
 let remoteHost = null;
 let mobileServer = null; // スマホ用のサーバー（src/mobile-server.js）
@@ -995,6 +998,8 @@ app.whenReady().then(async () => {
   trackers.setStatusSource('slack', () => slack.status());
   slack.on('status', notifyBoard);
   slack.start();
+  digest = new DigestRunner({ store, slack, notion: new NotionPoster({ trackers }) });
+  scheduler.digest = digest;
   powerMonitor.on('resume', () => slack.reconnect()); // スリープの間に切れた接続には、自分では気づけない
 
   remoteClient = new RemoteClient();
@@ -1545,7 +1550,7 @@ app.whenReady().then(async () => {
     return { branches, current, hasOrigin };
   });
   handle('settings:update', (patch) => {
-    const allowed = ['portStart', 'portCount', 'baseBranch', 'permissionMode', 'allowedTools', 'model', 'claudePath', 'maxParallel', 'defaultSkill', 'integration', 'issueProvider', 'issueComments', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'suggestSkillsOnDone', 'promptLint', 'deleteSessionsOnMerge', 'specCheck', 'learnNotes', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'setupScript', 'teardownScript', 'runScript', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'defaultAgent', 'codexPath', 'codexModel', 'antigravityPath', 'antigravityModel', 'geminiPath', 'geminiModel', 'cursorPath', 'cursorModel', 'opencodePath', 'opencodeModel', 'copilotPath', 'copilotModel', 'ampPath', 'ampModel', 'piPath', 'piModel', 'droidPath', 'droidModel', 'relaySteps', 'relayFlow', 'relayFlows', 'relayFlowId', 'competeAgents', 'competeCustomAgents', 'competes', 'customAgents', 'orchestration', 'enabledAgents', 'skillsOffAgents', 'budgetUsd', 'budgetMinutes', 'weeklyResetDay', 'weeklyResetTime', 'cycleView', 'progressScene'];
+    const allowed = ['portStart', 'portCount', 'baseBranch', 'permissionMode', 'allowedTools', 'model', 'claudePath', 'maxParallel', 'defaultSkill', 'integration', 'issueProvider', 'issueComments', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'suggestSkillsOnDone', 'promptLint', 'deleteSessionsOnMerge', 'specCheck', 'learnNotes', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'setupScript', 'teardownScript', 'runScript', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'defaultAgent', 'codexPath', 'codexModel', 'antigravityPath', 'antigravityModel', 'geminiPath', 'geminiModel', 'cursorPath', 'cursorModel', 'opencodePath', 'opencodeModel', 'copilotPath', 'copilotModel', 'ampPath', 'ampModel', 'piPath', 'piModel', 'droidPath', 'droidModel', 'relaySteps', 'relayFlow', 'relayFlows', 'relayFlowId', 'competeAgents', 'competeCustomAgents', 'competes', 'customAgents', 'orchestration', 'enabledAgents', 'skillsOffAgents', 'budgetUsd', 'budgetMinutes', 'digestEnabled', 'weeklyResetDay', 'weeklyResetTime', 'cycleView', 'progressScene'];
     if (patch && 'budgetUsd' in patch) patch = { ...patch, budgetUsd: Budget.cleanUsd(patch.budgetUsd) };
     if (patch && 'budgetMinutes' in patch) patch = { ...patch, budgetMinutes: Budget.cleanMinutes(patch.budgetMinutes) };
     if (patch && 'branchNamingRule' in patch) patch = { ...patch, branchNamingRule: String(patch.branchNamingRule || '').trim() };
@@ -1566,6 +1571,7 @@ app.whenReady().then(async () => {
     if (patch && 'visualCompare' in patch) patch = { ...patch, visualCompare: !!patch.visualCompare };
     for (const [k, max] of [['visualComparePages', 2000], ['visualCompareLoginPath', 500], ['visualCompareUsername', 500]]) if (patch && k in patch) patch = { ...patch, [k]: require('./src/store').cleanVisualText(patch[k], max) };
     if (patch && 'sprintBranch' in patch) patch = { ...patch, sprintBranch: !!patch.sprintBranch };
+    if (patch && 'digestEnabled' in patch) patch = { ...patch, digestEnabled: patch.digestEnabled === true };
     if (patch && 'weeklyResetDay' in patch) patch = { ...patch, weeklyResetDay: /^[0-6]$/.test(String(patch.weeklyResetDay)) ? String(patch.weeklyResetDay) : '' };
     if (patch && 'weeklyResetTime' in patch) patch = { ...patch, weeklyResetTime: /^([01]\d|2[0-3]):[0-5]\d$/.test(String(patch.weeklyResetTime)) ? String(patch.weeklyResetTime) : '00:00' };
     if (patch && 'issueStatusSync' in patch) patch = { ...patch, issueStatusSync: !!patch.issueStatusSync };
@@ -1821,6 +1827,9 @@ app.whenReady().then(async () => {
   handle('schedules:update', (p) => scheduleApi.update(p));
   handle('schedules:delete', (p) => scheduleApi.delete(p));
   handle('schedules:run', (p) => scheduleApi.run(p));
+  // 日・週のまとめ（設定でオンのときだけ。オフなら例外）。p: { period: 'day'|'week', scope: 'repo'|'all', targets?: ['slack'|'notion'] }
+  handle('digest:preview', (p) => digest.preview({ period: p && p.period, scope: p && p.scope }));
+  handle('digest:post', (p) => digest.post({ period: p && p.period, scope: p && p.scope, targets: p && Array.isArray(p.targets) ? p.targets : [] }));
   // サイクル（期間とゴールを持つ、タスクのまとまり。プロジェクトごと）
   handle('cycles:create', (p) => cycleApi.create(p));
   handle('cycles:update', (p) => cycleApi.update(p));
