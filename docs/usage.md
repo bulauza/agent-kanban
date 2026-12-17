@@ -53,7 +53,7 @@ Under "Branches and landing" in Settings, you can write three scripts per projec
 
 - **Setup**: runs right after the worktree is created, before the agent starts (`npm install`, copying `.env`, and so on). If it fails, the agent does not start and the task ends in an error. If you fix it and retry, it runs again from setup. While it is running, you can stop it with "Pause"
 - **Cleanup**: runs just before a worktree is removed by a merge, PR, or discard. If it fails, or has not finished after 5 minutes, a warning is logged and the worktree is removed anyway
-- **Run**: a command for checking by hand, such as a development server. It never starts automatically
+- **Run**: a command for checking by hand, such as a development server. It never starts automatically (except in the [merge queue](#merge-queue), which runs it as a test after setup)
 
 The buttons on the "worktree" tab in the detail panel start and stop the run script, and let you run setup and cleanup by hand (running cleanup by hand does not remove the worktree). Output appears there too. Only one script can run at a time per task. The run script is stopped when the worktree is removed and when the app quits.
 
@@ -69,6 +69,17 @@ Scripts run in sh / bash on macOS, Linux, and WSL, and stop at the first line th
 | `WORKTREE_KANBAN_PORT` | This task's port (see "Ports per task" below) |
 | `WORKTREE_KANBAN_PORT_COUNT` | How many ports this task can use |
 | `PORT` | The same number as `WORKTREE_KANBAN_PORT` |
+
+### Test results on the card
+
+Test results are read from the output of the setup and run scripts and from the PR's CI, and the card shows "◯ passed / ◯ failed / ◯ newly failed". "Newly failed" means tests that did not fail in the previous result from the same source (script or CI); it is 0 for the first result.
+
+- **Scripts**: summaries from Jest, Vitest, `node --test`, pytest, `go test`, `cargo test`, Mocha, and RSpec are read. Output without a summary (such as a dev server) is ignored
+- **CI**: once all of the PR's checks finish, each check counts as one
+
+When tests fail, a "Fix it" button appears on the card to ask the agent to fix all of them. In the detail panel's "Info" tab, you can press "Fix it" for each failing test. After fixing script failures, the same script runs again to check (scripts you stopped yourself are not rerun). For CI failures, the fix is pushed to the PR's branch.
+
+The merge queue uses these results too: even if a script exits with code 0, the card is not merged when the test results show failed tests, and it is removed from the queue with the names of the failed tests.
 
 ### Ports per task
 
@@ -106,6 +117,16 @@ When a question comes as text, the card becomes "Waiting for an answer", and you
 
 ![Waiting for an answer](images/en/awaiting.png)
 
+## Point out what’s missing while you write instructions (instruction check)
+
+While you write instructions in "New task", pause and the box below the field shows what’s missing. It catches gaps while you are still writing, before the agent starts and has to ask about the spec.
+
+- **No completion condition**: it doesn’t say what “done” looks like (which tests should pass, how the screen should behave)
+- **Vague target**: it doesn’t name the file, function, or screen to change
+- **Vague words**: words like “nicely” or “somehow” that leave the agent to decide by its own taste
+
+When something is missing and the same repository has similar past tasks, lines from their instructions that could fill the gap (for example “npm test passes” or “fix renderer/login.js”) are offered. Press "Add" to append one as a bullet at the end of the instructions. The check only compares text locally and does not use an agent (Issue boilerplate is never suggested). Press "×" to hide it in that dialog, or turn it off in Settings → "General".
+
 ## Pin down the spec through dialogue when a task is not specific enough
 When you start a new task (written by hand or created from an Issue), the agent first reads the instructions and the repository, and judges whether the spec is settled enough to start development.
 
@@ -114,6 +135,15 @@ When you start a new task (written by hand or created from an Issue), the agent 
 - Each time you answer, the agent judges again and asks further questions if needed. Once the spec is settled, it summarizes the decided spec and starts development in the same conversation
 - During the spec check, the Issue's Status in Projects does not move to review (it stays In progress)
 - You can turn this off with "If a new task is not specific enough, talk with the agent to pin down the spec before development starts" in Settings
+
+## The repository's "what was learned" notes
+When a task is completed or sent back (you send a follow-up asking for fixes to a task in review), the agent writes down short "pitfalls in this repository" (for example, "Run tests with npm run test:unit; e2e is slow, so do not use it"). This keeps the same send-backs from happening again.
+
+- The suggestions appear at the end of the task's "Chat" tab (and in 🔔). Edit each one if needed, then choose "Approve and add" or "Skip"
+- Only the approved ones are added as bullet points to `.worktree-kanban/notes.md` in the repository. Items already in the notes are not added again
+- The notes are passed along with the first instruction of the next tasks. You can also edit the file by hand. Commit it to share the same notes with your team
+- To write the suggestions, the task's agent is called once more on its own (it does not change files; if there is nothing worth noting, nothing appears)
+- You can turn this off with "When a task is completed or sent back, have the agent write down the pitfalls of this repository" in Settings (per project)
 
 ## Run tasks at a set time (Task scheduler)
 
@@ -326,6 +356,16 @@ Press "Merge…" to choose the target branch. You can also create a new branch, 
 
 ![Dialog for choosing the merge target branch](images/en/merge-dialog.png)
 
+## Merge queue
+Put reviewed cards in the "queue", and the app works through them one at a time per repository: catch up with the merge target (base) → test → merge. This helps you wrap up many tasks at once when you run lots of them in parallel.
+
+- **Adding a card**: In the "Merge…" dialog, choose the target, whether to push, and whether to keep the task after merging, then press "Add to merge queue" (not available when merging into a new branch). The card shows its place, such as "Merge queue #2"
+- **1. Catch up with the base**: New commits on the target are merged into the task branch (when pushing, the local target is first brought up to date with origin). If this conflicts, the merge is undone, the card leaves the queue and shows a "conflict"; resolve it as usual, then add it again
+- **2. Test**: The project's **setup** and then **run** scripts run in the worktree (each passes with exit code 0; any that are not set are skipped, and if neither is set the card goes on without tests). You can see the output in the "worktree" tab of the details. If a test fails, the card is not merged: it leaves the queue, and the reason is shown on the card and in the chat, with a notification. Make the run script something that finishes (such as tests). If it does not finish in 30 minutes, it fails with a timeout
+- **3. Merge**: If the target moved during testing, it catches up and tests again (up to 3 times). Then it merges the same way as "Merge…"
+- **Removing a card**: Press "Remove from queue" at the top of the details. During a test, the running script is stopped first. Sending a follow-up instruction while waiting also removes it from the queue (add it again when done)
+- While a card is being processed, you cannot send follow-ups, discard it, create a PR, or move it between columns. If you quit the app, the queue continues on the next launch
+
 ## Choose a direct merge or a PR
 Under "How to land after review" in Settings, choose per project between **Create a PR** (push to origin and `gh pr create`; the default) and **Merge directly** (local `git merge`). A project opened for the first time starts with "Create a PR" (repositories with no origin or not on GitHub or a connected GitLab, and folders not managed by git, start with "Merge directly"). With PRs, the button on a card in review becomes "Create PR…", where you set the base branch, title, and body (a task created from an Issue gets `Closes #number`). If the repository has a PR template (`.github/pull_request_template.md`, `.github/PULL_REQUEST_TEMPLATE/`, `.gitlab/merge_request_templates/`, and so on) or docs that mention how to write PRs (`CONTRIBUTING.md`, `CLAUDE.md`, `AGENTS.md`, and so on), the task's agent writes the title and body following them when the dialog opens (you can edit the result before creating the PR, or press "Rewrite" to have it written again). "PR description template" and "PR rules" in Settings, if set, take priority over the repository's template and docs. Without any of them, the usual default text is used. The same happens when a PR is created from the CLI or MCP without a body. If you press it again after changes from a follow-up instruction, it pushes to the same PR and updates it. Creating a PR requires gh to be installed and signed in. If origin belongs to a connected GitLab, the app creates an MR with the API instead of `gh` ([integrations.md](integrations.md#gitlab)).
 
@@ -383,6 +423,12 @@ When a task enters "Done", if there are **tasks with similar work** among earlie
 - **Delete conversations (sessions)**: from "Sessions" at the top, list Claude Code's conversation records, choose some, and delete them (independently of tasks; only conversations from this repository and its task worktrees appear)
   - Conversations used by running or queued tasks cannot be deleted. If you delete a conversation used by another task, that task starts a new conversation from then on
   - When a task is merged and done, the conversations it used for work are deleted automatically (the original conversation it continued from, and conversations after it was done, are kept). You can turn this off with "When a merge completes the task, delete the Claude Code conversations (sessions) it used for work" under "General" in Settings
+- **Spot flaky tests**: checks (jobs) that fail during the PR CI auto-fix and tests (setup and run scripts) that fail in the merge queue are recorded, and those that fail or pass regardless of the task are marked "flaky": within the last 30 days, a check that failed and then passed on the same commit, or that failed in 2 or more tasks and somewhere passed without code changes (without an agent fixing it)
+  - When only flaky tests fail, they are re-run once automatically on that commit before an agent is asked to fix them (GitHub Actions re-runs only the failed jobs; GitLab CI retries the job or pipeline). If they pass, nothing else happens; if they fail again, an agent fixes them. This saves needless fix work and cost
+  - When non-flaky checks fail too, nothing is re-run and an agent fixes them. The log, the notification and the agent's instructions still say which checks are flaky
+  - Settings → "Task" → "Flaky tests" lists them for this repository. "Remove from list" removes one and ignores its records so far (it shows again if it keeps flipping)
+  - When CI auto-fix for PRs is off, CI is not re-run either
+  - In the merge queue, when a failed test is flaky, the same script is run once more before the card is removed from the queue. If it passes, the merge goes ahead
 - **Clean up worktrees**: from "…" → "Clean up worktrees" at the top right, list the worktrees of open repositories and tasks with their size (including node_modules), choose some, and delete them in bulk. Use it when running many tasks in parallel fills up the disk
   - Kinds are "Done" (a finished task still has its worktree), "Idle" (left in review or error with no activity for longer than the chosen number of days, 7 by default), "No task" (worktrees left after a task was deleted, or temporary folders from an interrupted merge), "Outside the app" (worktrees you made yourself, etc.) and "Working" (can't be deleted). "Select finished, idle and taskless" selects them all at once
   - Deleting commits any uncommitted changes to the branch first, then removes the worktree and keeps the branch (committed work is not lost; files that aren't committed, such as node_modules, are deleted). Idle tasks are marked done. Worktrees in the middle of a merge or similar are not deleted
@@ -396,6 +442,7 @@ When a task enters "Done", if there are **tasks with similar work** among earlie
   - Images: click an image in Chat or Log to enlarge it, and use the button at its top right ("Download" when enlarged) to save it to a file
   - worktree: the state of the worktree. It shows the flow from base → commits → uncommitted (in progress), a list of touched files (most recently edited first, with change bars), how many commits the base branch has moved since, and the list of worktrees running in parallel in the same repository (updated automatically while running)
   - Diff: changes from the base branch, shown GitHub-style as a file tree (folders) plus per-file diffs with line numbers. Hover over a line and press "+" to write a comment. Comments collect as drafts (you can edit and delete them), and "Send to agent" at the top sends them together as a follow-up instruction, with the file name, line number, and line attached. While the agent is working you can only write them; you can send when follow-up instructions can be sent. Drafts disappear when the app closes
+  - Guided tour (Diff tab): "Create guided tour" asks the agent to reorder the diff into the order it is best read in (what the change is for, then how it is used, then UI, settings, tests and docs) and to add a one- or two-line explanation to each file. While the tour is on, the left side lists the files as numbered steps with their explanations, the files are shown in that order with the explanation under each header, and "← Previous" / "Next →" step through them one file at a time. "Guided tour" switches between the tour order and the usual folder tree. If the diff changes after the tour was made, the tour says so and "Recreate" makes a new one. The tour is kept on the card
   - Instruction: the first instruction (editable before starting)
   - Follow-up instruction: runs as a continuation of the same session (`--resume`)
   - Switch the agent or model in a follow-up: the "Agent" and "Model" fields above the input box change who works on the task from that follow-up on (tasks and conversations; leave them as they are to keep the current one). Changing only the model or the custom agent on the same CLI continues the same conversation. When the CLI changes (for example Claude Code → Codex), the old conversation cannot be reused, so a new conversation starts with a short handoff: the task's instructions, the latest part of the conversation up to 6,000 characters, the previous agent's TODOs, and `git log` / `git diff` commands to check the changes (the full diff is not pasted; the new agent reads only what it needs). The new agent stays for later follow-ups. You cannot switch in the middle of a Pipeline, on a finished task, while answering a question, or while waiting on background work

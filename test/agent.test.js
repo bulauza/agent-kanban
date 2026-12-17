@@ -483,6 +483,8 @@ test('CI が失敗したら、エージェントが直して push し、通っ�
   // 同じコミットで2度は扱わない
   await agents.checkPullRequests();
   assert.strictEqual(c.status, 'review');
+  // CI の結果はテスト結果にも載る
+  assert.deepStrictEqual([c.testReport.ci.passed, c.testReport.ci.failed, c.testReport.ci.failedTests], [0, 1, ['Test / test']]);
 
   // 手で頼むと、失敗したチェックを渡して動かし、終わったら push する
   agents.fixCi(c.id);
@@ -522,6 +524,94 @@ test('CI が失敗したら、エージェントが直して push し、通っ�
   await agents.checkPullRequests();
   assert.strictEqual(c.ciFix, null);
   assert.throws(() => agents.fixCi(c.id), /CI は失敗していません/);
+});
+
+test('不安定なテスト: 記録して見分け、不安定なものだけが落ちたら、直させる前に1回だけやり直す', async () => {
+  const { agents, store, c, setPr } = await setupPr('flaky');
+  const head = () => execFileSync('git', ['rev-parse', 'HEAD'], { cwd: c.worktreePath }).toString().trim();
+  const logText = () => agents.logs(c.id).map((l) => l.text).join('\n');
+  const sha = head();
+  const name = 'Test / e2e';
+  const failed = (s) => ({ state: 'FAILURE', sha: s, total: 2, passed: 1, pending: 0, failed: [{ name, url: 'https://github.com/o/r/actions/runs/7/job/1' }], ok: ['Test / unit'] });
+  const reruns = [];
+  agents.rerunChecks = async (card, checks) => {
+    reruns.push(checks.map((x) => x.name));
+    return { rerun: 1, skipped: [] };
+  };
+
+  // ほかのタスクで、同じコミットのまま落ちたあとに通った記録がある → 不安定
+  store.recordCheck({ repo: c.repoPath, name, card: 'other', sha: 'x1', ok: false, at: Date.now() - 1000 });
+  store.recordCheck({ repo: c.repoPath, name, card: 'other', sha: 'x1', ok: true, at: Date.now() - 500 });
+  assert.strictEqual(store.isFlakyCheck(c.repoPath, name), true);
+  assert.deepStrictEqual(store.flakyChecks(c.repoPath).map((x) => x.name), [name]);
+
+  // 落ちたのが不安定なテストだけなら、エージェントに直させずにやり直す
+  setPr({ headRefOid: sha, checks: failed(sha) });
+  await agents.checkPullRequests();
+  assert.deepStrictEqual(reruns, [[name]]);
+  assert.strictEqual(c.status, 'review');
+  assert.ok(!c.ciFix);
+  assert.match(logText(), /1回だけ自動でやり直します/);
+
+  // やり直しが動き出す前に、前の失敗が見えても待つ
+  await agents.checkPullRequests();
+  assert.strictEqual(reruns.length, 1);
+  assert.ok(!c.ciFix);
+
+  // 動き出して通ったら、通ったと記録する
+  setPr({ headRefOid: sha, checks: { state: 'PENDING', sha, total: 2, passed: 1, pending: 1, failed: [], ok: ['Test / unit'] } });
+  await agents.checkPullRequests();
+  setPr({ headRefOid: sha, checks: { state: 'SUCCESS', sha, total: 2, passed: 2, pending: 0, failed: [], ok: ['Test / unit', name] } });
+  await agents.checkPullRequests();
+  assert.match(logText(), /やり直したら CI が通りました/);
+  assert.strictEqual(c.flakyRetry, null);
+  assert.strictEqual(store.flakyChecks(c.repoPath)[0].tasks, 2);
+
+  // 新しいコミット: やり直しても落ちたら、そこでエージェントに直してもらう（不安定なテストだと伝える）
+  fs.writeFileSync(path.join(c.worktreePath, 'f.txt'), '1');
+  execFileSync('git', ['add', 'f.txt'], { cwd: c.worktreePath });
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'f'], { cwd: c.worktreePath });
+  const sha2 = head();
+  setPr({ headRefOid: sha2, checks: failed(sha2) });
+  await agents.checkPullRequests();
+  assert.strictEqual(reruns.length, 2);
+  setPr({ headRefOid: sha2, checks: { state: 'PENDING', sha: sha2, total: 2, passed: 1, pending: 1, failed: [], ok: [] } });
+  await agents.checkPullRequests();
+  setPr({ headRefOid: sha2, checks: failed(sha2) });
+  await agents.checkPullRequests();
+  assert.strictEqual(reruns.length, 2, 'やり直しは同じコミットで1回だけ');
+  assert.match(logText(), /やり直しても CI が落ちました/);
+  assert.strictEqual(c.ciFix.attempts, 1);
+  assert.match(logText(), /不安定なテスト: このタスクと関係なく/);
+  await waitFor(() => c.status === 'review' && !c.ciFix.running);
+
+  // 一覧から外すと、それまでの記録は数えない
+  store.dismissFlakyCheck(c.repoPath, name);
+  assert.deepStrictEqual(store.flakyChecks(c.repoPath), []);
+});
+
+test('不安定なテスト: 不安定でないチェックも落ちたときは、やり直さずに直してもらう。やり直せないときも直してもらう', async () => {
+  const { agents, store, c, setPr } = await setupPr('flaky mixed');
+  const head = () => execFileSync('git', ['rev-parse', 'HEAD'], { cwd: c.worktreePath }).toString().trim();
+  const sha = head();
+  store.recordCheck({ repo: c.repoPath, name: 'flaky', card: 'o', sha: 'a', ok: false, at: Date.now() - 10 });
+  store.recordCheck({ repo: c.repoPath, name: 'flaky', card: 'o', sha: 'a', ok: true, at: Date.now() - 5 });
+  let reruns = 0;
+  agents.rerunChecks = async () => {
+    reruns++;
+    throw new Error('no');
+  };
+  setPr({ headRefOid: sha, checks: { state: 'FAILURE', sha, total: 2, passed: 0, pending: 0, failed: [{ name: 'flaky', url: null }, { name: 'real', url: null }], ok: [] } });
+  await agents.checkPullRequests();
+  assert.strictEqual(reruns, 0);
+  assert.strictEqual(c.ciFix.attempts, 1);
+  await waitFor(() => c.status === 'review' && !c.ciFix.running);
+
+  const card2 = agents.createCard({ title: 'x', prompt: 'x' });
+  const r = await agents.runTestWithFlakyRetry(card2, { name: 'flaky', sha: 's', runTest: async () => (reruns++ === 0 ? false : true) });
+  assert.deepStrictEqual(r, { ok: true, retried: true, flaky: true });
+  const r2 = await agents.runTestWithFlakyRetry(card2, { name: 'stable', sha: 's', runTest: async () => false });
+  assert.deepStrictEqual(r2, { ok: false, retried: false, flaky: false });
 });
 
 test('PR のレビューコメント: カードに載せ、直してもらって push し、返信して解決する。自動は設定で、続けて 3 回まで', async () => {
@@ -1772,4 +1862,83 @@ test('PR テンプレートもルールもなければ、エージェントに�
   assert.strictEqual(d.template, null);
   assert.deepStrictEqual(d.docs, []);
   assert.strictEqual(d.title, 'plain');
+});
+
+test('ベースブランチが進んだら「◯ コミット遅れ・コンフリクトの見込み」を出し、merge / rebase で追いつける', async () => {
+  const { repo, store, agents } = setup();
+  store.settings.permissionMode = 'bypassPermissions';
+  const git = require('../src/git');
+  const commitIn = (dir, file, text, msg) => {
+    fs.writeFileSync(path.join(dir, file), text);
+    execFileSync('git', ['add', file], { cwd: dir });
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', msg], { cwd: dir });
+  };
+  const make = async (title) => {
+    const c = agents.createCard({ title, prompt: title });
+    agents.start(c.id);
+    await waitFor(() => c.status === 'review');
+    commitIn(c.worktreePath, 'README.md', `hello from ${title}\n`, `task ${title}`);
+    return c;
+  };
+
+  // 1) コンフリクトなしで取り込めるとき: 遅れを出し、merge で追いつくと消える
+  const a = await make('a');
+  await agents.checkBaseSync();
+  assert.strictEqual(a.baseSync || null, null, '遅れていなければ出さない');
+  commitIn(repo, 'other.txt', 'x\n', 'main other');
+  commitIn(repo, 'other2.txt', 'y\n', 'main other2');
+  await agents.checkBaseSync();
+  assert.strictEqual(a.baseSync.behind, 2);
+  assert.strictEqual(a.baseSync.base, 'main');
+  assert.strictEqual(a.baseSync.conflict, false);
+  const r = await agents.catchUpBase(a.id, 'merge');
+  assert.ok(r.resolved);
+  await waitFor(() => a.baseSync === null && !a.conflict);
+  assert.ok(fs.existsSync(path.join(a.worktreePath, 'other2.txt')));
+  assert.strictEqual(fs.readFileSync(path.join(a.worktreePath, 'README.md'), 'utf8'), 'hello from a\n');
+
+  // 2) コンフリクトの見込みあり → merge で追いつく → エージェントが解消する
+  commitIn(repo, 'README.md', 'hello from main 1\n', 'main 1');
+  await agents.checkBaseSync();
+  assert.strictEqual(a.baseSync.behind, 1);
+  assert.strictEqual(a.baseSync.conflict, true);
+  assert.deepStrictEqual(a.baseSync.files, ['README.md']);
+  const r2 = await agents.catchUpBase(a.id, 'merge');
+  assert.ok(r2.agent);
+  assert.ok(a.conflict.catchUp);
+  await waitFor(() => a.status === 'review' && !a.conflict);
+  await waitFor(() => a.baseSync === null);
+  assert.strictEqual(a.conflictResolved, null, '追いつきでは「もう一度マージ」の案内を出さない');
+  const merged = fs.readFileSync(path.join(a.worktreePath, 'README.md'), 'utf8');
+  assert.match(merged, /hello from a/);
+  assert.match(merged, /hello from main 1/);
+  assert.ok(!(await git.mergeInProgress(a.worktreePath)));
+
+  // 3) rebase で追いつく（コンフリクトあり → エージェントが rebase を最後まで進める）
+  const b = await make('b');
+  commitIn(repo, 'README.md', 'hello from main 2\n', 'main 2');
+  await agents.checkBaseSync();
+  assert.strictEqual(b.baseSync.conflict, true);
+  const r3 = await agents.catchUpBase(b.id, 'rebase');
+  assert.ok(r3.agent);
+  assert.ok(b.conflict.rebase);
+  await waitFor(() => b.status === 'review' && !b.conflict);
+  assert.ok(!(await git.rebaseInProgress(b.worktreePath)));
+  assert.strictEqual(execFileSync('git', ['rev-list', '--count', `${b.branch}..main`], { cwd: repo }).toString().trim(), '0', 'main の上に積み直した');
+  assert.strictEqual(execFileSync('git', ['rev-list', '--merges', '--count', `main..${b.branch}`], { cwd: repo }).toString().trim(), '0', 'マージコミットは作らない');
+
+  // 4) コンフリクトなしの rebase
+  const c = await make('c');
+  commitIn(repo, 'other3.txt', 'z\n', 'main other3');
+  const r4 = await agents.catchUpBase(c.id, 'rebase');
+  assert.ok(r4.resolved);
+  assert.ok(fs.existsSync(path.join(c.worktreePath, 'other3.txt')));
+  assert.strictEqual(execFileSync('git', ['rev-list', '--count', `${c.branch}..main`], { cwd: repo }).toString().trim(), '0');
+
+  // 5) 遅れていなければ何もしない。PR を出したブランチは rebase できない
+  assert.ok((await agents.catchUpBase(c.id, 'merge')).upToDate);
+  commitIn(repo, 'other4.txt', 'w\n', 'main other4');
+  c.prUrl = 'https://github.com/o/r/pull/1';
+  c.prState = 'OPEN';
+  await assert.rejects(agents.catchUpBase(c.id, 'rebase'), /強制 push/);
 });

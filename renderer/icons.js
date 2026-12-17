@@ -93,7 +93,7 @@
   const AGENT_ICON = { claude: 'claude', codex: 'codex', antigravity: 'antigravity', gemini: 'gemini', cursor: 'cursor', opencode: 'opencode', copilot: 'copilot', amp: 'amp', pi: 'pi', droid: 'droid' };
 
   // 通知の種類ごとのアイコン
-  const NOTIF = { permission: 'lock', question: 'question', awaiting: 'chat', review: 'eye', failed: 'alert', done: 'checkCircle', skill: 'bulb', conflict: 'conflict', schedule: 'calendar' };
+  const NOTIF = { permission: 'lock', question: 'question', awaiting: 'chat', review: 'eye', failed: 'alert', done: 'checkCircle', skill: 'bulb', similar: 'compare', learn: 'bulb', conflict: 'conflict', schedule: 'calendar', budget: 'pause', budgetTime: 'clock' };
 
   function icon(name, cls) {
     const p = PATHS[name];

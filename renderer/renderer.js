@@ -1,4 +1,4 @@
-/* global api, icon, agentIcon, NOTIF_ICON, AppView, tr, I18n, CycleView, CycleModel, TerminalView, BrowserView, BoardColumns, ColumnsEditor */
+/* global api, icon, agentIcon, NOTIF_ICON, Budget, AppView, tr, I18n, CycleView, CycleModel, TerminalView, BrowserView, BoardColumns, ColumnsEditor */
 // 言語の土台（i18n.js）が先に tr を置く。まだ無いときは原文のまま返す
 if (typeof tr !== 'function') {
   var tr = (key, vars) => (vars ? String(key ?? '').replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : key);
@@ -352,6 +352,61 @@ function ciBadgeHtml(c, s) {
   const canFix = c.worktreePath && !c.conflict && (s === 'review' || s === 'failed');
   return ` <span class="badge b-conflict">${tr('CI 失敗')}</span>${fixing ? ` <span class="muted small">${tr('自動で修正中')}</span>` : ''}${!fixing && canFix ? ` <button class="btn small" data-act="ciFix">${tr('直してもらう')}</button>` : ''}<div class="ci-failed">${links}</div>`;
 }
+// テスト結果（src/test-results.js が c.testReport に載せたもの）: 通った / 落ちた / 新しく落ちた
+function testSummary(c) {
+  const rep = c.testReport;
+  const parts = rep ? [['script', rep.script], ['ci', rep.ci]].filter(([, r]) => r) : [];
+  if (!parts.length) return null;
+  const out = { passed: 0, failed: 0, newFailed: 0, items: [] };
+  for (const [source, r] of parts) {
+    out.passed += r.passed || 0;
+    out.failed += r.failed || 0;
+    out.newFailed += (r.newFailed || []).length;
+    const fresh = new Set(r.newFailed || []);
+    for (const name of r.failedTests || []) out.items.push({ source, name, url: (r.urls && r.urls[name]) || null, isNew: fresh.has(name) });
+  }
+  return out;
+}
+function testsFixing(c) {
+  return !!((c.testFix && c.testFix.running) || (c.ciFix && c.ciFix.running));
+}
+// 直させるボタンを出せるか（CI の分は PR が開いていて、CI が失敗しているときだけ）
+function canFixTests(c, source) {
+  if (!c.worktreePath || c.conflict || testsFixing(c) || !(c.status === 'review' || c.status === 'failed')) return false;
+  if (source === 'ci') return c.prState === 'OPEN' && c.prChecks?.state === 'FAILURE';
+  return !!(c.testReport?.script?.failed);
+}
+function testCountsHtml(t) {
+  return `<span class="t-pass">${tr('通った {n}', { n: t.passed })}</span><span class="t-sep">/</span><span class="${t.failed ? 't-fail' : 't-zero'}">${tr('落ちた {n}', { n: t.failed })}</span><span class="t-sep">/</span><span class="${t.newFailed ? 't-new' : 't-zero'}">${tr('新しく落ちた {n}', { n: t.newFailed })}</span>`;
+}
+// カードの1行: 「通った ◯ / 落ちた ◯ / 新しく落ちた ◯」と、落ちたテストをまとめて直させるボタン
+function cardTestsHtml(c) {
+  const t = testSummary(c);
+  if (!t) return '';
+  const src = c.testReport?.script?.failed ? 'script' : 'ci';
+  const btn = t.failed && canFixTests(c, src) ? ` <button class="btn small" data-testfix="${c.id}" data-src="${src}" title="${tr('落ちたテストをエージェントに直させます')}">${tr('直させる')}</button>` : '';
+  const fixing = testsFixing(c) && t.failed ? ` <span class="muted small">${tr('修正中')}</span>` : '';
+  return `<div class="card-tests${t.failed ? ' has-fail' : ''}" title="${tr('テスト結果')}">${icon(t.failed ? 'alert' : 'check')}${testCountsHtml(t)}${btn}${fixing}</div>`;
+}
+// 詳細の「情報」タブのテスト結果: 落ちたテストごとに「直させる」
+function testsDetailHtml(c) {
+  const t = testSummary(c);
+  if (!t) return '';
+  const rep = c.testReport;
+  const when = (r, label) => (r ? `<div class="muted small">${label}: ${tr('通った {n}', { n: r.passed || 0 })} / ${tr('落ちた {n}', { n: r.failed || 0 })}${r.at ? ` · ${esc(new Date(r.at).toLocaleString(I18n.locale()))}` : ''}</div>` : '');
+  const srcLabel = { script: rep.script?.kind === 'setup' ? tr('セットアップスクリプト') : tr('実行スクリプト'), ci: 'CI' };
+  const rows = t.items.map((x) => {
+    const name = x.url ? `<a class="issue-chip" data-url="${esc(x.url)}">${esc(x.name)}</a>` : `<span class="mono">${esc(x.name)}</span>`;
+    const fix = canFixTests(c, x.source) ? ` <button class="btn small" data-act="testFix" data-src="${x.source}" data-name="${esc(x.name)}">${tr('直させる')}</button>` : '';
+    return `<li>${x.isNew ? `<span class="badge b-conflict">${tr('新しく落ちた')}</span> ` : ''}<span class="muted small">${esc(srcLabel[x.source])}</span> ${name}${fix}</li>`;
+  });
+  const hidden = t.failed - t.items.length;
+  const allBtn = ['script', 'ci'].filter((src) => rep[src]?.failed && canFixTests(c, src)).map((src) => `<button class="btn small primary" data-act="testFix" data-src="${src}">${tr('{v}で落ちたテストをすべて直させる', { v: srcLabel[src] })}</button>`).join(' ');
+  return `<div class="d-tests"><div class="t-head"><b>${tr('テスト結果')}</b> ${testCountsHtml(t)}${testsFixing(c) && t.failed ? ` <span class="muted small">${tr('修正中')}</span>` : ''}</div>
+    ${when(rep.script, srcLabel.script)}${when(rep.ci, 'CI')}
+    ${rows.length ? `<ul class="t-list">${rows.join('')}</ul>` : ''}${hidden > 0 ? `<div class="muted small">${tr('名前を読み取れなかったテストが {n} 件あります', { n: hidden })}</div>` : ''}
+    ${allBtn ? `<div class="cf-actions">${allBtn}</div>` : ''}</div>`;
+}
 // PR のまだ直していないレビューコメント（件数・リンク・直してもらうボタン）
 function reviewBadgeHtml(c, s) {
   const items = c.prState === 'OPEN' ? c.prReview?.items || [] : [];
@@ -473,8 +528,12 @@ function conflictBoxHtml(c) {
       actions = prTr(c, tr('<div class="cf-actions"><button class="btn primary" data-cact="agent">{who} に解消してもらう</button><button class="btn" data-cact="manual">自分で解消する</button>{v}<button class="btn ghost" data-cact="dismiss">閉じる</button></div>\n        <p class="muted small">どちらも、origin/{target} をこのタスクのブランチに取り込んで解消します。解消できたら「PR を更新」で push すると、PR のコンフリクトがなくなります。</p>'), { who, v: (c.prUrl ? prTr(c, tr('<button class="btn ghost" data-cact="openPr">GitHub で見る</button>')) : ''), target: (esc(k.target)) });
     else
       actions = tr('<div class="cf-actions"><button class="btn primary" data-cact="agent">{who} に解消してもらう</button><button class="btn" data-cact="manual">自分で解消する</button><button class="btn ghost" data-cact="dismiss">閉じる</button></div>\n        <p class="muted small">どちらも、{target} をこのタスクのブランチに取り込んで解消します。{target} 自体は解消が終わってマージするまで変わりません。</p>', { who, target: (esc(k.target)) });
+    if (k.catchUp && !k.manual && !(k.resolving && busy))
+      actions = tr('<div class="cf-actions"><button class="btn primary" data-cact="agent">{who} に解消してもらう</button><button class="btn" data-cact="manual">自分で解消する</button><button class="btn ghost" data-cact="abort">取り込みを中止</button><button class="btn ghost" data-cact="dismiss">閉じる</button></div>', { who });
+    if (k.catchUp && k.rebase && k.manual) actions = actions.replace(/<p class="small">[\s\S]*?<\/p>/, tr('<p class="small">タスクの worktree で、上のファイルのコンフリクトを直して <code>git add</code> し、<code>git rebase --continue</code> で rebase を最後まで進めてから「解消した」を押してください。</p>'));
+    const head = k.catchUp ? (k.rebase ? tr('{target} の上に rebase しているところで、コンフリクトしました', { target: esc(k.target) }) : tr('{target} に追いつこうとしたところ、コンフリクトしました', { target: esc(k.target) })) : null;
     return `<div class="cf-box">
-      <b>${icon('alert')}${k.pr ? prTr(c, tr('PR が {target} とコンフリクトしています'), { target: (esc(k.target)) }) : tr('{target} とコンフリクトしています', { target: (esc(k.target)) })}${k.unresolved && k.unresolved.length ? tr('（まだ残っています）') : ''}</b>
+      <b>${icon('alert')}${head ? head : k.pr ? prTr(c, tr('PR が {target} とコンフリクトしています'), { target: (esc(k.target)) }) : tr('{target} とコンフリクトしています', { target: (esc(k.target)) })}${k.unresolved && k.unresolved.length ? tr('（まだ残っています）') : ''}</b>
       ${files.length ? `<ul class="cf-files">${files.map((f) => `<li class="mono">${esc(f)}</li>`).join('')}</ul>` : tr('<p class="muted small">コンフリクトしているファイルは、解消を始めると表示されます。</p>')}
       ${actions}
     </div>`;
@@ -487,6 +546,39 @@ function conflictBoxHtml(c) {
     return tr('<div class="cf-box ok"><b>{v}{target} を取り込んで、コンフリクトを解消しました</b>\n      <p class="small">差分タブで解消の内容を確かめてから、マージしてください。</p>\n      <div class="cf-actions"><button class="btn primary" data-cact="remerge">{merge}</button><button class="btn ghost" data-cact="dismiss">閉じる</button></div></div>', { v: (icon('check')), target: (esc(r.target)), merge: mergeLabel });
   }
   return '';
+}
+
+// ベースブランチ（main など）が進んだとき: 「◯ コミット遅れ・コンフリクトの見込み」と、追いつくボタン
+function baseSyncShown(c) {
+  const b = c && c.baseSync;
+  return !!(b && b.behind > 0 && !c.conflict && !c.mergeQueue && c.worktreePath && (c.status === 'review' || c.status === 'failed'));
+}
+function baseSyncText(c) {
+  const b = c.baseSync;
+  const v = { base: b.base, n: b.behind };
+  if (b.conflict === true) return tr('{base} から {n} コミット遅れ・コンフリクトの見込みあり', v);
+  if (b.conflict === false) return tr('{base} から {n} コミット遅れ・コンフリクトなしで取り込めます', v);
+  return tr('{base} から {n} コミット遅れ', v);
+}
+function baseSyncCardHtml(c) {
+  if (!baseSyncShown(c)) return '';
+  const b = c.baseSync;
+  const tip = b.conflict && (b.files || []).length ? tr('ぶつかりそうなファイル: {v}', { v: b.files.join(', ') }) : tr('開いて「追いつく」を押すと、ベースブランチの新しいコミットを取り込みます');
+  return `<div class="card-sub card-behind${b.conflict ? ' card-act' : ''}" title="${esc(tip)}">${icon('branch')}<span>${esc(baseSyncText(c))}</span></div>`;
+}
+function catchUpBoxHtml(c) {
+  if (!baseSyncShown(c) || c.status === 'running' || c.status === 'queued' || isSubtaskChild(c)) return '';
+  const b = c.baseSync;
+  const who = esc(agentShort(agentOf(c)));
+  const prOpen = !!(c.prUrl && c.prState === 'OPEN');
+  const files = b.conflict && (b.files || []).length ? `<ul class="cf-files">${b.files.map((f) => `<li class="mono">${esc(f)}</li>`).join('')}</ul>` : '';
+  const rebaseTitle = prOpen ? prTr(c, tr('PR を出したブランチは、rebase すると強制 push が必要になるので merge で追いついてください')) : tr('{base} の上に、このブランチのコミットを積み直します', { base: b.base });
+  return `<div class="cf-box${b.conflict ? '' : ' ok'} catchup-box">
+      <b>${icon('branch')}${esc(baseSyncText(c))}</b>
+      ${files}
+      <div class="cf-actions"><button class="btn primary" data-cact="catchMerge" title="${esc(tr('{base} をこのブランチにマージします', { base: b.base }))}">${tr('merge で追いつく')}</button><button class="btn" data-cact="catchRebase" title="${esc(rebaseTitle)}"${prOpen ? ' disabled' : ''}>${tr('rebase で追いつく')}</button></div>
+      <p class="muted small">${tr('ほかのタスクが {base} にマージされました。コンフリクトしたときは {who} に直してもらいます。', { base: esc(b.base), who })}</p>
+    </div>`;
 }
 
 // サブタスクを親のブランチにマージしたときのコンフリクト（親のカードに出す。サブタスクのカードにも、親を操作するボタンとして出す）
@@ -523,6 +615,15 @@ function subtaskConflictHtml(k) {
 }
 
 async function conflictAction(c, act) {
+  if (act === 'catchMerge' || act === 'catchRebase') {
+    const mode = act === 'catchRebase' ? 'rebase' : 'merge';
+    const base = (c.baseSync && c.baseSync.base) || c.baseBranch;
+    const r = await runBusy(tr('{base} に追いついています…', { base }), () => api.catchUpBase(c.id, mode));
+    if (!r) return;
+    if (r.agent) toast(tr('コンフリクトしたので、{who} に解消を頼みました', { who: agentShort(agentOf(c)) }), 'ok');
+    else if (r.resolved || r.upToDate) toast(tr('{base} に追いつきました', { base }), 'ok');
+    return;
+  }
   if (act === 'openSub') return c.conflict && card(c.conflict.subtask) ? select(c.conflict.subtask, { subFrom: c.id }) : undefined;
   if (act === 'openParent') return select(c.id);
   if (act === 'retry') return runBusy(tr('マージをやり直しています…'), () => api.retrySubtaskMerge(c.id), tr('マージをやり直しました'));
@@ -597,13 +698,17 @@ function cardHtml(c) {
       ${c.readOnly ? tr('<div class="card-skill-row"><span class="readonly-chip" title="ソースを変更しないタスク: worktree を作らず、ファイルを書き換えるツールを止めて動かします。確かめたら「完了にする」で完了にします">{v}ソース変更なし</span></div>', { v: (icon('lock')) }) : ''}
       ${c.skill ? tr('<div class="card-skill-row"><span class="skill-chip small" title="最初の指示で使うスキル">{v}/{skill}</span></div>', { v: (icon('zap')), skill: (esc(c.skill)) }) : ''}
       ${c.error && c.status === 'failed' ? `<div class="card-err">${icon('alert')}<span>${esc(c.error)}</span></div>` : ''}
+      ${c.mergeQueueError && !c.mergeQueue && (c.status === 'review' || c.status === 'failed') ? `<div class="card-err" title="${esc(c.mergeQueueError)}">${icon('alert')}<span>${esc(tr('マージキューから外れました: {reason}', { reason: c.mergeQueueError.split('\n')[0] }))}</span></div>` : ''}
       ${showCardSprite(c) ? spriteCanvasHtml(c, 'mini') : ''}
       ${cardEtaHtml(c)}
+      ${cardTestsHtml(c)}
       ${cardBgHtml(c)}
       ${isChat(c) && c.lastMessage && !waiting ? `<div class="card-msg">${esc(plainText(c.lastMessage))}</div>` : ''}
       ${isSpecPending(c) ? tr('<div class="card-msg card-spec">{v}内容が詰まっていないので、開発を開始できません。開いて質問に答えてください</div>', { v: (icon('note')) }) : ''}
       ${hasSubtaskProposal(c) ? tr('<div class="card-msg card-spec">{v}サブタスクに分けて進めることを提案しています。開いて、サブタスクでやるかを選んでください</div>', { v: (icon('branch')) }) : ''}
+      ${baseSyncCardHtml(c)}
       ${subtasksRunning(c) ? `<div class="card-msg card-sub${subNeedsYou(c) ? ' card-act' : ''}">${icon('branch')}<span>${esc(subPhaseText(c))}</span></div>` : ''}
+      ${c.budgetHold ? `<div class="card-msg card-act">${icon('pause')}<span>${esc(tr('予算の上限で止めました。開いて、続けるかを選んでください'))}</span></div>` : ''}
       ${isInterrupted(c) ? tr('<div class="int-quick"><button class="btn small primary" data-resume="{id}" title="中断したところから続けます">{v}再開</button></div>', { id: (c.id), v: (icon('play')) }) : ''}
       ${canCompleteNoGit(c) ? tr('<div class="int-quick"><button class="btn small primary" data-complete="{id}" title="{COMPLETE_TITLE}">{v}完了にする</button></div>', { id: (c.id), COMPLETE_TITLE, v: (icon('check')) }) : ''}
       ${questionCompactHtml(c)}
@@ -676,6 +781,26 @@ function spriteCanvasHtml(c, kind) {
   return `<canvas class="agent-sprite ${kind}" data-sprite="${kind}" data-id="${esc(c.id)}" aria-hidden="true"></canvas>`;
 }
 
+// マージキュー（マージの順番待ち）: 同じリポジトリのキューで何番目か（1から）
+function mergeQueuePos(c) {
+  if (!c || !c.mergeQueue) return 0;
+  const list = state.board.cards.filter((x) => x.mergeQueue && x.repoPath === c.repoPath).sort((a, b) => a.mergeQueue.at - b.mergeQueue.at);
+  return list.indexOf(c) + 1;
+}
+function mergeQueueText(c) {
+  const q = c.mergeQueue;
+  if (!q) return '';
+  if (q.state !== 'running') return tr('マージキュー {n} 番目', { n: mergeQueuePos(c) });
+  if (q.step === 'setup') return tr('マージキュー: テスト中（セットアップ）');
+  if (q.step === 'run') return tr('マージキュー: テスト中（実行スクリプト）');
+  if (q.step === 'merge') return tr('マージキュー: マージ中');
+  return tr('マージキュー: {target} に追いついています', { target: q.target });
+}
+function mergeQueueChipHtml(c) {
+  if (!c.mergeQueue) return '';
+  return `<span class="orch-chip mqueue${c.mergeQueue.state === 'running' ? ' active' : ''}" title="${esc(tr('順番が来たら {target} に追いついて、テスト（セットアップ・実行のスクリプト）が通ったらマージします', { target: c.mergeQueue.target }))}">${icon('merge')}${esc(mergeQueueText(c))}</span>`;
+}
+
 // カードに出すエージェント・Pipeline・競争の印
 function orchChipsHtml(c) {
   const chips = [];
@@ -696,6 +821,7 @@ function orchChipsHtml(c) {
   }
   const sub = subtaskChipHtml(c);
   if (sub) chips.push(sub);
+  if (c.mergeQueue) chips.push(mergeQueueChipHtml(c));
   return (chips.length ? `<div class="card-skill-row">${chips.join('')}</div>` : '') + (c.relay && !isChat(c) ? relayBarHtml(c) : '') + (c.subtasks && !isChat(c) ? subtaskBarHtml(c) : '');
 }
 function competitors(c) {
@@ -1072,6 +1198,12 @@ function boardClick(e) {
     completeNoGit(card(cp.dataset.complete));
     return;
   }
+  const tf = e.target.closest('[data-testfix]');
+  if (tf) {
+    e.stopPropagation();
+    run(() => api.fixTests(tf.dataset.testfix, tf.dataset.src, ''));
+    return;
+  }
   const qp = e.target.closest('[data-qpick], [data-qopen]');
   if (qp) {
     e.stopPropagation();
@@ -1209,6 +1341,65 @@ async function answer(cardId, reqId, decision, message) {
 }
 
 // ---- アプリの終了で中断されたタスク ----
+// ---------------- 予算（金額・時間）の上限（renderer/budget.js） ----------------
+
+function budgetLimitsOf(c) {
+  return Budget.limitsOf(c, state.board.settings);
+}
+
+const usdText = (v) => `$${(Number(v) || 0).toFixed(2)}`;
+
+// 進捗タブの「予算」の行（会話には出さない）
+function budgetRowHtml(c) {
+  if (isChat(c)) return '';
+  const l = budgetLimitsOf(c);
+  const fromProject = (f, on) => (on && f === 'project' ? ` <span class="muted small">${esc(tr('（プロジェクトの設定）'))}</span>` : '');
+  const usd = l.usd ? `${usdText(c.costUsd)} / ${usdText(l.usd)}` : tr('金額の上限なし');
+  const ran = durText(Budget.runMsOf(c)) || tr('1分未満');
+  const mins = l.minutes ? `${ran} / ${tr('{m}分', { m: l.minutes })}` : tr('時間の目安なし');
+  return `<dt>${esc(tr('予算'))}</dt><dd>${esc(usd)}${fromProject(l.usdFrom, l.usd)} · ${esc(mins)}${fromProject(l.minutesFrom, l.minutes)} <button class="btn small ghost" data-act="editBudget">${esc(tr('変更'))}</button></dd>`;
+}
+
+// 金額の上限で止めたときの表示（チャットの最後）
+function budgetBoxHtml(c) {
+  const h = c.budgetHold;
+  if (!h || isChat(c)) return '';
+  const l = budgetLimitsOf(c);
+  const spent = Number(c.costUsd) || 0;
+  const over = l.usd > 0 && spent >= l.usd;
+  const value = over ? Budget.suggestRaise(spent, l.usd) : l.usd;
+  const note = h.pending ? tr('次の作業（Pipeline の次の工程・追加指示など）は、まだ始めていません。') : h.stopped ? tr('エージェントを作業の途中で止めました。') : '';
+  return `<div class="int-box budget-box">
+    <b>${icon('pause')}${esc(tr('予算の上限に届いたので止めました'))}</b>
+    <p class="small">${esc(tr('このタスクの金額: {spent}（上限 {limit}）', { spent: usdText(spent), limit: l.usd ? usdText(l.usd) : tr('なし') }))} ${esc(note)}</p>
+    <p class="small">${esc(tr('新しい上限を入れて「上限を変えて続ける」を押すと、止めたところから続けます。0 にすると上限なしです。'))}</p>
+    <div class="cf-actions"><label class="budget-raise">${esc(tr('新しい上限'))} $<input id="budgetRaise" type="number" min="0" step="0.5" value="${esc(value || 0)}" /></label><button class="btn primary" data-act="continueBudget">${icon('play')}${esc(tr('上限を変えて続ける'))}</button><button class="btn ghost" data-act="dismissBudget" title="${esc(tr('続けずに、この表示だけ消します（上限に届いたままなら、次に動かすときにまた止めます）'))}">${esc(tr('止めたままにする'))}</button></div>
+  </div>`;
+}
+
+// タスクごとの上限を変えるダイアログ
+function openBudgetDialog(c) {
+  const s = state.board.settings;
+  const own = (k) => (c[k] === undefined || c[k] === null ? '' : String(c[k]));
+  const proj = tr('プロジェクトの設定: 金額 {usd}・時間 {min}', { usd: Budget.cleanUsd(s.budgetUsd) ? usdText(s.budgetUsd) : tr('上限なし'), min: Budget.cleanMinutes(s.budgetMinutes) ? tr('{m}分', { m: Budget.cleanMinutes(s.budgetMinutes) }) : tr('目安なし') });
+  openModal(
+    `<h2>${esc(tr('予算の上限'))}</h2>
+     <p class="muted small">${esc(tr('空欄にすると、プロジェクトの設定に従います。0 にすると、このタスクだけ上限なしにします。'))}<br />${esc(proj)}</p>
+     <label class="field"><span>${esc(tr('金額の上限（USD）。このタスクの金額が届いたら、エージェントを止めて確認します'))}</span><input id="bUsd" type="number" min="0" step="0.5" value="${esc(own('budgetUsd'))}" placeholder="${esc(tr('プロジェクトの設定'))}" /></label>
+     <label class="field"><span>${esc(tr('時間の目安（分）。このタスクが動いた時間の合計が超えたら知らせます（止めません）'))}</span><input id="bMin" type="number" min="0" step="1" value="${esc(own('budgetMinutes'))}" placeholder="${esc(tr('プロジェクトの設定'))}" /></label>
+     <div class="modal-actions"><button class="btn ghost" id="bCancel">${esc(tr('キャンセル'))}</button><button class="btn primary" id="bOk">${esc(tr('保存'))}</button></div>`,
+    () => {
+      $('bUsd').focus();
+      $('bCancel').onclick = closeModal;
+      $('bOk').onclick = () => {
+        const val = (id) => ($(id).value.trim() === '' ? null : Number($(id).value));
+        closeModal();
+        run(() => api.setBudget(c.id, { usd: val('bUsd'), minutes: val('bMin') }));
+      };
+    },
+  );
+}
+
 function interruptedBoxHtml(c) {
   const it = c.interrupted;
   const how = it.kind === 'queued' ? tr('待機中だった指示を、そのままもう一度渡して始めます。') : c.sessionId ? tr('同じ会話の続きとして、中断したところから作業を続けてもらいます。') : tr('最後に渡した指示で、もう一度始めます。');
@@ -1306,6 +1497,10 @@ function updateTabsFor(c) {
   // 「サブタスク」タブは、サブタスクがあるタスクにだけ出す
   const subs = hasSubtasks(c);
   $('subtasksTab').classList.toggle('hidden', !subs);
+  // 「画面」タブは、画面の比較を ON にしたプロジェクトか、前に撮った結果があるタスクにだけ出す
+  const vc = CompareView.visible(c, state.board.settings) && !hide.includes('worktree');
+  $('compareTab').classList.toggle('hidden', !vc);
+  if (!vc && state.tab === 'compare') setTab('chat');
   if (!subs && state.tab === 'subtasks') setTab('progress');
   if (subs && state.subTabFor === c.id) {
     state.subTabFor = null;
@@ -2257,6 +2452,7 @@ function progressHtml(c) {
   if (!isChat(c) || c.persona) rows.push(tr('<dt>エージェント</dt><dd>{v}{v2}</dd>', { v: (personaIcon(c.persona, agentOf(c))), v2: (esc(whoLabel(agentOf(c), c.persona))) }));
   const cost = hasSubtasks(c) ? subTotalCost(c) : c.costUsd;
   if (cost) rows.push(tr('<dt>コスト</dt><dd>${v}{v2}</dd>', { v: (cost.toFixed(3)), v2: (hasSubtasks(c) ? tr(' <span class="muted small">サブタスクを含む</span>') : '') }));
+  rows.push(budgetRowHtml(c));
   const parts = [`<section class="pg-sec"><dl class="d-meta pg-summary">${rows.join('')}</dl></section>`];
   if (s !== 'todo') parts.push(`<section class="pg-sec pg-stage">${spriteCanvasHtml(c, 'stage')}</section>`);
   if (!isChat(c)) parts.push(etaProgressHtml(c));
@@ -2513,7 +2709,7 @@ function startTitleEdit(id) {
 function renderDetailHead() {
   const c = card(state.selected);
   if (!c) return closeDetailOrBack();
-  const sig = JSON.stringify([c.conflict, c.conflictResolved, c.status, c.title, c.error, c.branch, c.worktreePath, c.costUsd, c.permissions, c.alwaysAllow, c.mergedInto, c.pushedTo, c.prUrl, c.prBase, c.prState, c.prMergeable, c.prChecks, c.ciFix, c.prReview, c.reviewFix, state.board.settings.integration, c.sessionId, c.forkNext, c.sessions, c.questions, c.awaitingReply, c.specState, c.specQuestions, c.interrupted, c.agent, c.relay, c.compete, competitors(c).map((x) => [x.id, x.status, x.branch]), relayKidsSig(c), c.subtasks, c.subtaskProposal, c.subtaskOf, subKidsSig(c), c.cycleIds, state.board.cycles]);
+  const sig = JSON.stringify([c.conflict, c.conflictResolved, c.baseSync, c.status, c.title, c.error, c.branch, c.worktreePath, c.costUsd, c.permissions, c.alwaysAllow, c.mergedInto, c.pushedTo, c.prUrl, c.prBase, c.prState, c.prMergeable, c.prChecks, c.ciFix, c.testReport && [c.testReport.script, c.testReport.ci].map((r) => r && [r.at, r.passed, r.failed, r.failedTests, r.newFailed]), c.testFix, c.prReview, c.reviewFix, state.board.settings.integration, c.sessionId, c.forkNext, c.sessions, c.questions, c.awaitingReply, c.specState, c.specQuestions, c.interrupted, c.agent, c.relay, c.compete, competitors(c).map((x) => [x.id, x.status, x.branch]), relayKidsSig(c), c.subtasks, c.subtaskProposal, c.subtaskOf, subKidsSig(c), c.cycleIds, state.board.cycles, c.mergeQueue, c.mergeQueueError, mergeQueuePos(c)]);
   if (sig === state.headSig) return;
   state.headSig = sig;
   const s = c.status;
@@ -2530,7 +2726,9 @@ function renderDetailHead() {
     (s === 'running' || s === 'queued') && tr('<button class="btn" data-act="stop">{v}停止</button>', { v: (icon('stop')) }),
     (s === 'review' || s === 'failed') && isNoGit(c) &&
       tr('<button class="btn primary" data-act="complete" title="{COMPLETE_TITLE}">{v}完了にする</button>', { COMPLETE_TITLE, v: (icon('check')) }),
-    (s === 'review' || s === 'failed') && c.worktreePath && !isSubtaskChild(c) && !subtasksBlockMerge(c) &&
+    c.mergeQueue && `<span class="orch-chip mqueue${c.mergeQueue.state === 'running' ? ' active' : ''}">${icon('merge')}${esc(mergeQueueText(c))}</span>`,
+    c.mergeQueue && !(c.mergeQueue.state === 'running' && c.mergeQueue.step === 'merge') && tr('<button class="btn" data-act="unqueueMerge">キューから外す</button>'),
+    (s === 'review' || s === 'failed') && c.worktreePath && !c.mergeQueue && !isSubtaskChild(c) && !subtasksBlockMerge(c) &&
       (state.board.settings.integration === 'pr'
         ? `<button class="btn primary" data-act="pr">${icon('pr')}${c.prUrl ? prTr(c, tr('PR を更新…')) : prTr(c, tr('PR を作成…'))}</button>`
         : tr('<button class="btn primary" data-act="merge">{v}マージ…</button>', { v: (icon('merge')) })),
@@ -2578,7 +2776,7 @@ function renderDetailHead() {
 function detailMetaHtml(c) {
   const s = c.status;
   const chat = isChat(c);
-  return tr('<dl class="d-meta">\n      {v}\n      {v2}\n      <dt>モデル</dt><dd>{v3}</dd>\n      {v4}\n      {v5}\n      {v6}\n      {v7}\n      {v8}\n      {v9}\n      {v10}\n      {v11}\n      {v12}\n      {v13}\n    </dl>', { v: (c.issue ? `<dt>Issue</dt><dd><a class="issue-chip" data-url="${esc(c.issue.url)}">${esc(IssueRef.keyOf(c.issue))}</a> ${esc(c.issue.url)}</dd>` : ''), v2: (!chat || c.persona ? tr('<dt>エージェント</dt><dd>{v}{v2}{v3}</dd>', { v: (personaIcon(c.persona, agentOf(c))), v2: (esc(whoLabel(agentOf(c), c.persona))), v3: (c.persona && c.persona.description ? ` <span class="muted small">${esc(c.persona.description)}</span>` : '') }) : ''), v3: (c.model ? esc(c.model) : settingsModel(agentOf(c)) ? tr('{v} <span class="muted small">（設定の既定）</span>', { v: (esc(settingsModel(agentOf(c)))) }) : tr('<span class="muted small">CLI の既定</span>')), v4: (sessionRowHtml(c)), v5: (chat ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（worktree は作りません）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v6: (!chat && c.readOnly ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（ソースを変更しないタスク。worktree は作らず、ファイルを書き換えるツールを止めて、このフォルダで動かします。作ったものはチャットに出ます）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v7: (!chat && isNoGit(c) && !c.readOnly ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（git で管理していないフォルダ。worktree は作らず、このフォルダで直接動かします）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v8: (c.branch ? tr('<dt>ブランチ</dt><dd>{branch} ← {baseBranch}</dd>', { branch: (esc(c.branch)), baseBranch: (esc(c.baseBranch)) }) : ''), v9: (c.worktreePath ? `<dt>worktree</dt><dd class="mono">${esc(c.worktreePath)}</dd>` : ''), v10: (c.prUrl ? `<dt>${prTr(c, 'PR')}</dt><dd><a class="issue-chip" data-url="${esc(c.prUrl)}">${esc(c.prUrl)}</a>${c.prBase ? ` → ${esc(c.prBase)}` : ''}${c.prState === 'MERGED' ? tr('（マージ済み）') : c.prState === 'CLOSED' ? tr('（閉じられました）') : ''}${c.prState === 'OPEN' && c.prMergeable === 'CONFLICTING' ? tr(' <span class="badge b-conflict">コンフリクト</span>{v}', { v: (c.worktreePath && !c.conflict && (s === 'review' || s === 'failed') ? tr(' <button class="btn small" data-act="prConflict">解消する</button>') : '') }) : ''}${ciBadgeHtml(c, s)}${reviewBadgeHtml(c, s)}</dd>` : ''), v11: ((c.mergedInto || []).length ? tr('<dt>マージ済み</dt><dd>{v}</dd>', { v: (c.mergedInto.map((b) => esc(b) + ((c.pushedTo || []).includes(b) ? tr('（origin にも push 済み）') : '')).join(', ')) }) : ''), v12: (c.costUsd ? tr('<dt>コスト</dt><dd>${v}</dd>', { v: (c.costUsd.toFixed(3)) }) : ''), v13: ((c.alwaysAllow || []).length ? tr('<dt>常に許可</dt><dd>{v}</dd>', { v: (c.alwaysAllow.map(esc).join(', ')) }) : '') });
+  return testsDetailHtml(c) + tr('<dl class="d-meta">\n      {v}\n      {v2}\n      <dt>モデル</dt><dd>{v3}</dd>\n      {v4}\n      {v5}\n      {v6}\n      {v7}\n      {v8}\n      {v9}\n      {v10}\n      {v11}\n      {v12}\n      {v13}\n    </dl>', { v: (c.issue ? `<dt>Issue</dt><dd><a class="issue-chip" data-url="${esc(c.issue.url)}">${esc(IssueRef.keyOf(c.issue))}</a> ${esc(c.issue.url)}</dd>` : ''), v2: (!chat || c.persona ? tr('<dt>エージェント</dt><dd>{v}{v2}{v3}</dd>', { v: (personaIcon(c.persona, agentOf(c))), v2: (esc(whoLabel(agentOf(c), c.persona))), v3: (c.persona && c.persona.description ? ` <span class="muted small">${esc(c.persona.description)}</span>` : '') }) : ''), v3: (c.model ? esc(c.model) : settingsModel(agentOf(c)) ? tr('{v} <span class="muted small">（設定の既定）</span>', { v: (esc(settingsModel(agentOf(c)))) }) : tr('<span class="muted small">CLI の既定</span>')), v4: (sessionRowHtml(c)), v5: (chat ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（worktree は作りません）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v6: (!chat && c.readOnly ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（ソースを変更しないタスク。worktree は作らず、ファイルを書き換えるツールを止めて、このフォルダで動かします。作ったものはチャットに出ます）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v7: (!chat && isNoGit(c) && !c.readOnly ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（git で管理していないフォルダ。worktree は作らず、このフォルダで直接動かします）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v8: (c.branch ? tr('<dt>ブランチ</dt><dd>{branch} ← {baseBranch}</dd>', { branch: (esc(c.branch)), baseBranch: (esc(c.baseBranch)) }) : ''), v9: (c.worktreePath ? `<dt>worktree</dt><dd class="mono">${esc(c.worktreePath)}</dd>` : ''), v10: (c.prUrl ? `<dt>${prTr(c, 'PR')}</dt><dd><a class="issue-chip" data-url="${esc(c.prUrl)}">${esc(c.prUrl)}</a>${c.prBase ? ` → ${esc(c.prBase)}` : ''}${c.prState === 'MERGED' ? tr('（マージ済み）') : c.prState === 'CLOSED' ? tr('（閉じられました）') : ''}${c.prState === 'OPEN' && c.prMergeable === 'CONFLICTING' ? tr(' <span class="badge b-conflict">コンフリクト</span>{v}', { v: (c.worktreePath && !c.conflict && (s === 'review' || s === 'failed') ? tr(' <button class="btn small" data-act="prConflict">解消する</button>') : '') }) : ''}${ciBadgeHtml(c, s)}${reviewBadgeHtml(c, s)}</dd>` : ''), v11: ((c.mergedInto || []).length ? tr('<dt>マージ済み</dt><dd>{v}</dd>', { v: (c.mergedInto.map((b) => esc(b) + ((c.pushedTo || []).includes(b) ? tr('（origin にも push 済み）') : '')).join(', ')) }) : ''), v12: (c.costUsd ? tr('<dt>コスト</dt><dd>${v}</dd>', { v: (c.costUsd.toFixed(3)) }) : ''), v13: ((c.alwaysAllow || []).length ? tr('<dt>常に許可</dt><dd>{v}</dd>', { v: (c.alwaysAllow.map(esc).join(', ')) }) : '') });
 }
 
 function renderInfo(c) {
@@ -2629,6 +2827,12 @@ $('detailBody').addEventListener('keydown', (e) => {
   if (c) sendReplyAnswer(form, c);
 });
 function logActionClick(e) {
+  const ln = e.target.closest('[data-lnact]');
+  if (ln) {
+    const c = card(state.selected);
+    if (c) learningsAction(c, ln);
+    return;
+  }
   const fx = e.target.closest('[data-fixact]');
   if (fx) {
     const c = card(state.selected);
@@ -2717,9 +2921,21 @@ async function detailAction(e) {
   if (act === 'start') runBusy(tr('タスクを開始しています…'), () => api.start(c.id));
   if (act === 'resume') runBusy(tr('再開しています…'), () => api.resume(c.id), tr('再開しました'));
   if (act === 'dismissInterrupted') run(() => api.dismissInterrupted(c.id));
+  if (act === 'editBudget') openBudgetDialog(c);
+  if (act === 'continueBudget') {
+    const v = $('budgetRaise') ? $('budgetRaise').value.trim() : '';
+    runBusy(tr('続けています…'), () => api.continueBudget(c.id, v === '' ? {} : { usd: Number(v) }), tr('上限を変えて続けました'));
+  }
+  if (act === 'dismissBudget') run(() => api.dismissBudget(c.id));
   if (act === 'stop') runBusy(tr('停止しています…'), () => api.stop(c.id));
   if (act === 'open') run(() => api.open(c.id));
   if (act === 'merge') openMerge(c);
+  if (act === 'unqueueMerge') {
+    const running = c.mergeQueue && c.mergeQueue.state === 'running';
+    if (running && !confirm(tr('マージキューで処理しているところです。動いているテストを止めて、キューから外しますか？'))) return;
+    run(() => api.unqueueMerge(c.id));
+    return;
+  }
   if (act === 'complete') {
     await completeNoGit(c);
     return;
@@ -2727,6 +2943,7 @@ async function detailAction(e) {
   if (act === 'pr') openPr(c);
   if (act === 'prConflict') run(() => api.reopenPrConflict(c.id));
   if (act === 'ciFix') run(() => api.fixCi(c.id));
+  if (act === 'testFix') run(() => api.fixTests(c.id, btn.dataset.src, btn.dataset.name || ''));
   if (act === 'reviewFix') run(() => api.fixReviewComments(c.id));
   if (act === 'toTask') newTask({ fromChat: c });
   if (act === 'fixTask') newTask({ fromChat: c, ...(c.fixTaskProposal ? fixTaskDraft(c) : {}) });
@@ -2881,8 +3098,10 @@ function chatActionsHtml(c) {
   const spec = isSpecPending(c);
   const parts = [
     isInterrupted(c) ? interruptedBoxHtml(c) : c.error ? `<div class="d-error">${esc(c.error)}</div>` : '',
+    budgetBoxHtml(c),
     conflictBoxHtml(c),
     subtaskConflictHtml(c),
+    catchUpBoxHtml(c),
     subtaskApproveHtml(c),
     subtaskChatBoxHtml(c),
     questionFormHtml(c),
@@ -2896,6 +3115,7 @@ function chatActionsHtml(c) {
     backgroundBoxHtml(c),
     completeBoxHtml(c),
     fixTaskBoxHtml(c),
+    learningsBoxHtml(c),
   ];
   return parts.join('');
 }
@@ -2953,6 +3173,26 @@ function madeFixTask(c) {
   const since = Math.max((c.fixTaskProposal && c.fixTaskProposal.at) || 0, c.afterDoneAt || 0);
   return state.board.cards.filter((x) => x.fromChat === c.id && x.createdAt >= since).sort((a, b) => b.createdAt - a.createdAt)[0] || null;
 }
+// 「学んだこと」の提案（承認すると .worktree-kanban/notes.md に足して、次からのタスクに渡す）
+const pendingLearnings = (c) => ((c && c.learnings) || []).filter((x) => x.state === 'pending');
+function learningsBoxHtml(c) {
+  const items = pendingLearnings(c);
+  if (!items.length) return '';
+  const rows = items.map((x) => tr('<div class="ln-item" data-lid="{id}"><textarea class="ln-text" rows="2" maxlength="300">{text}</textarea><div class="cf-actions"><button class="btn small primary" data-lnact="add" data-lid="{id}">承認して足す</button><button class="btn small ghost" data-lnact="skip" data-lid="{id}">見送る</button></div></div>', { id: esc(x.id), text: esc(x.text) })).join('');
+  return tr('<div class="d-fix d-learn"><b>{v}このリポジトリで学んだこと（{n} 件の提案）</b><small>{who} が、次からのタスクで同じところでつまずかないように書き残しました。承認すると {file} に足し、次からのタスクの最初の指示に添えて渡します。文は直してから承認できます。</small>{rows}{all}</div>', { v: icon('bulb'), n: items.length, who: esc(agentShort(agentOf(c))), file: '<code>.worktree-kanban/notes.md</code>', rows, all: items.length > 1 ? tr('<div class="cf-actions"><button class="btn small" data-lnact="addAll">すべて承認して足す</button></div>') : '' });
+}
+async function learningsAction(c, btn) {
+  if (btn.disabled) return;
+  const act = btn.dataset.lnact;
+  const box = btn.closest('.d-learn');
+  const texts = {};
+  for (const el of box ? box.querySelectorAll('.ln-item') : []) texts[el.dataset.lid] = el.querySelector('.ln-text').value;
+  const ids = act === 'addAll' ? pendingLearnings(c).map((x) => x.id) : [btn.dataset.lid];
+  btn.disabled = true;
+  const r = await run(() => api.settleLearnings(c.id, { ids, approve: act !== 'skip', texts }));
+  btn.disabled = false;
+  if (r && act !== 'skip') toast(r.added && r.added.length ? tr('{file} に足しました', { file: '.worktree-kanban/notes.md' }) : tr('同じことがもうメモにあったので、足しませんでした'), 'ok');
+}
 function fixTaskDraft(c) {
   const p = c.fixTaskProposal;
   return {
@@ -2994,7 +3234,7 @@ function chatPending(c) {
   return !!(c && ((c.questions || []).length || isSpecPending(c) || hasSubtaskProposal(c) || (c.awaitingReply && (c.status === 'review' || c.status === 'failed'))));
 }
 function hasChatActions(c) {
-  return !!(c && (chatPending(c) || isInterrupted(c) || conflictBoxHtml(c) || subtaskConflictHtml(c) || subtaskNeedsCheck(c)));
+  return !!(c && (chatPending(c) || isInterrupted(c) || budgetBoxHtml(c) || conflictBoxHtml(c) || subtaskConflictHtml(c) || subtaskNeedsCheck(c) || pendingLearnings(c).length));
 }
 // 中身が変わったときだけ描き直す（選びかけのラジオや入力中の文字を消さない）
 function drawLogActions(c, force) {
@@ -3150,7 +3390,7 @@ const DIFF_BIG = 600; // これより行数が多いファイルは最初は折�
 // 折りたたみ・表示状態（更新しても保つ）
 // split: 左右に並べて表示する（次に開いたときも同じ表示にする）。full: 画面に大きくモーダルで出す
 const DIFF_SPLIT_KEY = 'agent-kanban.diffSplit';
-const diffUi = { cardId: null, collapsedDirs: new Set(), collapsedFiles: new Set(), openedBig: new Set(), tree: true, active: null, split: localStorage.getItem(DIFF_SPLIT_KEY) === '1', full: false, files: [], comments: new Map(), form: null, nextComment: 1, sending: false };
+const diffUi = { cardId: null, collapsedDirs: new Set(), collapsedFiles: new Set(), openedBig: new Set(), tree: true, active: null, split: localStorage.getItem(DIFF_SPLIT_KEY) === '1', full: false, files: [], comments: new Map(), form: null, nextComment: 1, sending: false, tourOn: true, step: 0, tourSig: '', redraw: null };
 
 function diffTreeHtml(node, depth) {
   const pad = (d) => `style="padding-left:${8 + d * 14}px"`;
@@ -3328,7 +3568,7 @@ function diffLinesHtml(file) {
   return `<table class="dv-tbl"><tbody>${rows.join('')}</tbody></table>`;
 }
 
-function diffFileHtml(file, index) {
+function diffFileHtml(file, index, step = 0, note = '') {
   const [label, cls] = DIFF_STATUS[file.status] || [file.status, 'fm'];
   const lines = file.hunks.reduce((n, h) => n + h.lines.length, 0);
   const big = lines > DIFF_BIG && !diffUi.openedBig.has(file.path);
@@ -3339,17 +3579,62 @@ function diffFileHtml(file, index) {
     ? tr('<div class="dv-note">差分が大きいので折りたたんでいます（{lines} 行）<button class="btn small ghost" data-open-big="{index}">表示する</button></div>', { lines, index })
     : diffLinesHtml(file);
   return `<section class="dv-fileblock ${collapsed ? 'collapsed' : ''}" id="dvf-${index}" data-path="${esc(file.path)}">
-    <header class="dv-fhead" data-toggle="${index}"><span class="dv-caret">▾</span><span class="wt-fs ${cls}">${label}</span><span class="dv-fpath" title="${esc(file.path)}">${name}</span><span class="dv-fnums">${nums}</span>${changeBar(file.add, file.del, Math.max(file.add + file.del, 1))}</header>
-    <div class="dv-fbody">${body}</div></section>`;
+    <header class="dv-fhead" data-toggle="${index}"><span class="dv-caret">▾</span>${step ? `<span class="dv-stepno">${step}</span>` : ''}<span class="wt-fs ${cls}">${label}</span><span class="dv-fpath" title="${esc(file.path)}">${name}</span><span class="dv-fnums">${nums}</span>${changeBar(file.add, file.del, Math.max(file.add + file.del, 1))}</header>
+    ${note ? `<div class="dv-tnote">${esc(note)}</div>` : ''}<div class="dv-fbody">${body}</div></section>`;
 }
 
-function diffHtml(text, files) {
+// ---- 変更の説明ツアー（読む順に並べ、ファイルごとの説明を付けて「次へ」で見ていく） ----
+
+// 並べ替えに使えるツアー（作り直している途中・失敗したときも、前にできたものを使う）
+function usableTour(c) {
+  const t = c && c.diffTour;
+  return t && Array.isArray(t.steps) && t.steps.length ? t : null;
+}
+
+const touring = (c) => !!(diffUi.tourOn && usableTour(c));
+
+function diffTourListHtml(files, order, tour) {
+  return order
+    .map((i, n) => {
+      const f = files[i];
+      const [, cls] = DIFF_STATUS[f.status] || [f.status, 'fm'];
+      const note = DiffTour.noteFor(tour, f.path);
+      return `<li><div class="dv-row dv-file dv-step ${diffUi.active === f.path ? 'active' : ''}" data-file="${i}" data-step="${n}" title="${esc(f.path)}"><span class="dv-stepno">${n + 1}</span><span class="dv-dot ${cls}"></span><span class="dv-sbody"><span class="dv-name">${esc(f.path)}</span>${note ? `<span class="dv-snote">${esc(note)}</span>` : ''}</span></div></li>`;
+    })
+    .join('');
+}
+
+function diffTourBtnHtml(c) {
+  const t = c.diffTour;
+  if (t && t.state === 'running') return `<button class="btn small ghost" id="diffTourBtn" disabled>${tr('説明ツアーを作っています…')}</button>`;
+  if (usableTour(c)) return `<button class="btn small ghost ${diffUi.tourOn ? 'on' : ''}" id="diffTourBtn" data-tour="toggle" title="${tr('読む順に並べ、ファイルごとの説明を付けて表示します')}">${tr('説明ツアー')}</button>`;
+  return `<button class="btn small ghost" id="diffTourBtn" data-tour="make" title="${tr('エージェントに、変更を読む順に並べ直し、ファイルごとに1〜2行の説明を付けてもらいます')}">${tr('説明ツアーを作る')}</button>`;
+}
+
+function diffTourBarHtml(c, files, order) {
+  const t = c.diffTour;
+  const tour = usableTour(c);
+  const err = t && t.state === 'error' && t.error ? `<div class="dv-tour-err">${tr('説明ツアーを作れませんでした: {message}', { message: esc(t.error) })} <button class="btn small ghost" data-tour="make">${tr('もう一度')}</button></div>` : '';
+  if (!tour || !diffUi.tourOn) return err ? `<div class="dv-tour">${err}</div>` : '';
+  const n = order.length;
+  const step = Math.min(Math.max(diffUi.step, 0), n - 1);
+  const f = files[order[step]];
+  const note = DiffTour.noteFor(tour, f.path);
+  const stale = tour.key && tour.key !== DiffTour.tourKey(files) ? `<div class="dv-tour-stale">${tr('ツアーを作ったあとで差分が変わりました。')} <button class="btn small ghost" data-tour="make">${tr('作り直す')}</button></div>` : '';
+  return `<div class="dv-tour">${tour.summary ? `<div class="dv-tour-sum">${esc(tour.summary)}</div>` : ''}${stale}${err}
+    <div class="dv-tour-row"><button class="btn small ghost" data-tour="prev" ${step <= 0 ? 'disabled' : ''}>${tr('← 前へ')}</button><span class="dv-tour-pos">${step + 1} / ${n}</span><button class="btn small" data-tour="next" ${step >= n - 1 ? 'disabled' : ''}>${tr('次へ →')}</button>
+    <span class="dv-tour-cur"><code>${esc(f.path)}</code>${note ? ` — ${esc(note)}` : ''}</span>
+    ${stale || (t && t.state === 'running') ? '' : `<button class="btn small ghost" data-tour="make" title="${tr('今の差分で、説明ツアーを作り直します')}">${tr('作り直す')}</button>`}</div></div>`;
+}
+
+function diffHtml(text, files, c) {
   if (!text.trim() || !files.length) return tr('<div class="muted pad">まだ変更はありません</div>');
   const tree = DiffParse.buildTree(files);
-  const order = DiffParse.treeOrder(tree);
+  const tour = touring(c) ? usableTour(c) : null;
+  const order = tour ? DiffTour.tourOrder(files, tour) : DiffParse.treeOrder(tree);
   const add = files.reduce((n, f) => n + f.add, 0);
   const del = files.reduce((n, f) => n + f.del, 0);
-  return tr('<div class="dv {v}">\n    <div class="diff-stat"><button class="btn small ghost" id="toggleDiffTree" title="ファイルツリーの表示を切り替えます">{v2}</button>\n      <span><b>{length}</b> ファイル <span class="add">+{add}</span> <span class="del">-{del}</span></span>\n      <span class="spacer"></span>\n      <span class="dv-mode" role="group" aria-label="差分の並べ方"><button class="btn small ghost {v3}" data-diff-mode="unified" title="変更前と変更後を上下に並べます">上下</button><button class="btn small ghost {v4}" data-diff-mode="split" title="変更前を左、変更後を右に並べます">左右</button></span>\n      <button class="btn small ghost" id="diffExpandAll">すべて開く</button><button class="btn small ghost" id="diffCollapseAll">すべて閉じる</button>\n      <button class="btn small ghost" id="refreshDiff">更新</button>\n      <button class="btn small ghost" id="toggleDiffFull" title="{v5}">{v6}</button></div>\n    <div class="dv-main">\n      <nav class="dv-tree" id="diffTree"><ul>{v7}</ul></nav>\n      <div class="dv-files" id="diffFiles">{v8}</div>\n    </div></div>', { v: (diffUi.tree ? '' : 'no-tree'), v2: (icon('sidebar')), length: (files.length), add, del, v3: (diffUi.split ? '' : 'on'), v4: (diffUi.split ? 'on' : ''), v5: (diffUi.full ? tr('大きな表示を閉じます（Esc）') : tr('画面に大きく表示します')), v6: (diffUi.full ? icon('minimize') : icon('maximize')), v7: (diffTreeHtml(tree, 0)), v8: (order.map((i) => diffFileHtml(files[i], i)).join('')) });
+  return tr('<div class="dv {v}">\n    <div class="diff-stat"><button class="btn small ghost" id="toggleDiffTree" title="ファイルツリーの表示を切り替えます">{v2}</button>\n      <span><b>{length}</b> ファイル <span class="add">+{add}</span> <span class="del">-{del}</span></span>\n      <span class="spacer"></span>\n      <span class="dv-mode" role="group" aria-label="差分の並べ方"><button class="btn small ghost {v3}" data-diff-mode="unified" title="変更前と変更後を上下に並べます">上下</button><button class="btn small ghost {v4}" data-diff-mode="split" title="変更前を左、変更後を右に並べます">左右</button></span>\n      <button class="btn small ghost" id="diffExpandAll">すべて開く</button><button class="btn small ghost" id="diffCollapseAll">すべて閉じる</button>\n      <button class="btn small ghost" id="refreshDiff">更新</button>\n      <button class="btn small ghost" id="toggleDiffFull" title="{v5}">{v6}</button></div>\n    <div class="dv-main">\n      <nav class="dv-tree" id="diffTree"><ul>{v7}</ul></nav>\n      <div class="dv-files" id="diffFiles">{v8}</div>\n    </div></div>', { v: (diffUi.tree ? '' : 'no-tree'), v2: (icon('sidebar')), length: (files.length), add, del, v3: (diffUi.split ? '' : 'on'), v4: (diffUi.split ? 'on' : ''), v5: (diffUi.full ? tr('大きな表示を閉じます（Esc）') : tr('画面に大きく表示します')), v6: (diffUi.full ? icon('minimize') : icon('maximize')), v7: (tour ? diffTourListHtml(files, order, tour) : diffTreeHtml(tree, 0)), v8: (order.map((i, n) => (tour ? diffFileHtml(files[i], i, n + 1, DiffTour.noteFor(tour, files[i].path)) : diffFileHtml(files[i], i))).join('')) });
 }
 
 function bindDiff(body, c, files, rerender) {
@@ -3446,6 +3731,7 @@ async function renderDiff(c) {
     diffUi.openedBig.clear();
     diffUi.form = null;
   }
+  if (!same) diffUi.step = 0;
   const prev = same ? $('diffFiles') : null;
   if (!prev) diffUi.full = false; // 別のタスク・別のタブから来たときは、普通の表示で開く
   const top = prev ? prev.scrollTop : 0;
@@ -3459,17 +3745,77 @@ async function renderDiff(c) {
   const draw = () => {
     const keep = first || !$('diffFiles') ? top : $('diffFiles').scrollTop;
     first = false;
-    body.innerHTML = diffHtml(text, files);
+    const cur = card(c.id) || c;
+    diffUi.tourSig = diffTourSig(cur);
+    body.innerHTML = diffHtml(text, files, cur);
     applyDiffFull(body, draw);
     const r = $('refreshDiff');
     if (r) r.onclick = () => renderDiff(card(c.id) || c);
     const stat = body.querySelector('.diff-stat');
-    if (stat) stat.insertAdjacentHTML('afterend', '<div class="dv-cbar hidden" id="diffCommentBar"></div>');
+    if (stat) {
+      stat.querySelector('.spacer').insertAdjacentHTML('afterend', diffTourBtnHtml(cur));
+      const order = touring(cur) ? DiffTour.tourOrder(files, usableTour(cur)) : [];
+      stat.insertAdjacentHTML('afterend', `${diffTourBarHtml(cur, files, order)}<div class="dv-cbar hidden" id="diffCommentBar"></div>`);
+      bindDiffTour(body, cur, files, order, draw);
+    }
     bindDiff(body, c, files, draw);
     drawDiffCommentBar(card(c.id) || c);
     if ($('diffFiles')) $('diffFiles').scrollTop = keep;
   };
+  diffUi.redraw = draw;
   draw();
+}
+
+// 画面の描き直しが要るツアーの変化（作り始めた・できた・失敗した）
+function diffTourSig(c) {
+  const t = c && c.diffTour;
+  return t ? `${c.id}:${t.state}:${t.at || 0}:${t.error || ''}` : `${c ? c.id : ''}:`;
+}
+
+function bindDiffTour(body, c, files, order, rerender) {
+  const go = (step) => {
+    diffUi.step = Math.min(Math.max(step, 0), order.length - 1);
+    const i = order[diffUi.step];
+    diffUi.active = files[i].path;
+    diffUi.collapsedFiles.delete(files[i].path);
+    rerender();
+    const filesEl = $('diffFiles');
+    const sec = $(`dvf-${i}`);
+    if (filesEl && sec) filesEl.scrollTop = Math.max(0, sec.offsetTop - 10);
+  };
+  const bindButtons = (scope) => {
+    scope.querySelectorAll('[data-tour]').forEach((b) => {
+      b.onclick = async () => {
+        const act = b.dataset.tour;
+        if (act === 'toggle') {
+          diffUi.tourOn = !diffUi.tourOn;
+          return rerender();
+        }
+        if (act === 'make') {
+          diffUi.tourOn = true;
+          b.disabled = true;
+          await run(() => api.diffTour(c.id));
+          return;
+        }
+        if (act === 'prev') return go(diffUi.step - 1);
+        if (act === 'next') return go(diffUi.step + 1);
+      };
+    });
+  };
+  bindButtons(body);
+  // 左の一覧で選んだファイルを、今のステップにする（ファイルへの移動は bindDiff が行う）
+  body.querySelectorAll('.dv-step').forEach((el) => {
+    el.addEventListener('click', () => {
+      diffUi.step = Number(el.dataset.step) || 0;
+      const bar = body.querySelector('.dv-tour');
+      if (!bar) return;
+      const fresh = document.createElement('div');
+      fresh.innerHTML = diffTourBarHtml(c, files, order);
+      const next = fresh.firstElementChild;
+      bar.replaceWith(next);
+      bindButtons(next);
+    });
+  });
 }
 
 // 差分を画面に大きくモーダルで出す（.dv をそのまま画面いっぱいに広げ、後ろを暗くする）
@@ -3764,6 +4110,8 @@ async function renderDetailBody() {
     await renderDiff(c);
   } else if (state.tab === 'worktree') {
     await renderWorktree(c);
+  } else if (state.tab === 'compare') {
+    await CompareView.render(c, body);
   } else if (state.tab === 'browser') {
     BrowserView.show(true);
     BrowserView.render(c);
@@ -4052,6 +4400,7 @@ onSendKey($('followInput'), sendFollow);
 
 // 詳細の「ブラウザ」タブ（内蔵ブラウザとデザインモード）
 BrowserView.init({ api, icon, esc, toast, run, card, canSendFollow, viewingHost, newTask: (o) => newTask(o), openModal, closeModal });
+CompareView.init({ api, icon, esc, run, settings: () => state.board.settings || {} });
 
 // ---------------- モーダル ----------------
 
@@ -4297,7 +4646,7 @@ function newTask(opts = {}) {
      : from ? `<p class="muted small">${tr('会話「{title}」の続きとして、タスクを始めます（会話の内容をエージェントが引き継ぎます。会話そのものはそのまま残ります）。', { title: esc(from.title) })}</p>` : ''}
      <label class="field"><span>${tr('タイトル（省略すると指示の1行目）')}</span><input id="nTitle" placeholder="${esc(tr('例: ログイン画面にパスワード表示ボタンを追加'))}" /></label>
      ${agentFieldHtml('n', from && from.persona && findCustomAgent(from.persona.id) && !from.relay ? CUSTOM_PREFIX + from.persona.id : from && enabledAgents().includes(agentOf(from)) ? agentOf(from) : undefined)}
-     <div class="field"><span>${tr('エージェントへの指示')}</span><div id="nSkill" class="skill-slot"></div><textarea id="nPrompt" rows="10" placeholder="${esc(tr('やってほしいことを具体的に書いてください。テストの実行方法なども書いておくと確実です。画像やファイルは貼り付け・ドラッグ＆ドロップでも添付できます。'))}"></textarea><div id="nAttach" class="attach-bar"></div></div>
+     <div class="field"><span>${tr('エージェントへの指示')}</span><div id="nSkill" class="skill-slot"></div><textarea id="nPrompt" rows="10" placeholder="${esc(tr('やってほしいことを具体的に書いてください。テストの実行方法なども書いておくと確実です。画像やファイルは貼り付け・ドラッグ＆ドロップでも添付できます。'))}"></textarea><div id="nAttach" class="attach-bar"></div><div id="nLint" class="prompt-lint hidden" aria-live="polite"></div></div>
      <details class="more-opts" id="nMore">
        <summary>${icon('settings')}<span>${tr('詳しい設定')}</span><small class="muted">${tr('モデル・引き継ぐ会話・スプリント・ソースを変えないタスク')}</small></summary>
        ${modelFieldHtml('n', from && enabledAgents().includes(agentOf(from)) ? from.model || '' : '')}
@@ -4331,6 +4680,7 @@ function newTask(opts = {}) {
       drawSkill();
       $('nAgent').addEventListener('change', drawSkill);
       const att = attachField({ box: $('nAttach'), input: $('nPrompt'), drop: $('nPrompt').closest('.field'), initial: opts.attachments });
+      bindPromptLint({ box: $('nLint'), input: $('nPrompt'), titleInput: $('nTitle'), exclude: from ? from.id : null });
       const submit = async () => {
         const files = att.list();
         const id = await runBusy(tr('タスクを作成しています…'), () => api.createCard({ title: $('nTitle').value, prompt: $('nPrompt').value, autoStart: $('nStart').checked, session: readSessionField('n'), skill: skillsOnFor(skillAgentOf($('nAgent').value)) ? skill : null, agent: $('nAgent').value, model: readModelField('n', $('nAgent').value), fromChat: from ? from.id : undefined, attachments: files.length ? files : undefined, readOnly: $('nReadOnly').checked || undefined, cycleIds: CycleView.readField('n') }));
@@ -4347,6 +4697,59 @@ function newTask(opts = {}) {
       });
     },
   );
+}
+
+// 指示の点検: 書いているあいだに、足りない点（完了の条件・対象・あいまいな言葉）を軽く指摘し、
+// 似た過去のタスクの指示から書き足す案を出す（判断は renderer/prompt-lint.js）。
+// 打つたびではなく、手を止めたときに出す。「×」で閉じたら、このダイアログではもう出さない。設定で止められる
+const PROMPT_LINT_DELAY = 600;
+function promptLintIssueText(x) {
+  if (x.id === 'done') return tr('完了の条件がありません。どうなれば完了か（例: どのテストが通ればよいか・画面がどう動けばよいか）を書くと、エージェントが確かめてから終われます');
+  if (x.id === 'target') return tr('対象があいまいです。触るファイル・関数・画面などの場所を書くと、探し回らずに済みます');
+  return tr('あいまいな言葉があります（{words}）。どうしてほしいかを具体的に書くと、思った通りになりやすくなります', { words: x.words.map((w) => `「${esc(w)}」`).join(tr('、')) });
+}
+function bindPromptLint({ box, input, titleInput, exclude }) {
+  if (!box || !input || typeof PromptLint === 'undefined' || state.board.settings.promptLint === false) return;
+  let timer = null;
+  let closed = false;
+  const draw = () => {
+    if (closed) return;
+    const issues = PromptLint.check(input.value);
+    if (!issues.length) {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      return;
+    }
+    const pool = state.board.cards.filter((c) => !isChat(c) && c.id !== exclude && c.prompt);
+    const sugg = PromptLint.suggest(input.value, pool, { title: titleInput ? titleInput.value : '', issues });
+    box.innerHTML = `<div class="pl-head">${icon('zap')}<b>${tr('指示の点検')}</b><button type="button" class="pl-close" data-pl-close title="${esc(tr('このダイアログでは点検を出さない'))}" aria-label="${esc(tr('閉じる'))}">×</button></div>
+      <ul class="pl-issues">${issues.map((x) => `<li>${promptLintIssueText(x)}</li>`).join('')}</ul>
+      ${sugg
+        .map(
+          (s) => `<div class="pl-sugg"><div class="muted small">${tr('似た過去のタスク「{title}」の指示から', { title: esc(s.card.title) })}</div>
+        ${s.lines.map((l) => `<div class="pl-line"><span class="pl-kind">${l.kind === 'done' ? tr('完了の条件') : tr('対象')}</span><span class="pl-text">${esc(l.text)}</span><button type="button" class="btn ghost small" data-pl-add="${esc(l.text)}">${tr('書き足す')}</button></div>`).join('')}</div>`,
+        )
+        .join('')}`;
+    box.classList.remove('hidden');
+  };
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(draw, PROMPT_LINT_DELAY);
+  });
+  box.addEventListener('click', (e) => {
+    if (e.target.closest('[data-pl-close]')) {
+      closed = true;
+      clearTimeout(timer);
+      box.classList.add('hidden');
+      return;
+    }
+    const add = e.target.closest('[data-pl-add]');
+    if (!add) return;
+    input.value = PromptLint.appendLine(input.value, add.dataset.plAdd);
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+    draw();
+  });
 }
 
 // カードのコードのホスト。MR を作ったあとは URL で、作る前はプロジェクトの設定で決める
@@ -4850,7 +5253,9 @@ function openWorktreeCleanup() {
 async function createFromIssues(numbers, extra, autoStart, session, skill, agent, model) {
   const r = await runBusy(tr('Issue を読み込んでタスクを作成しています…'), () => api.createFromIssues({ numbers, extra, autoStart, session, skill, agent, model, cycleIds: CycleView.newTaskIds() }));
   if (!r) return false;
-  if (r.errors.length) toast(r.errors.join('\n'));
+  // 似たタスク（完了済み・作業中）があれば、二重の作業にならないよう、作ったことと一緒に知らせる
+  const similar = r.similar || [];
+  if (r.errors.length || similar.length) toast([...r.errors, ...similar].join('\n'));
   else toast(tr('{n} 件のタスクを Issue から作りました', { n: r.ids.length }), 'ok');
   await refreshBoardFor(r.ids);
   if (r.ids.length === 1) select(r.ids[0]);
@@ -4947,7 +5352,7 @@ async function openMerge(c) {
      ${info.hasOrigin ? '' : `<p class="muted small">${tr('このリポジトリには origin がないので、ローカルのブランチにだけマージします。')}</p>`}
      <label class="check"><input type="checkbox" id="mKeep" />${tr(' マージ後もタスクを続ける（worktree とブランチを残す）')}</label>
      <p class="muted small" id="mHint"></p>
-     <div class="modal-actions"><button class="btn ghost" id="mCancel">${tr('キャンセル')}</button><button class="btn primary" id="mOk">${tr('マージ')}</button></div>`,
+     <div class="modal-actions"><button class="btn ghost" id="mCancel">${tr('キャンセル')}</button><button class="btn" id="mQueue" title="${esc(tr('順番が来たら、マージ先に追いつく → テスト（セットアップ・実行のスクリプト）→ マージ を自動で進めます'))}">${tr('マージキューに入れる')}</button><button class="btn primary" id="mOk">${tr('マージ')}</button></div>`,
     () => {
       const update = () => {
         const isNew = $('mTarget').value === '__new__';
@@ -4958,6 +5363,8 @@ async function openMerge(c) {
         $('mHint').textContent = pushText + ($('mKeep').checked
           ? tr('マージしたあとも、このタスクはレビュー列に残ります。')
           : tr('マージしたあと、worktree とブランチ {branch} を削除して「完了」にします。', { branch: c.branch }));
+        $('mQueue').disabled = isNew;
+        $('mQueue').title = isNew ? tr('新しいブランチへのマージは、キューに入れられません') : tr('順番が来たら、マージ先に追いつく → テスト（セットアップ・実行のスクリプト）→ マージ を自動で進めます');
         if (isNew) $('mNew').focus();
       };
       $('mTarget').onchange = update;
@@ -4966,6 +5373,18 @@ async function openMerge(c) {
       $('mNew').oninput = update;
       update();
       $('mCancel').onclick = closeModal;
+      $('mQueue').onclick = async () => {
+        if ($('mTarget').value === '__new__') return;
+        const target = $('mTarget').value;
+        $('mQueue').disabled = true;
+        const res = await run(() => api.queueMerge(c.id, { target, keep: $('mKeep').checked, push: $('mPush').checked }));
+        if (!res) {
+          $('mQueue').disabled = false;
+          return;
+        }
+        closeModal();
+        toast(tr('マージキューに入れました（{n} 番目）', { n: res.position }), 'ok');
+      };
       $('mOk').onclick = async () => {
         const isNew = $('mTarget').value === '__new__';
         const target = isNew ? $('mNew').value.trim() : $('mTarget').value;
@@ -5612,6 +6031,7 @@ function renderSettingsView() {
       <label class="field"><span>${tr('進捗のアニメーション')}</span>
         <select id="sProgressScene">${PROGRESS_SCENES.map(([v, l]) => `<option value="${v}" ${AgentSprite.cleanScene(s.progressScene) === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
         <small>${tr('ボードのカードと「進捗」タブで、エージェントが動くアニメーションです。「ランダム」にすると、タスクごとにどれかを選びます（同じタスクはいつも同じ）。')}</small></label>
+      <label class="check"><input type="checkbox" id="sPromptLint" ${s.promptLint !== false ? 'checked' : ''} /> ${tr('新しいタスクの指示を書いているあいだに、足りない点（完了の条件・対象のファイルなど）を指摘し、似た過去のタスクから書き足す案を出す')}</label>
       <label class="check"><input type="checkbox" id="sSuggestSkills" ${s.suggestSkillsOnDone !== false ? 'checked' : ''} /> ${tr('タスクが完了したとき、前に完了したタスクと似た作業が続いていたら、スキルにしないか通知で聞く（右上のベル）')}</label>
       <label class="check"><input type="checkbox" id="sDeleteSessions" ${s.deleteSessionsOnMerge !== false ? 'checked' : ''} /> ${tr('マージして完了したら、そのタスクの作業に使った Claude Code の会話（セッション）を消す（引き継いだ元の会話は残します）')}</label>
       <label class="check"><input type="checkbox" id="sDigest" ${s.digestEnabled === true ? 'checked' : ''} /> ${tr('日・週のまとめを使う（今日マージしたもの・レビュー待ち・止まっているもの・使った金額を文章にして、コピー・Slack・Notion に投稿する。タスクスケジューラで毎日決まった時刻にも動かせる）')}</label>`,
@@ -5658,6 +6078,21 @@ function renderSettingsView() {
         <label class="field">${tr('<span>タスクのポートを探し始める番号</span>')}<input id="sPortStart" type="number" min="1024" max="65535" value="${esc(s.portStart || 20000)}" /></label>
         <label class="field">${tr('<span>1つのタスクに割り当てるポートの数</span>')}<input id="sPortCount" type="number" min="1" max="100" value="${esc(s.portCount || 10)}" /></label>
       </div>
+      <div class="field vc-settings">
+        <label class="check"><input type="checkbox" id="sVisualCompare" ${s.visualCompare === true ? 'checked' : ''} /> ${tr('変更の前と後の画面を並べて比べる（タスクがレビュー待ちになったら撮る）')}</label>
+        <small>${tr('ベースブランチとタスクの worktree の両方で実行スクリプトを動かし（それぞれ別のポート）、下のページを内蔵ブラウザで撮って、詳細の「画面」タブに並べます。違うところは赤く塗ります。実行スクリプトが PORT のポートで開発サーバーを立ち上げる必要があります。')}</small>
+        <div id="sVcBox" class="vc-settings-box" ${s.visualCompare === true ? '' : 'hidden'}>
+          <label class="field">${tr('<span>撮るページ（1行に1つのパス。最大10）</span>')}
+            <textarea id="sVcPages" class="mono" rows="3" spellcheck="false" placeholder="/\n/settings">${esc(s.visualComparePages || '/')}</textarea></label>
+          <div class="row">
+            <label class="field">${tr('<span>ログインのページ（空ならログインしない）</span>')}<input id="sVcLoginPath" class="mono" spellcheck="false" placeholder="/login" value="${esc(s.visualCompareLoginPath || '')}" /></label>
+            <label class="field">${tr('<span>アカウント</span>')}<input id="sVcUser" spellcheck="false" autocomplete="off" value="${esc(s.visualCompareUsername || '')}" /></label>
+            <label class="field">${tr('<span>パスワード</span>')}<input id="sVcPassword" type="password" autocomplete="new-password" value="" /></label>
+          </div>
+          <div class="vc-pw-row"><small id="sVcPwState" class="muted"></small> <button class="btn small ghost" type="button" id="sVcPwClear" hidden>${tr('パスワードを消す')}</button></div>
+          <small>${tr('アカウントとパスワードは、画面を撮る前のログインと、内蔵ブラウザでこのプロジェクトの開発サーバーを開いたときの自動ログインに使います。パスワードは OS の安全な保存先の鍵で暗号化して、この PC にだけ保存します（チームで共有するファイルには入れません）。')}</small>
+        </div>
+      </div>
       <small class="muted s-note">${tr('スクリプトは macOS・Linux・WSL では sh / bash で動き、途中の行が失敗するとそこで止まります。Windows では各行を && でつないで cmd で動かします。環境変数 WORKTREE_KANBAN_ROOT（リポジトリ）、WORKTREE_KANBAN_WORKTREE、WORKTREE_KANBAN_BRANCH、WORKTREE_KANBAN_BASE_BRANCH、WORKTREE_KANBAN_TASK_ID が使えます。WORKTREE_KANBAN_PORT と PORT にはタスクごとに分けたポートが入り、そこから連続する10個を使えます（並列で動かしてもぶつかりません）。')}</small>
       <small class="muted s-note">${tr('ポートの数を変えたときは、そこから連続する、設定した数のポートを使えます（WORKTREE_KANBAN_PORT_COUNT にも入ります）。')}</small>`,
     issue: `<label class="field"><span>${tr('使う課題管理サービス')}</span>
@@ -5690,13 +6125,21 @@ function renderSettingsView() {
       <div class="field">${tr('<span>新しいタスクで最初から選んでおくスキル</span>')}<div id="sSkill" class="skill-slot"></div>
         <small>${tr('「＋ 新しいタスク」（自然言語・Issue のどちらでも）を開いたときに、このスキルが選ばれた状態になります（その場で外したり変えたりできます）。')}</small></div>
       <label class="check"><input type="checkbox" id="sCiAutoFix" ${s.ciAutoFix !== false ? 'checked' : ''} /> ${I18n.forHost(tr('PR の CI が失敗したら、エージェントに直してもらって push する（続けて 3 回まで）'), s.codeHost)}</label>
+      <div class="field flaky-field"><span>${tr('不安定なテスト')}</span><div id="sFlaky" class="flaky-panel"><small class="muted">${tr('読み込んでいます…')}</small></div>
+        <small class="muted">${I18n.forHost(tr('CI の自動修正やマージキューで落ちたチェック・テストを記録し、このタスクと関係なく落ちたり通ったりするもの（同じコミットで落ちたあとに通った、または 2 つ以上のタスクで落ちてコードを変えずに通った。直近 30 日）を「不安定」とします。不安定なテストだけが落ちたときは、エージェントに直させる前・キューから外す前に 1 回だけ自動でやり直します（PR の CI は、自動で直す設定のときだけ）。'), s.codeHost)}</small></div>
       <label class="check"><input type="checkbox" id="sReviewAutoFix" ${s.reviewAutoFix === true ? 'checked' : ''} /> ${I18n.forHost(tr('PR にレビューコメントが付いたら、エージェントに直してもらって push し、コメントに返信して解決する（続けて 3 回まで）'), s.codeHost)}</label>
       <small class="muted s-note">${I18n.forHost(tr('切っていても、カードの「直してもらう」から頼めます。取り込むのは、解決していない行コメント・レビューの本文・会話欄のコメント（bot のものも含む）です。'), s.codeHost)}</small>
       <label class="check"><input type="checkbox" id="sSpecCheck" ${s.specCheck !== false ? 'checked' : ''} /> ${tr('新しいタスクの内容が詰まっていなければ、開発を始める前にエージェントと対話して仕様を詰める')}</label>
       <small class="muted s-note">${tr('仕様を詰めるときに、分けたほうがよい大きなタスクなら、エージェントがサブタスクに分けることを提案します（「サブタスクでやる」と答えたら分けます）。開始前のタスクには、進捗タブから手動でサブタスクを足せます（足したあとは「サブタスク」タブで見られます）。')}</small>
+      <label class="check"><input type="checkbox" id="sLearnNotes" ${s.learnNotes !== false ? 'checked' : ''} /> ${tr('タスクが完了・差し戻されたときに、このリポジトリでのはまりどころをエージェントに書き残してもらう')}</label>
+      <small class="muted s-note">${tr('提案はタスクのチャットの最後に出ます。承認したものだけを .worktree-kanban/notes.md に足し、次からのタスクの最初の指示に添えて渡します（コミットすると、チームで同じメモを使えます）。提案を書いてもらう分だけ、少しトークンを使います。')}</small>
       <label class="check"><input type="checkbox" id="sRequireTodos" ${s.requireTodos === true ? 'checked' : ''} /> ${tr('エージェントに、作業を始めるときに必ず TODO リストを作ってもらう')}</label>
       <small class="muted s-note">${tr('オンにすると、小さな作業や追加指示でも TODO リストを作ってもらい、カードと進捗タブの「レビュー待ちまでの見込み」を TODO の完了数から出します。TODO を作る分だけ、少し時間とトークンが増えます。オフのときは、TODO を作るかはエージェントに任せます（作らないときは、エージェントが報告する進み具合から見込みを出します）。TODO のツールがないエージェントは、オンでも進み具合の報告になります。')}</small>
-      <label class="field">${tr('<span>サブタスクが終わったら（既定。タスクごとに開始前に変えられます）</span>')}<select id="sSubtaskMerge"><option value="auto"${s.subtaskMerge !== 'review' ? ' selected' : ''}>${tr('自動で親のブランチにマージする')}</option><option value="review"${s.subtaskMerge === 'review' ? ' selected' : ''}>${tr('確かめてからマージする')}</option></select></label>`,
+      <label class="field">${tr('<span>サブタスクが終わったら（既定。タスクごとに開始前に変えられます）</span>')}<select id="sSubtaskMerge"><option value="auto"${s.subtaskMerge !== 'review' ? ' selected' : ''}>${tr('自動で親のブランチにマージする')}</option><option value="review"${s.subtaskMerge === 'review' ? ' selected' : ''}>${tr('確かめてからマージする')}</option></select></label>
+      <label class="field"><span>${esc(tr('タスクの金額の上限（USD）'))}</span><input id="sBudgetUsd" type="number" min="0" step="0.5" value="${esc(Budget.cleanUsd(s.budgetUsd) || '')}" placeholder="${esc(tr('上限なし'))}" />
+        <small>${esc(tr('このプロジェクトのタスクの金額がこれに届いたら、エージェントを止めて確認します（Pipeline の次の工程や CI の自動修正も始めません）。空欄なら上限なし。タスクごとに、進捗タブの「予算」から変えられます。'))}</small></label>
+      <label class="field"><span>${esc(tr('タスクの時間の目安（分）'))}</span><input id="sBudgetMinutes" type="number" min="0" step="1" value="${esc(Budget.cleanMinutes(s.budgetMinutes) || '')}" placeholder="${esc(tr('目安なし'))}" />
+        <small>${esc(tr('このプロジェクトのタスクが動いた時間の合計がこれを超えたら、通知で知らせます（止めません）。空欄なら知らせません。'))}</small></label>`,
     columns: `<div id="sColumnsBox" class="bc-box"></div>`,
     share: `<small class="muted s-note">${tr('このプロジェクトの設定（スクリプト・ポート・ブランチ・Pipeline・カスタムエージェントなど）を、リポジトリの <code>.worktree-kanban/settings.json</code> に書いてコミットすると、チームのほかの人の PC でも同じ設定になります。ファイルにある項目はファイルの値を使い、この PC で変えた項目だけは、この PC の値（上書き）を使います。')}</small>
       <div id="sShared" class="shared-panel">${tr('リポジトリのファイルを確かめています…')}</div>
@@ -6265,6 +6708,7 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
   $('sIssueSync').onchange = drawIssueProvider;
   drawIssueProvider();
   drawShared();
+  drawFlaky();
   $('sSharedSave').onclick = async () => {
     const st = await run(() => api.saveShared());
     if (!st) return;
@@ -6287,6 +6731,18 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
       return;
     }
     location.reload();
+  };
+  // 画面の比較: ON のときだけ詳しい欄を出す。パスワードは有無だけを読む（中身は画面に来ない）
+  $('sVisualCompare').onchange = () => ($('sVcBox').hidden = !$('sVisualCompare').checked);
+  const drawVcLogin = (st) => {
+    if (!$('sVcPwState')) return;
+    $('sVcPwState').textContent = !st ? '' : st.hasPassword ? tr('パスワードは保存済みです（変えるときだけ入れてください）') : st.available ? tr('パスワードはまだ保存していません') : tr('このマシンでは OS の安全な保存先を使えないので、パスワードを保存できません（平文では保存しません）');
+    $('sVcPwClear').hidden = !(st && st.hasPassword);
+  };
+  if (api.visualCompareLogin) api.visualCompareLogin().then(drawVcLogin).catch(() => drawVcLogin(null));
+  $('sVcPwClear').onclick = async () => {
+    const st = await run(() => api.visualCompareSetPassword(''), tr('パスワードを消しました'));
+    if (st) drawVcLogin(st);
   };
   $('sCancel').onclick = () => {
     renderSettingsView();
@@ -6332,6 +6788,17 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らないので、変えていなければエラーにしない）
         ...(String($('sPortStart').value) !== String(s.portStart || 20000) ? { portStart: $('sPortStart').value } : {}),
         ...(String($('sPortCount').value) !== String(s.portCount || 10) ? { portCount: $('sPortCount').value } : {}),
+        ...($('sVisualCompare').checked !== (s.visualCompare === true) ? { visualCompare: $('sVisualCompare').checked } : {}),
+        ...Object.fromEntries(
+          [
+            ['visualComparePages', 'sVcPages', '/'],
+            ['visualCompareLoginPath', 'sVcLoginPath', ''],
+            ['visualCompareUsername', 'sVcUser', ''],
+          ]
+            .map(([k, id, def]) => [k, $(id).value.trim(), String(s[k] || def).trim()])
+            .filter(([, v, old]) => v !== old)
+            .map(([k, v]) => [k, v]),
+        ),
         permissionMode: $('sMode').value,
         allowedTools: $('sAllowed').value,
         maxParallel: $('sMax').value,
@@ -6363,17 +6830,27 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         ...($('sIssueComments').checked !== (s.issueComments !== false) ? { issueComments: $('sIssueComments').checked } : {}),
         issueStatusSync: $('sIssueSync').checked,
         suggestSkillsOnDone: $('sSuggestSkills').checked,
+        // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
+        ...($('sPromptLint').checked !== (s.promptLint !== false) ? { promptLint: $('sPromptLint').checked } : {}),
         deleteSessionsOnMerge: $('sDeleteSessions').checked,
         specCheck: $('sSpecCheck').checked,
+        // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
+        ...($('sLearnNotes').checked !== (s.learnNotes !== false) ? { learnNotes: $('sLearnNotes').checked } : {}),
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
         ...($('sRequireTodos').checked !== (s.requireTodos === true) ? { requireTodos: $('sRequireTodos').checked } : {}),
         ciAutoFix: $('sCiAutoFix').checked,
         reviewAutoFix: $('sReviewAutoFix').checked,
         subtaskMerge: $('sSubtaskMerge').value,
+        // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
+        ...(Budget.cleanUsd($('sBudgetUsd').value) !== Budget.cleanUsd(s.budgetUsd) ? { budgetUsd: Budget.cleanUsd($('sBudgetUsd').value) } : {}),
+        ...(Budget.cleanMinutes($('sBudgetMinutes').value) !== Budget.cleanMinutes(s.budgetMinutes) ? { budgetMinutes: Budget.cleanMinutes($('sBudgetMinutes').value) } : {}),
         statusFieldName: $('sStatusField').value.trim(),
         statusMapping: { inProgress: $('sMapProgress').value.trim(), inReview: $('sMapReview').value.trim(), done: $('sMapDone').value.trim() },
       }),
     );
+    // 画面の比較のパスワードは、入れたときだけ別に保存する（設定のファイルには入れない）
+    const vcPw = $('sVcPassword') ? $('sVcPassword').value : '';
+    if (r && vcPw) await run(() => api.visualCompareSetPassword(vcPw));
     if (r) {
       // 画面に残るので、保存した値（サーバー側で整えた値も含む）で描き直す。ボードの更新を待たずに反映する
       Object.assign(state.board.settings, r);
@@ -6406,6 +6883,7 @@ function sharedKeyLabel(k) {
     allowedTools: tr('許可しておくツール'),
     defaultSkill: tr('最初から選んでおくスキル'),
     specCheck: tr('仕様の確認'),
+    learnNotes: tr('学んだことのメモ'),
     requireTodos: tr('TODO リストを必ず作る'),
     ciAutoFix: tr('CI の失敗の自動修正'),
     reviewAutoFix: tr('レビューコメントの自動修正'),
@@ -6423,6 +6901,12 @@ function sharedKeyLabel(k) {
     runScript: tr('実行スクリプト'),
     portStart: tr('タスクのポートを探し始める番号'),
     portCount: tr('1つのタスクに割り当てるポートの数'),
+    visualCompare: tr('画面の比較'),
+    visualComparePages: tr('画面の比較で撮るページ'),
+    visualCompareLoginPath: tr('画面の比較のログインのページ'),
+    visualCompareUsername: tr('画面の比較のアカウント'),
+    budgetUsd: tr('タスクの金額の上限（USD）'),
+    budgetMinutes: tr('タスクの時間の目安（分）'),
   };
   return labels[k] || k;
 }
@@ -6457,6 +6941,7 @@ const SHARED_FIELD_IDS = {
   allowedTools: 'sAllowed',
   defaultSkill: 'sSkill',
   specCheck: 'sSpecCheck',
+  learnNotes: 'sLearnNotes',
   requireTodos: 'sRequireTodos',
   ciAutoFix: 'sCiAutoFix',
   reviewAutoFix: 'sReviewAutoFix',
@@ -6471,6 +6956,12 @@ const SHARED_FIELD_IDS = {
   runScript: 'sRunScript',
   portStart: 'sPortStart',
   portCount: 'sPortCount',
+  visualCompare: 'sVisualCompare',
+  visualComparePages: 'sVcPages',
+  visualCompareLoginPath: 'sVcLoginPath',
+  visualCompareUsername: 'sVcUser',
+  budgetUsd: 'sBudgetUsd',
+  budgetMinutes: 'sBudgetMinutes',
 };
 
 // 項目の印の HTML。shared: ファイルの値を使っている / override: この PC の値で上書きしている
@@ -6505,6 +6996,34 @@ function decorateSharedFields(st) {
     else if (field.classList.contains('check')) field.append(mark);
     else field.prepend(mark);
   }
+}
+
+// 設定の「不安定なテスト」の欄を描く（list を省くと読み直す）
+async function drawFlaky(list) {
+  const box = $('sFlaky');
+  if (!box) return;
+  if (!list) {
+    try {
+      list = await api.flakyChecks();
+    } catch (err) {
+      // 古い版のホストには無い
+      box.innerHTML = `<small class="muted">${esc(err.message || String(err))}</small>`;
+      return;
+    }
+    if (!$('sFlaky')) return;
+  }
+  if (!list.length) {
+    box.innerHTML = `<small class="muted">${tr('不安定なテストは見つかっていません')}</small>`;
+    return;
+  }
+  const why = (x) => [x.sameCommit ? tr('同じコミットで落ちたあとに通った') : '', x.acrossTasks ? tr('{n} 個のタスクで落ちた', { n: x.tasks }) : ''].filter(Boolean).join(' / ');
+  box.innerHTML = `<ul class="flaky-list">${list
+    .map((x) => `<li><span class="flaky-name"><code>${esc(x.name)}</code> <small class="muted">${esc(why(x))}</small></span><button class="btn small ghost" type="button" data-flaky-dismiss="${esc(x.name)}" title="${tr('今までの記録を数えずに、一覧から外します（また落ちたり通ったりしたら、もう一度出します）')}">${tr('一覧から外す')}</button></li>`)
+    .join('')}</ul>`;
+  box.querySelectorAll('[data-flaky-dismiss]').forEach((b) => (b.onclick = async () => {
+    const next = await run(() => api.dismissFlakyCheck(b.dataset.flakyDismiss));
+    if (next) drawFlaky(next);
+  }));
 }
 
 // 設定の「チームで共有」の欄を描く（st を省くと読み直す）
@@ -7306,9 +7825,12 @@ api.onBoard((board) => {
       state.wtStatus = `${c.id}:${c.status}:${c.worktreePath || ''}`;
       if (state.tab === 'progress' || state.tab === 'subtasks') scheduleProgress();
       if (state.tab === 'diff') drawDiffCommentBar(c); // 「送る」を押せるかは、タスクの状態で変わる
+      // 説明ツアーができた・失敗したら描き直す（差分は読み直さない）
+      if (state.tab === 'diff' && diffUi.cardId === c.id && diffUi.redraw && diffUi.tourSig !== diffTourSig(c)) diffUi.redraw();
       // 開始して worktree ができたら、案内の代わりにターミナルを出す（出しているターミナルは作り直さない）
       if (state.tab === 'terminal') renderDetailBody();
       if (state.tab === 'browser') BrowserView.update(c); // 選んだ部品を送れるかは、タスクの状態で変わる
+      if (state.tab === 'compare') CompareView.update(c); // 撮り終わった・失敗したら描き直す
       if (state.tab === 'btw') {
         const list = $('btwList');
         if (list) list.innerHTML = btwListHtml(c);
