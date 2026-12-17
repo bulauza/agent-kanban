@@ -1,6 +1,6 @@
 {
   "name": "worktree-kanban",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Kanban desktop app for Mac, Windows, and Linux that runs AI coding agents (Claude Code / Codex CLI / Antigravity CLI / Gemini CLI / Cursor CLI / OpenCode / Copilot CLI / Amp / Pi / Droid) in parallel, one git worktree per task. Chain them into flowchart Pipelines, restore an earlier checkpoint, and remotely operate Mac and Windows from each other",
   "main": "main.js",
   "license": "FSL-1.1-ALv2",

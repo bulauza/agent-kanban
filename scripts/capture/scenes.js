@@ -1,4 +1,6 @@
 // 1枚ずつの画面の作り方。ファイル名（docs/images/<言語>/<name>.png）ごとに1つ
+const Inbox = require('../../src/inbox');
+
 module.exports = function scenesFor(ctx) {
   const { page, fx, show, settle } = ctx;
   const { cards: c, adminCards, paths } = fx;
@@ -102,6 +104,8 @@ module.exports = function scenesFor(ctx) {
     'new-task': async () => {
       await show({ cards: list(), settings: { defaultSkill: 'test-writer' } });
       await fillNewTask();
+      // 会話の欄は「詳しい設定」の中にある
+      await page.evaluate(() => { $('nMore').open = true; });
       await page.selectOption('#nSession', 's-stock');
     },
     'skill-picker': async () => {
@@ -126,5 +130,37 @@ module.exports = function scenesFor(ctx) {
       await page.evaluate(() => { $('modalBox').scrollTop = 0; });
     },
     'rc-client': () => rcBoard({ enter: conflictCard }),
+    // 0.3.0 で増えた画面
+    inbox: async () => {
+      // 全部のリポジトリの承認・質問を集める（同じ種類の npm test は1つにまとまる）
+      const now = Date.now();
+      const all = [...list(), ...adminCards].map((x, i) => ({
+        ...x,
+        permissions: (x.permissions || []).map((r) => ({ ...r, id: `${x.id}-${r.id}`, at: now - (40 - i) * 60000 })),
+        questions: (x.questions || []).map((r) => ({ ...r, id: `${x.id}-${r.id}`, at: now - (30 - i) * 60000 })),
+      }));
+      await show({ cards: list(), inbox: Inbox.collect(all) });
+      await page.evaluate(() => setView('inbox'));
+      await settle();
+    },
+    timeline: async () => {
+      // 状態が変わった時刻の記録（時間は今からの「時間」。p は run / queue / approval / review / done）
+      const now = Date.now();
+      const h = (x) => now - x * 3600000;
+      const steps = (...a) => a.map(([p, x]) => ({ p, at: h(x) }));
+      const tl = {
+        speed: steps(['run', 20], ['approval', 18.6], ['run', 17.9], ['review', 16.5], ['done', 13]),
+        enter: steps(['queue', 15], ['run', 14.2], ['review', 12], ['run', 9.5], ['review', 8.2]),
+        readme: steps(['run', 11], ['approval', 10.2], ['run', 6], ['approval', 4.5]),
+        limit: steps(['run', 7], ['review', 5.4], ['run', 3], ['approval', 0.4]),
+        dark: steps(['queue', 6], ['run', 5], ['approval', 3.6], ['run', 2.2], ['approval', 0.3]),
+        csv: steps(['run', 2.6], ['approval', 1.8], ['run', 1.2]),
+      };
+      const agents = { enter: 'codex', limit: 'codex', csv: 'cursor' };
+      const cards = list().map((x) => (tl[x.id] ? { ...x, timeline: tl[x.id], agent: agents[x.id] || x.agent, startedAt: tl[x.id][0].at } : x));
+      await show({ cards });
+      await page.evaluate(() => setView('timeline'));
+      await settle();
+    },
   };
 };

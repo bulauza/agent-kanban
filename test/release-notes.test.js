@@ -50,3 +50,30 @@ test('変更がなくても空にしない', () => {
   const md = buildNotes({ version: '0.1.0', prevTag: null, repo: null, commits: [] });
   assert.match(md, /はじめてのリリースです。\n\n- 細かな調整\n$/);
 });
+
+test('手で書いたまとめがあれば、コミットの一覧の代わりに使う', () => {
+  const md = buildNotes({
+    version: '0.3.0',
+    prevTag: 'v0.2.25',
+    repo: 'o/r',
+    commits: [{ subject: 'agent: 入力欄の高さを直す', files: ['renderer/styles.css'] }],
+    assets: ['dist/worktree-kanban-0.3.0-mac-arm64.dmg'],
+    summary: '## 大きな変更\n\n- 見た目を作り直しました\n\n',
+  });
+  assert.match(md, /^## 大きな変更\n\n- 見た目を作り直しました\n\n## 📦 ダウンロード/);
+  assert.ok(!md.includes('入力欄の高さを直す'));
+  assert.match(md, /\*\*Full Changelog\*\*: https:\/\/github\.com\/o\/r\/compare\/v0\.2\.25\.\.\.v0\.3\.0\n$/);
+});
+
+test('まとめのファイルは docs/releases/v<版>.md から読み、なければ null', () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const { readSummary } = require('../scripts/release-notes');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wk-notes-'));
+  assert.strictEqual(readSummary(root, '0.3.0'), null);
+  fs.mkdirSync(path.join(root, 'docs', 'releases'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'docs', 'releases', 'v0.3.0.md'), 'まとめ');
+  assert.strictEqual(readSummary(root, '0.3.0'), 'まとめ');
+  fs.rmSync(root, { recursive: true, force: true });
+});

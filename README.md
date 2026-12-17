@@ -29,11 +29,24 @@ A desktop app (Electron, Mac / Windows / Linux) that runs AI coding-agent CLIs (
 
 ![Board: Todo, Running, Review, and Done columns. Cards in Running show question, waiting-for-approval, and working states](docs/images/en/board.png)
 
+## What's new in 0.3.0
+
+0.3.0 is a large update. The app has a new look, and many new features cut the time agents spend waiting on people and the time spent on review. See the [release notes](https://github.com/kazuya83/worktree-kanban/releases/tag/v0.3.0) and the [CHANGELOG](CHANGELOG.md#030) for the full list.
+
+- **New look and feel** — a navy-to-purple palette in dark and light themes, cards that lift, glide and bounce, and celebrations when a task is done or merged (you can tone them down or turn them off).
+- **Everything that needs you, in one place** — the "Approvals & questions" screen, "While you were away", search across everything (⌘K / Ctrl+K), a timeline of where tasks waited on people, and "Later" for tasks you want to set aside.
+- **Faster review** — risk markers on the diff, a guided tour of the changes, questions about a line of the diff, a done-criteria checklist, test results on the card, before/after screens, and the agent checking its own changes on screen.
+- **More control over how tasks run** — priorities and run order, reviewing a plan before implementation, picking the model per task, estimates and budgets, `@` / `#` references while writing instructions, and voice input.
+- **Fewer stuck merges** — a merge queue, catching up with the base branch, early warning when tasks touch the same files, and spotting flaky tests.
+- **The app learns your repository** — a repository map, "what was learned" notes, architecture decision records (ADR), and improvement proposals.
+- **Getting started** — on first launch, a welcome dialog checks your tools and walks you through a practice repository.
+
 ## Why Worktree Kanban?
 
 - **Agents in a flowchart** — describe a flow in plain language or draw it, and agents hand the work over step by step, following branches, loops, and parallel steps.
 - **Progress you can see at a glance** — each agent becomes a pixel-art robot that works right on its card. Editing, running commands, waiting for approval, and waiting for review all show as motion, and in the Progress tab the robot walks a road of TODO flags and jumps at the finish line.
 - **You stay in charge** — check the diff before you merge or open a PR. With Claude Code, Codex, and Cursor, you also approve actions on the card.
+- **Less waiting on people** — approvals and questions from every repository on one screen, handled with the keyboard, and a timeline that shows where tasks waited.
 - **One task, one worktree** — each task gets its own git worktree and branch, so tasks never collide with each other or with your working tree.
 - **Several repositories at once** — keep up to 3 repositories open as tabs; switching tabs does not stop anything.
 - **The CLIs you already use** — Claude Code, Codex CLI, Antigravity CLI, Gemini CLI, Cursor CLI, OpenCode, Copilot CLI, Amp, Pi, and Droid, with the sign-in and settings you have today.
@@ -74,6 +87,18 @@ Each agent gets a pixel-art robot that acts out what it is doing right now. You 
 - **How long until review**: a running task shows its progress and the estimated time left, such as "60% · about 8 min left", next to the bar on the card and in the Progress tab. Progress comes from the agent's TODOs when it has them, and otherwise from `[[PROGRESS:number]]` that the agent writes in its replies (the app adds this rule to the instructions). Turn on "Have the agent always make a TODO list when it starts working" in the Task settings (per project, off by default) to have the agent make TODOs even for small work and follow-up instructions. The time left is worked out from the time taken so far and the progress. For a parent task with subtasks and for Pipelines, the estimate covers the whole task: the finished subtasks or steps plus the ones running now. When you send a follow-up instruction to a task waiting for review, the progress and time left count only the follow-up work until the task is back in review (TODOs left over from the earlier run are not used)
 - Each agent (Claude Code, Codex, Gemini, and so on) has its own robot color, and custom agents use the color you set
 - When "Reduce motion" is turned on in your OS, the robot is drawn as a still picture
+
+### Approvals and questions in one place
+
+The "Approvals & questions" button at the top lists every approval request, agent question, and spec question from tasks in all repositories, oldest first. Work through them with the keyboard (J / K to move, Y to allow or answer, N to deny, 1–9 to pick an option). Similar approvals, such as the same kind of command, are grouped so you can allow them together.
+
+![Approvals & questions: two similar "npm test" approvals from different repositories grouped into one entry, and a question from an agent](docs/images/en/inbox.png)
+
+### Timeline
+
+The "Timeline" screen in the menu lays tasks out on a time axis (24 hours, 3 days, or 7 days) and shows how long they were running, queued, waiting for approval or answers, and waiting for review, with the longest waits on people at the top.
+
+![Timeline: bars per task for running, waiting for approval, and waiting for review, with a summary of time spent waiting on people](docs/images/en/timeline.png)
 
 ### Operate from another PC (RC)
 

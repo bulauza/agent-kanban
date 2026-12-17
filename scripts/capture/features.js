@@ -184,12 +184,14 @@ function features(ctx) {
       await open('limit');
       await settle(400);
       await page.evaluate(() => { $('detailBody').scrollTop = 1e6; });
+      // 質問の欄が描き終わるのを待つ（遅いと見えないまま矢印を動かして止まる）
+      await page.waitForSelector('#detailBody .qform .q-opt', { state: 'visible' });
       await snap(1.8);
-      await moveTo('.qform .q-opt:nth-of-type(2)');
+      await moveTo('#detailBody .qform .q-opt:nth-of-type(2)');
       await page.evaluate(() => document.querySelectorAll('.qform .q-opt input[type=radio]')[1]?.click());
       await settle();
       await snap(1.0);
-      await moveTo('.qform [data-qact=submit]');
+      await moveTo('#detailBody .qform [data-qact=submit]');
       await snap(0.5);
       await show({ cards: list({ limit: { ...c.limit, questions: [], lastMessage: 'Edit src/api/orders.js' } }) });
       await settle();
@@ -378,6 +380,10 @@ function features(ctx) {
       await page.click('.skill-card[data-skill=test-writer]');
       await settle();
       await snap(0.5);
+      await moveTo('#nMore summary', { n: 3 });
+      await page.evaluate(() => { $('nMore').open = true; });
+      await settle();
+      await snap(0.4);
       await page.selectOption('#nSession', 's-stock');
       await moveTo('#nSession', { n: 4 });
       await snap(1.4);

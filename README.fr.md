@@ -29,11 +29,24 @@ Application de bureau (Electron, Mac / Windows / Linux) qui lance en parallèle 
 
 ![Tableau : colonnes À faire, En cours, Revue et Terminé. Les cartes en cours affichent une question, une attente d'approbation ou un travail en cours](docs/images/fr/board.png)
 
+## Nouveautés de la 0.3.0
+
+La 0.3.0 est une mise à jour majeure. L'application a un nouveau look, et de nombreuses fonctions réduisent le temps pendant lequel les agents attendent les personnes ainsi que le temps de revue. La liste complète est dans les [notes de version](https://github.com/kazuya83/worktree-kanban/releases/tag/v0.3.0) et le [CHANGELOG](CHANGELOG.md#030).
+
+- **Nouveau look** — une palette du bleu marine au violet en thème sombre et clair, des cartes qui se soulèvent, glissent et rebondissent, et des célébrations quand une tâche est terminée ou fusionnée (atténuables ou désactivables).
+- **Tout ce qui vous attend, au même endroit** — l'écran « Approbations et questions », « Pendant votre absence », la recherche dans tout (⌘K / Ctrl+K), une chronologie des attentes de personnes, et « Plus tard » pour mettre des tâches de côté.
+- **Revue plus rapide** — marqueurs de risque sur le diff, visite guidée des changements, questions sur une ligne du diff, liste de critères de fin, résultats de tests sur la carte, écrans avant/après, et l'agent qui vérifie lui-même ses changements à l'écran.
+- **Plus de contrôle sur l'exécution** — priorités et ordre d'exécution, revue d'un plan avant l'implémentation, choix du modèle par tâche, estimations et budgets, références `@` / `#` en écrivant les instructions, et saisie vocale.
+- **Moins de fusions bloquées** — file de fusion, rattrapage de la branche de base, alerte précoce quand des tâches touchent les mêmes fichiers, et repérage des tests instables.
+- **L'application apprend votre dépôt** — carte du dépôt, notes « ce qui a été appris », enregistrements de décisions d'architecture (ADR) et propositions d'amélioration.
+- **Prise en main** — au premier lancement, une fenêtre d'accueil vérifie vos outils et vous guide avec un dépôt d'entraînement.
+
 ## Pourquoi Worktree Kanban ?
 
 - **Des agents en organigramme** — décrivez un flux en langage naturel ou dessinez-le, et les agents se passent le travail étape par étape, en suivant branches, boucles et étapes parallèles.
 - **L'avancement d'un coup d'œil** — chaque agent devient un robot en pixel art qui travaille directement sur sa carte. Modification, exécution de commandes, attente d'approbation ou de revue : tout se voit en mouvement, et dans l'onglet Progression le robot parcourt une route de drapeaux TODO et saute à l'arrivée.
 - **Vous gardez la main** — vérifiez le diff avant de fusionner ou d'ouvrir une PR. Avec Claude Code, Codex et Cursor, vous approuvez aussi les actions sur la carte.
+- **Moins d'attente des personnes** — les approbations et questions de tous les dépôts sur un seul écran, traitées au clavier, et une chronologie qui montre où les tâches ont attendu.
 - **Une tâche, un worktree** — chaque tâche a son propre worktree git et sa branche : elles n'entrent en conflit ni entre elles ni avec votre arbre de travail.
 - **Plusieurs dépôts à la fois** — ouvrez jusqu'à 3 dépôts en onglets ; changer d'onglet n'arrête rien.
 - **Les CLI que vous utilisez déjà** — Claude Code, Codex CLI, Antigravity CLI, Gemini CLI, Cursor CLI, OpenCode, Copilot CLI, Amp, Pi et Droid, avec votre connexion et vos réglages actuels.
@@ -74,6 +87,18 @@ Chaque agent a son robot en pixel art, qui mime ce qu'il est en train de faire. 
 - **Combien de temps avant la revue** : une tâche en cours affiche son avancement et le temps restant estimé, par exemple « 60 % · environ 8 min restantes », à côté de la barre de la carte et dans l'onglet Progression. L'avancement vient des TODO de l'agent s'il en a, sinon de `[[PROGRESS:nombre]]` que l'agent écrit dans ses réponses (l'application ajoute cette règle aux instructions). Activez « Demander à l'agent de toujours créer une liste de TODO en commençant le travail » dans les réglages Tâche (par projet, désactivé par défaut) pour qu'il crée des TODO même pour un petit travail ou une instruction supplémentaire. Le temps restant est calculé à partir du temps écoulé et de l'avancement. Pour une tâche parente avec des sous-tâches et pour les Pipelines, l'estimation couvre toute la tâche : les sous-tâches ou étapes terminées plus celles en cours. Si vous envoyez une instruction supplémentaire à une tâche en revue, l'avancement et le temps restant ne comptent que le travail de cette instruction jusqu'au retour en revue (les TODO terminés de l'exécution précédente ne sont pas utilisés)
 - Chaque agent (Claude Code, Codex, Gemini, etc.) a sa propre couleur de robot, et les agents personnalisés prennent la couleur que vous choisissez
 - Si « Réduire les animations » est activé dans votre système, le robot est affiché en image fixe
+
+### Approbations et questions au même endroit
+
+Le bouton « Approbations et questions » en haut liste toutes les demandes d'approbation, questions des agents et questions de spécification des tâches de tous les dépôts, de la plus ancienne à la plus récente. Traitez-les au clavier (J / K pour se déplacer, Y pour autoriser ou répondre, N pour refuser, 1–9 pour choisir une option). Les approbations similaires, comme le même type de commande, sont regroupées pour être autorisées ensemble.
+
+![Approbations et questions : deux approbations similaires « npm test » de dépôts différents regroupées en une entrée, et une question d'un agent](docs/images/fr/inbox.png)
+
+### Chronologie
+
+L'écran « Chronologie » du menu place les tâches sur un axe du temps (24 heures, 3 jours ou 7 jours) et montre combien de temps elles ont tourné, attendu dans la file, attendu une approbation ou une réponse, et attendu la revue, avec les plus longues attentes de personnes en haut.
+
+![Chronologie : barres par tâche pour l'exécution, l'attente d'approbation et l'attente de revue, avec un résumé du temps d'attente des personnes](docs/images/fr/timeline.png)
 
 ### Piloter depuis un autre PC (RC)
 

@@ -29,11 +29,24 @@ Aplicación de escritorio (Electron, Mac / Windows / Linux) que ejecuta en paral
 
 ![Tablero: columnas Por hacer, En ejecución, Revisión y Hecho. Las tarjetas en ejecución muestran pregunta, espera de aprobación y en curso](docs/images/es/board.png)
 
+## Novedades de 0.3.0
+
+0.3.0 es una actualización grande. La aplicación tiene un aspecto nuevo y muchas funciones nuevas que reducen el tiempo que los agentes esperan a las personas y el tiempo de revisión. Consulta las [notas de la versión](https://github.com/kazuya83/worktree-kanban/releases/tag/v0.3.0) y el [CHANGELOG](CHANGELOG.md#030) para ver la lista completa.
+
+- **Nuevo aspecto** — una paleta de azul marino a morado en los temas oscuro y claro, tarjetas que se levantan, se deslizan y rebotan, y celebraciones al terminar o fusionar una tarea (se pueden suavizar o desactivar).
+- **Todo lo que te necesita, en un solo lugar** — la pantalla "Aprobaciones y preguntas", "Mientras no estabas", búsqueda en todo (⌘K / Ctrl+K), una cronología de dónde las tareas esperaron a personas y "Más tarde" para apartar tareas.
+- **Revisión más rápida** — marcas de riesgo en el diff, un recorrido guiado por los cambios, preguntas sobre una línea del diff, una lista de criterios de finalización, resultados de pruebas en la tarjeta, pantallas de antes y después, y el agente comprobando sus propios cambios en pantalla.
+- **Más control sobre cómo se ejecutan las tareas** — prioridades y orden de ejecución, revisar un plan antes de implementar, elegir el modelo por tarea, estimaciones y presupuestos, referencias `@` / `#` al escribir instrucciones y entrada por voz.
+- **Menos fusiones atascadas** — una cola de fusión, ponerse al día con la rama base, aviso temprano cuando varias tareas tocan los mismos archivos y detección de pruebas inestables.
+- **La aplicación aprende tu repositorio** — un mapa del repositorio, notas de "lo aprendido", registros de decisiones de arquitectura (ADR) y propuestas de mejora.
+- **Primeros pasos** — en el primer inicio, un diálogo de bienvenida comprueba tus herramientas y te guía con un repositorio de práctica.
+
 ## ¿Por qué Worktree Kanban?
 
 - **Agentes en un diagrama de flujo** — describe un flujo en lenguaje natural o dibújalo, y los agentes se pasan el trabajo paso a paso, siguiendo ramas, bucles y pasos en paralelo.
 - **El progreso, de un vistazo** — cada agente se convierte en un robot de pixel art que trabaja sobre su tarjeta. Editar, ejecutar comandos, esperar aprobación o esperar revisión se ve como movimiento, y en la pestaña Progreso el robot recorre un camino de banderas TODO y salta en la meta.
 - **Tú decides** — revisa el diff antes de fusionar o abrir un PR. Con Claude Code, Codex y Cursor, también apruebas las acciones en la tarjeta.
+- **Menos esperas por personas** — las aprobaciones y preguntas de todos los repositorios en una sola pantalla, con atajos de teclado, y una cronología que muestra dónde esperaron las tareas.
 - **Una tarea, un worktree** — cada tarea tiene su propio worktree de git y su rama, así que no chocan entre sí ni con tu árbol de trabajo.
 - **Varios repositorios a la vez** — abre hasta 3 repositorios en pestañas; cambiar de pestaña no detiene nada.
 - **Las CLI que ya usas** — Claude Code, Codex CLI, Antigravity CLI, Gemini CLI, Cursor CLI, OpenCode, Copilot CLI, Amp, Pi y Droid, con tu sesión y tu configuración actuales.
@@ -74,6 +87,18 @@ Cada agente tiene un robot de pixel art que representa lo que está haciendo en 
 - **Cuánto falta para la revisión**: una tarea en curso muestra su avance y el tiempo restante estimado, por ejemplo «60% · quedan unos 8 min», junto a la barra de la tarjeta y en la pestaña Progreso. El avance sale de los TODO del agente si los tiene y, si no, de `[[PROGRESS:número]]`, que el agente escribe en sus respuestas (la app añade esta regla a las instrucciones). Si activas «Pedir al agente que siempre cree una lista de TODO al empezar a trabajar» en los ajustes de Tarea (por proyecto, desactivado por defecto), el agente crea TODO incluso para trabajos pequeños e instrucciones adicionales. El tiempo restante se calcula a partir del tiempo transcurrido y del avance. En una tarea principal con subtareas y en los Pipelines, la estimación abarca toda la tarea: las subtareas o pasos terminados más los que están en marcha. Si envías una instrucción adicional a una tarea en revisión, el avance y el tiempo restante cuentan solo el trabajo de esa instrucción hasta que la tarea vuelve a revisión (no se usan los TODO terminados de la ejecución anterior)
 - Cada agente (Claude Code, Codex, Gemini, etc.) tiene su propio color de robot, y los agentes personalizados usan el color que elijas
 - Si activas «Reducir movimiento» en el sistema, el robot se dibuja como una imagen fija
+
+### Aprobaciones y preguntas en un solo lugar
+
+El botón "Aprobaciones y preguntas" de la parte superior lista todas las solicitudes de aprobación, preguntas de los agentes y preguntas de especificación de las tareas de todos los repositorios, de la más antigua a la más reciente. Resuélvelas con el teclado (J / K para moverte, Y para permitir o responder, N para denegar, 1–9 para elegir una opción). Las aprobaciones parecidas, como el mismo tipo de comando, se agrupan para permitirlas juntas.
+
+![Aprobaciones y preguntas: dos aprobaciones parecidas de "npm test" de repositorios distintos agrupadas en una entrada, y una pregunta de un agente](docs/images/es/inbox.png)
+
+### Cronología
+
+La pantalla "Cronología" del menú coloca las tareas en un eje de tiempo (24 horas, 3 días o 7 días) y muestra cuánto tiempo estuvieron en ejecución, en cola, esperando una aprobación o respuesta, y esperando revisión, con las esperas más largas por personas arriba.
+
+![Cronología: barras por tarea de ejecución, espera de aprobación y espera de revisión, con un resumen del tiempo de espera por personas](docs/images/es/timeline.png)
 
 ### Operar desde otro PC (RC)
 
