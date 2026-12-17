@@ -204,6 +204,25 @@ test('ボタンから動かす・止める・二重に動かさない・未設�
   assert.ok(!('handle' in st.run));
 });
 
+test('スクリプトの出力からテスト結果を読み、直させたあとに動かし直す', posixOnly, async () => {
+  const ctx = setup({ runScript: 'echo x >> count\necho "FAILED t::a - boom"\necho "=== 1 failed, 2 passed in 0.1s ==="\nexit 1' });
+  const c = start(ctx);
+  await waitFor(() => c.status === 'review');
+  assert.throws(() => ctx.agents.fixTests(c.id), /落ちたテストはありません/);
+  await ctx.agents.startScriptNow(c.id, 'run');
+  await waitFor(() => c.testReport && c.testReport.script);
+  const r = c.testReport.script;
+  assert.deepStrictEqual([r.passed, r.failed, r.failedTests, r.newFailed], [2, 1, ['t::a'], []]);
+  assert.match(logText(c), /実行スクリプトのテスト: 通った 2 \/ 落ちた 1 \/ 新しく落ちた 0/);
+  assert.throws(() => ctx.agents.fixTests(c.id, { name: 'nope' }), /もう落ちていません/);
+  ctx.agents.fixTests(c.id, { name: 't::a' });
+  assert.match(logText(c), /直してほしいテスト:\n- t::a/);
+  await waitFor(() => /動かし直して確かめます/.test(logText(c)));
+  await waitFor(() => fs.readFileSync(path.join(c.worktreePath, 'count'), 'utf8') === 'x\nx\n');
+  await waitFor(() => !ctx.agents.scriptState(c.id).run.running);
+  assert.strictEqual(c.testFix.running, false);
+});
+
 test('手で動かしたセットアップが通ると、やり直しでは動かさない', posixOnly, async () => {
   const ctx = setup({ setupScript: 'test -f ok || exit 1\necho run >> count' });
   const c = start(ctx);

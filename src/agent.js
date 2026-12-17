@@ -32,6 +32,7 @@ const Checkpoints = require('./checkpoints');
 const { SCRIPT_KINDS, SCRIPT_SETTINGS, PORT_START, PORT_END, PORT_COUNT, portsFree, cleanScript, appendOutput, startScript } = require('./worktree-scripts');
 const { SHARED_REL } = require('./shared-settings');
 const WorktreeCleanup = require('./worktree-cleanup');
+const TestResults = require('./test-results');
 const I18n = require('../renderer/i18n');
 const BoardColumns = require('../renderer/board-columns');
 const AgentSprite = require('../renderer/agent-sprite');
@@ -3553,8 +3554,90 @@ class AgentManager extends EventEmitter {
     this.scriptRuns.set(c.id, run);
     return run.handle.done.then((r) => {
       Object.assign(run, r, { running: false, endedAt: Date.now() });
+      this.recordScriptTests(c, run, script);
       return run;
     });
+  }
+
+  // ---------- テスト結果（src/test-results.js） ----------
+
+  // セットアップ・実行スクリプトの出力からテストの結果を読み取り、カードに載せる（片付けは見ない）
+  recordScriptTests(c, run, script) {
+    if (run.kind === 'teardown' || !this.store.card(c.id)) return;
+    const report = c.testReport || {};
+    const next = TestResults.fromScript(report.script || null, run);
+    if (!next) return;
+    // 直させたあとに動かし直すときに、同じスクリプトを使う（自分で止めた・時間切れのものは、終わらないスクリプトなので動かし直さない）
+    next.rerun = !run.stopped && !run.timedOut && typeof run.code === 'number' ? { kind: run.kind, script } : null;
+    const same = TestResults.sameResult(report.script, next);
+    c.testReport = { ...report, script: next };
+    if (!same) {
+      const label = run.kind === 'setup' ? tr('セットアップスクリプト') : tr('実行スクリプト');
+      if (next.failed) this.log(c, 'error', tr('{label}のテスト: 通った {passed} / 落ちた {failed} / 新しく落ちた {fresh}', { label, passed: next.passed, failed: next.failed, fresh: next.newFailed.length }));
+      else this.log(c, 'system', tr('{label}のテスト: すべて通りました（{passed} 件）', { label, passed: next.passed }));
+      if (next.newFailed.length) this.notify(c, 'failed', tr('新しく落ちたテストがあります: {title}', { title: c.title }), next.newFailed.slice(0, 5).join(', '));
+    }
+    this.changed(c);
+  }
+
+  // PR の CI の結果を、テスト結果に載せる（チェックがすべて終わってから）
+  recordCiTests(c) {
+    const report = c.testReport || {};
+    const next = TestResults.fromChecks(report.ci || null, c.prChecks);
+    if (!next || TestResults.sameResult(report.ci, next)) return false;
+    c.testReport = { ...report, ci: next };
+    return true;
+  }
+
+  /**
+   * 落ちたテストを、ボタン1つでエージェントに直させる
+   * @param {string} id
+   * @param {{ source?: 'script'|'ci', name?: string }} [opts] name を省くと、その読み取り元で落ちたものをすべて
+   */
+  fixTests(id, { source = 'script', name = '' } = {}) {
+    const c = this.must(id);
+    const report = c.testReport || {};
+    if (source === 'ci') {
+      const ch = c.prChecks;
+      if (!c.prUrl || c.prState !== 'OPEN' || ch?.state !== 'FAILURE') throw new Error(tr('CI は失敗していません'));
+      if (!name) return this.fixCi(id);
+      const failed = ch.failed.filter((x) => x.name === name);
+      if (!failed.length) throw new Error(tr('そのテストはもう落ちていません'));
+      this.assertCanFixTests(c);
+      c.ciFix = { sha: ch.sha, attempts: (c.ciFix?.attempts || 0) + 1, running: true };
+      const prompt = buildCiFixPrompt(c, { ...ch, failed });
+      this.log(c, 'user', prompt);
+      this.enqueue(c, prompt);
+      return;
+    }
+    const r = report.script;
+    if (!r || !r.failed) throw new Error(tr('落ちたテストはありません'));
+    if (name && !(r.failedTests || []).includes(name)) throw new Error(tr('そのテストはもう落ちていません'));
+    this.assertCanFixTests(c);
+    const label = r.kind === 'setup' ? tr('セットアップスクリプト') : tr('実行スクリプト');
+    c.testFix = { running: true, names: name ? [name] : [], at: Date.now() };
+    const prompt = TestResults.buildFixPrompt(r, name ? [name] : [], label);
+    this.log(c, 'user', prompt);
+    this.enqueue(c, prompt);
+  }
+
+  assertCanFixTests(c) {
+    if (!c.worktreePath || !fs.existsSync(c.worktreePath)) throw new Error(tr('worktree がないので、アプリの中では直せません'));
+    if (!['review', 'failed'].includes(c.status)) throw new Error(tr('実行中は直し始められません'));
+    if (c.conflict) throw new Error(tr('コンフリクトを解消してから直してください'));
+    if (this.merging?.has(c.id)) throw new Error(tr('処理中です'));
+    this.assertNotInRelayJoin(c);
+  }
+
+  // 直させた実行が終わったら、同じスクリプトを動かし直して、結果を確かめる
+  async rerunTestsAfterFix(c) {
+    const rr = c.testReport?.script?.rerun;
+    if (!rr || !c.worktreePath || !fs.existsSync(c.worktreePath) || this.scriptRuns.get(c.id)?.running) return;
+    // 共有スクリプトを許可していないとき・中身が変わったときは、勝手に動かさない
+    if (this.scriptOf(c, rr.kind) !== rr.script || (this.store.isSharedScript(c.repoPath, rr.kind) && !this.store.isScriptApproved(c.repoPath, rr.kind, rr.script))) return;
+    this.log(c, 'system', tr('テストを直したので、スクリプトを動かし直して確かめます'));
+    this.changed(c);
+    await this.execScript(c, rr.kind, rr.script);
   }
 
   async stopRunningScript(id) {
@@ -4353,6 +4436,7 @@ class AgentManager extends EventEmitter {
       const keepFollow = !c.stopRequested && c.status !== 'failed';
       if (!keepFollow && c.ciFix?.running) c.ciFix.running = false;
       if (!keepFollow && c.reviewFix?.running) c.reviewFix.running = false;
+      if (!keepFollow && c.testFix?.running) c.testFix.running = false;
       // 会話の返事（またはエラー）が来たら、開いて読むまで「未読」にする（自分で止めたときは除く）
       if (isChat(c) && !c.stopRequested) c.unread = true;
       c.stopRequested = false;
@@ -4367,6 +4451,10 @@ class AgentManager extends EventEmitter {
       if (c.reviewFix?.running) {
         c.reviewFix.running = false;
         if (!c.awaitingReply) this.pushReviewFix(c);
+      }
+      if (c.testFix?.running) {
+        c.testFix.running = false;
+        if (!c.awaitingReply) this.rerunTestsAfterFix(c).catch((err) => this.log(c, 'error', err.message));
       }
       if (relayNext) return relayTo.parallel ? this.forkParallel(c, relayTo.parallel) : this.advanceRelay(c, relayTo.to);
       if (c.relay && c.relay.waiting) this.tryJoin(c.id);
@@ -5619,6 +5707,7 @@ class AgentManager extends EventEmitter {
     const now = pr.state === 'OPEN' ? pr.checks || null : null;
     if (JSON.stringify(c.prChecks || null) === JSON.stringify(now)) return false;
     c.prChecks = now;
+    this.recordCiTests(c);
     if (now && now.state === 'SUCCESS' && c.ciFix) {
       if (c.ciFix.attempts > 0) {
         this.log(c, 'system', tr('CI が通りました: {url}', { url: c.prUrl }));

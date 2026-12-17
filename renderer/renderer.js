@@ -352,6 +352,61 @@ function ciBadgeHtml(c, s) {
   const canFix = c.worktreePath && !c.conflict && (s === 'review' || s === 'failed');
   return ` <span class="badge b-conflict">${tr('CI 失敗')}</span>${fixing ? ` <span class="muted small">${tr('自動で修正中')}</span>` : ''}${!fixing && canFix ? ` <button class="btn small" data-act="ciFix">${tr('直してもらう')}</button>` : ''}<div class="ci-failed">${links}</div>`;
 }
+// テスト結果（src/test-results.js が c.testReport に載せたもの）: 通った / 落ちた / 新しく落ちた
+function testSummary(c) {
+  const rep = c.testReport;
+  const parts = rep ? [['script', rep.script], ['ci', rep.ci]].filter(([, r]) => r) : [];
+  if (!parts.length) return null;
+  const out = { passed: 0, failed: 0, newFailed: 0, items: [] };
+  for (const [source, r] of parts) {
+    out.passed += r.passed || 0;
+    out.failed += r.failed || 0;
+    out.newFailed += (r.newFailed || []).length;
+    const fresh = new Set(r.newFailed || []);
+    for (const name of r.failedTests || []) out.items.push({ source, name, url: (r.urls && r.urls[name]) || null, isNew: fresh.has(name) });
+  }
+  return out;
+}
+function testsFixing(c) {
+  return !!((c.testFix && c.testFix.running) || (c.ciFix && c.ciFix.running));
+}
+// 直させるボタンを出せるか（CI の分は PR が開いていて、CI が失敗しているときだけ）
+function canFixTests(c, source) {
+  if (!c.worktreePath || c.conflict || testsFixing(c) || !(c.status === 'review' || c.status === 'failed')) return false;
+  if (source === 'ci') return c.prState === 'OPEN' && c.prChecks?.state === 'FAILURE';
+  return !!(c.testReport?.script?.failed);
+}
+function testCountsHtml(t) {
+  return `<span class="t-pass">${tr('通った {n}', { n: t.passed })}</span><span class="t-sep">/</span><span class="${t.failed ? 't-fail' : 't-zero'}">${tr('落ちた {n}', { n: t.failed })}</span><span class="t-sep">/</span><span class="${t.newFailed ? 't-new' : 't-zero'}">${tr('新しく落ちた {n}', { n: t.newFailed })}</span>`;
+}
+// カードの1行: 「通った ◯ / 落ちた ◯ / 新しく落ちた ◯」と、落ちたテストをまとめて直させるボタン
+function cardTestsHtml(c) {
+  const t = testSummary(c);
+  if (!t) return '';
+  const src = c.testReport?.script?.failed ? 'script' : 'ci';
+  const btn = t.failed && canFixTests(c, src) ? ` <button class="btn small" data-testfix="${c.id}" data-src="${src}" title="${tr('落ちたテストをエージェントに直させます')}">${tr('直させる')}</button>` : '';
+  const fixing = testsFixing(c) && t.failed ? ` <span class="muted small">${tr('修正中')}</span>` : '';
+  return `<div class="card-tests${t.failed ? ' has-fail' : ''}" title="${tr('テスト結果')}">${icon(t.failed ? 'alert' : 'check')}${testCountsHtml(t)}${btn}${fixing}</div>`;
+}
+// 詳細の「情報」タブのテスト結果: 落ちたテストごとに「直させる」
+function testsDetailHtml(c) {
+  const t = testSummary(c);
+  if (!t) return '';
+  const rep = c.testReport;
+  const when = (r, label) => (r ? `<div class="muted small">${label}: ${tr('通った {n}', { n: r.passed || 0 })} / ${tr('落ちた {n}', { n: r.failed || 0 })}${r.at ? ` · ${esc(new Date(r.at).toLocaleString(I18n.locale()))}` : ''}</div>` : '');
+  const srcLabel = { script: rep.script?.kind === 'setup' ? tr('セットアップスクリプト') : tr('実行スクリプト'), ci: 'CI' };
+  const rows = t.items.map((x) => {
+    const name = x.url ? `<a class="issue-chip" data-url="${esc(x.url)}">${esc(x.name)}</a>` : `<span class="mono">${esc(x.name)}</span>`;
+    const fix = canFixTests(c, x.source) ? ` <button class="btn small" data-act="testFix" data-src="${x.source}" data-name="${esc(x.name)}">${tr('直させる')}</button>` : '';
+    return `<li>${x.isNew ? `<span class="badge b-conflict">${tr('新しく落ちた')}</span> ` : ''}<span class="muted small">${esc(srcLabel[x.source])}</span> ${name}${fix}</li>`;
+  });
+  const hidden = t.failed - t.items.length;
+  const allBtn = ['script', 'ci'].filter((src) => rep[src]?.failed && canFixTests(c, src)).map((src) => `<button class="btn small primary" data-act="testFix" data-src="${src}">${tr('{v}で落ちたテストをすべて直させる', { v: srcLabel[src] })}</button>`).join(' ');
+  return `<div class="d-tests"><div class="t-head"><b>${tr('テスト結果')}</b> ${testCountsHtml(t)}${testsFixing(c) && t.failed ? ` <span class="muted small">${tr('修正中')}</span>` : ''}</div>
+    ${when(rep.script, srcLabel.script)}${when(rep.ci, 'CI')}
+    ${rows.length ? `<ul class="t-list">${rows.join('')}</ul>` : ''}${hidden > 0 ? `<div class="muted small">${tr('名前を読み取れなかったテストが {n} 件あります', { n: hidden })}</div>` : ''}
+    ${allBtn ? `<div class="cf-actions">${allBtn}</div>` : ''}</div>`;
+}
 // PR のまだ直していないレビューコメント（件数・リンク・直してもらうボタン）
 function reviewBadgeHtml(c, s) {
   const items = c.prState === 'OPEN' ? c.prReview?.items || [] : [];
@@ -599,6 +654,7 @@ function cardHtml(c) {
       ${c.error && c.status === 'failed' ? `<div class="card-err">${icon('alert')}<span>${esc(c.error)}</span></div>` : ''}
       ${showCardSprite(c) ? spriteCanvasHtml(c, 'mini') : ''}
       ${cardEtaHtml(c)}
+      ${cardTestsHtml(c)}
       ${cardBgHtml(c)}
       ${isChat(c) && c.lastMessage && !waiting ? `<div class="card-msg">${esc(plainText(c.lastMessage))}</div>` : ''}
       ${isSpecPending(c) ? tr('<div class="card-msg card-spec">{v}内容が詰まっていないので、開発を開始できません。開いて質問に答えてください</div>', { v: (icon('note')) }) : ''}
@@ -1069,6 +1125,12 @@ function boardClick(e) {
   if (cp) {
     e.stopPropagation();
     completeNoGit(card(cp.dataset.complete));
+    return;
+  }
+  const tf = e.target.closest('[data-testfix]');
+  if (tf) {
+    e.stopPropagation();
+    run(() => api.fixTests(tf.dataset.testfix, tf.dataset.src, ''));
     return;
   }
   const qp = e.target.closest('[data-qpick], [data-qopen]');
@@ -2512,7 +2574,7 @@ function startTitleEdit(id) {
 function renderDetailHead() {
   const c = card(state.selected);
   if (!c) return closeDetailOrBack();
-  const sig = JSON.stringify([c.conflict, c.conflictResolved, c.status, c.title, c.error, c.branch, c.worktreePath, c.costUsd, c.permissions, c.alwaysAllow, c.mergedInto, c.pushedTo, c.prUrl, c.prBase, c.prState, c.prMergeable, c.prChecks, c.ciFix, c.prReview, c.reviewFix, state.board.settings.integration, c.sessionId, c.forkNext, c.sessions, c.questions, c.awaitingReply, c.specState, c.specQuestions, c.interrupted, c.agent, c.relay, c.compete, competitors(c).map((x) => [x.id, x.status, x.branch]), relayKidsSig(c), c.subtasks, c.subtaskProposal, c.subtaskOf, subKidsSig(c), c.cycleIds, state.board.cycles]);
+  const sig = JSON.stringify([c.conflict, c.conflictResolved, c.status, c.title, c.error, c.branch, c.worktreePath, c.costUsd, c.permissions, c.alwaysAllow, c.mergedInto, c.pushedTo, c.prUrl, c.prBase, c.prState, c.prMergeable, c.prChecks, c.ciFix, c.testReport && [c.testReport.script, c.testReport.ci].map((r) => r && [r.at, r.passed, r.failed, r.failedTests, r.newFailed]), c.testFix, c.prReview, c.reviewFix, state.board.settings.integration, c.sessionId, c.forkNext, c.sessions, c.questions, c.awaitingReply, c.specState, c.specQuestions, c.interrupted, c.agent, c.relay, c.compete, competitors(c).map((x) => [x.id, x.status, x.branch]), relayKidsSig(c), c.subtasks, c.subtaskProposal, c.subtaskOf, subKidsSig(c), c.cycleIds, state.board.cycles]);
   if (sig === state.headSig) return;
   state.headSig = sig;
   const s = c.status;
@@ -2577,7 +2639,7 @@ function renderDetailHead() {
 function detailMetaHtml(c) {
   const s = c.status;
   const chat = isChat(c);
-  return tr('<dl class="d-meta">\n      {v}\n      {v2}\n      <dt>モデル</dt><dd>{v3}</dd>\n      {v4}\n      {v5}\n      {v6}\n      {v7}\n      {v8}\n      {v9}\n      {v10}\n      {v11}\n      {v12}\n      {v13}\n    </dl>', { v: (c.issue ? `<dt>Issue</dt><dd><a class="issue-chip" data-url="${esc(c.issue.url)}">${esc(IssueRef.keyOf(c.issue))}</a> ${esc(c.issue.url)}</dd>` : ''), v2: (!chat || c.persona ? tr('<dt>エージェント</dt><dd>{v}{v2}{v3}</dd>', { v: (personaIcon(c.persona, agentOf(c))), v2: (esc(whoLabel(agentOf(c), c.persona))), v3: (c.persona && c.persona.description ? ` <span class="muted small">${esc(c.persona.description)}</span>` : '') }) : ''), v3: (c.model ? esc(c.model) : settingsModel(agentOf(c)) ? tr('{v} <span class="muted small">（設定の既定）</span>', { v: (esc(settingsModel(agentOf(c)))) }) : tr('<span class="muted small">CLI の既定</span>')), v4: (sessionRowHtml(c)), v5: (chat ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（worktree は作りません）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v6: (!chat && c.readOnly ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（ソースを変更しないタスク。worktree は作らず、ファイルを書き換えるツールを止めて、このフォルダで動かします。作ったものはチャットに出ます）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v7: (!chat && isNoGit(c) && !c.readOnly ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（git で管理していないフォルダ。worktree は作らず、このフォルダで直接動かします）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v8: (c.branch ? tr('<dt>ブランチ</dt><dd>{branch} ← {baseBranch}</dd>', { branch: (esc(c.branch)), baseBranch: (esc(c.baseBranch)) }) : ''), v9: (c.worktreePath ? `<dt>worktree</dt><dd class="mono">${esc(c.worktreePath)}</dd>` : ''), v10: (c.prUrl ? `<dt>${prTr(c, 'PR')}</dt><dd><a class="issue-chip" data-url="${esc(c.prUrl)}">${esc(c.prUrl)}</a>${c.prBase ? ` → ${esc(c.prBase)}` : ''}${c.prState === 'MERGED' ? tr('（マージ済み）') : c.prState === 'CLOSED' ? tr('（閉じられました）') : ''}${c.prState === 'OPEN' && c.prMergeable === 'CONFLICTING' ? tr(' <span class="badge b-conflict">コンフリクト</span>{v}', { v: (c.worktreePath && !c.conflict && (s === 'review' || s === 'failed') ? tr(' <button class="btn small" data-act="prConflict">解消する</button>') : '') }) : ''}${ciBadgeHtml(c, s)}${reviewBadgeHtml(c, s)}</dd>` : ''), v11: ((c.mergedInto || []).length ? tr('<dt>マージ済み</dt><dd>{v}</dd>', { v: (c.mergedInto.map((b) => esc(b) + ((c.pushedTo || []).includes(b) ? tr('（origin にも push 済み）') : '')).join(', ')) }) : ''), v12: (c.costUsd ? tr('<dt>コスト</dt><dd>${v}</dd>', { v: (c.costUsd.toFixed(3)) }) : ''), v13: ((c.alwaysAllow || []).length ? tr('<dt>常に許可</dt><dd>{v}</dd>', { v: (c.alwaysAllow.map(esc).join(', ')) }) : '') });
+  return testsDetailHtml(c) + tr('<dl class="d-meta">\n      {v}\n      {v2}\n      <dt>モデル</dt><dd>{v3}</dd>\n      {v4}\n      {v5}\n      {v6}\n      {v7}\n      {v8}\n      {v9}\n      {v10}\n      {v11}\n      {v12}\n      {v13}\n    </dl>', { v: (c.issue ? `<dt>Issue</dt><dd><a class="issue-chip" data-url="${esc(c.issue.url)}">${esc(IssueRef.keyOf(c.issue))}</a> ${esc(c.issue.url)}</dd>` : ''), v2: (!chat || c.persona ? tr('<dt>エージェント</dt><dd>{v}{v2}{v3}</dd>', { v: (personaIcon(c.persona, agentOf(c))), v2: (esc(whoLabel(agentOf(c), c.persona))), v3: (c.persona && c.persona.description ? ` <span class="muted small">${esc(c.persona.description)}</span>` : '') }) : ''), v3: (c.model ? esc(c.model) : settingsModel(agentOf(c)) ? tr('{v} <span class="muted small">（設定の既定）</span>', { v: (esc(settingsModel(agentOf(c)))) }) : tr('<span class="muted small">CLI の既定</span>')), v4: (sessionRowHtml(c)), v5: (chat ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（worktree は作りません）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v6: (!chat && c.readOnly ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（ソースを変更しないタスク。worktree は作らず、ファイルを書き換えるツールを止めて、このフォルダで動かします。作ったものはチャットに出ます）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v7: (!chat && isNoGit(c) && !c.readOnly ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（git で管理していないフォルダ。worktree は作らず、このフォルダで直接動かします）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v8: (c.branch ? tr('<dt>ブランチ</dt><dd>{branch} ← {baseBranch}</dd>', { branch: (esc(c.branch)), baseBranch: (esc(c.baseBranch)) }) : ''), v9: (c.worktreePath ? `<dt>worktree</dt><dd class="mono">${esc(c.worktreePath)}</dd>` : ''), v10: (c.prUrl ? `<dt>${prTr(c, 'PR')}</dt><dd><a class="issue-chip" data-url="${esc(c.prUrl)}">${esc(c.prUrl)}</a>${c.prBase ? ` → ${esc(c.prBase)}` : ''}${c.prState === 'MERGED' ? tr('（マージ済み）') : c.prState === 'CLOSED' ? tr('（閉じられました）') : ''}${c.prState === 'OPEN' && c.prMergeable === 'CONFLICTING' ? tr(' <span class="badge b-conflict">コンフリクト</span>{v}', { v: (c.worktreePath && !c.conflict && (s === 'review' || s === 'failed') ? tr(' <button class="btn small" data-act="prConflict">解消する</button>') : '') }) : ''}${ciBadgeHtml(c, s)}${reviewBadgeHtml(c, s)}</dd>` : ''), v11: ((c.mergedInto || []).length ? tr('<dt>マージ済み</dt><dd>{v}</dd>', { v: (c.mergedInto.map((b) => esc(b) + ((c.pushedTo || []).includes(b) ? tr('（origin にも push 済み）') : '')).join(', ')) }) : ''), v12: (c.costUsd ? tr('<dt>コスト</dt><dd>${v}</dd>', { v: (c.costUsd.toFixed(3)) }) : ''), v13: ((c.alwaysAllow || []).length ? tr('<dt>常に許可</dt><dd>{v}</dd>', { v: (c.alwaysAllow.map(esc).join(', ')) }) : '') });
 }
 
 function renderInfo(c) {
@@ -2726,6 +2788,7 @@ async function detailAction(e) {
   if (act === 'pr') openPr(c);
   if (act === 'prConflict') run(() => api.reopenPrConflict(c.id));
   if (act === 'ciFix') run(() => api.fixCi(c.id));
+  if (act === 'testFix') run(() => api.fixTests(c.id, btn.dataset.src, btn.dataset.name || ''));
   if (act === 'reviewFix') run(() => api.fixReviewComments(c.id));
   if (act === 'toTask') newTask({ fromChat: c });
   if (act === 'fixTask') newTask({ fromChat: c, ...(c.fixTaskProposal ? fixTaskDraft(c) : {}) });

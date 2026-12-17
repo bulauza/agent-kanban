@@ -713,4 +713,11 @@
   "コミットメッセージが返ってきませんでした": {"en": "No commit message was returned", "es": "No se devolvió ningún mensaje de commit", "fr": "Aucun message de commit n’a été renvoyé", "zh": "没有返回提交信息"},
   "プロジェクトの設定の PR のひな形": {"en": "PR template in the project settings", "es": "plantilla de PR de la configuración del proyecto", "fr": "modèle de PR des réglages du projet", "zh": "项目设置中的 PR 模板"},
   "プロジェクトの設定の PR のルール": {"en": "PR rules in the project settings", "es": "reglas de PR de la configuración del proyecto", "fr": "règles de PR des réglages du projet", "zh": "项目设置中的 PR 规则"},
+  "{label}のテスト: 通った {passed} / 落ちた {failed} / 新しく落ちた {fresh}": {"en": "Tests in {label}: {passed} passed / {failed} failed / {fresh} newly failed", "es": "Pruebas de {label}: {passed} superadas / {failed} fallidas / {fresh} fallidas nuevas", "fr": "Tests de {label} : {passed} réussis / {failed} en échec / {fresh} nouveaux échecs", "zh": "{label}的测试：通过 {passed} / 失败 {failed} / 新失败 {fresh}"},
+  "{label}のテスト: すべて通りました（{passed} 件）": {"en": "Tests in {label}: all passed ({passed})", "es": "Pruebas de {label}: todas superadas ({passed})", "fr": "Tests de {label} : tous réussis ({passed})", "zh": "{label}的测试：全部通过（{passed} 个）"},
+  "新しく落ちたテストがあります: {title}": {"en": "Some tests newly failed: {title}", "es": "Hay pruebas que fallan por primera vez: {title}", "fr": "Des tests viennent d’échouer : {title}", "zh": "有新失败的测试：{title}"},
+  "そのテストはもう落ちていません": {"en": "That test is no longer failing", "es": "Esa prueba ya no falla", "fr": "Ce test n’échoue plus", "zh": "该测试已不再失败"},
+  "落ちたテストはありません": {"en": "There are no failing tests", "es": "No hay pruebas fallidas", "fr": "Aucun test en échec", "zh": "没有失败的测试"},
+  "worktree がないので、アプリの中では直せません": {"en": "There is no worktree, so it can’t be fixed in the app", "es": "No hay worktree, así que no se puede corregir en la app", "fr": "Il n’y a pas de worktree, la correction est impossible dans l’app", "zh": "没有 worktree，无法在应用中修复"},
+  "テストを直したので、スクリプトを動かし直して確かめます": {"en": "Tests were fixed, so the script is being run again to check", "es": "Se corrigieron las pruebas; se vuelve a ejecutar el script para comprobarlo", "fr": "Les tests ont été corrigés, le script est relancé pour vérifier", "zh": "测试已修复，正在重新运行脚本进行确认"},
 });

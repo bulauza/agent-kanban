@@ -70,6 +70,15 @@ Scripts run in sh / bash on macOS, Linux, and WSL, and stop at the first line th
 | `WORKTREE_KANBAN_PORT_COUNT` | How many ports this task can use |
 | `PORT` | The same number as `WORKTREE_KANBAN_PORT` |
 
+### Test results on the card
+
+Test results are read from the output of the setup and run scripts and from the PR's CI, and the card shows "◯ passed / ◯ failed / ◯ newly failed". "Newly failed" means tests that did not fail in the previous result from the same source (script or CI); it is 0 for the first result.
+
+- **Scripts**: summaries from Jest, Vitest, `node --test`, pytest, `go test`, `cargo test`, Mocha, and RSpec are read. Output without a summary (such as a dev server) is ignored
+- **CI**: once all of the PR's checks finish, each check counts as one
+
+When tests fail, a "Fix it" button appears on the card to ask the agent to fix all of them. In the detail panel's "Info" tab, you can press "Fix it" for each failing test. After fixing script failures, the same script runs again to check (scripts you stopped yourself are not rerun). For CI failures, the fix is pushed to the PR's branch.
+
 ### Ports per task
 
 A worktree only separates files, so running the same development server in parallel would normally make the ports collide. When a worktree is created, each task therefore gets 10 consecutive ports from the 20000–29999 range (`WORKTREE_KANBAN_PORT` through +9). The first port and how many each task gets can be changed per project in Settings > "Branches and landing" (and shared with your team through `.worktree-kanban/settings.json` in the repository; see [Settings](settings.md#share-with-team)). Ports used by other apps are avoided. The number stays the same across app restarts and is freed when the worktree is removed. The current number is shown on the "worktree" tab in the detail panel.
