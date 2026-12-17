@@ -1561,6 +1561,42 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 .d-learn .ln-item { margin: 6px 0 8px; }
 .d-learn .ln-text { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: inherit; }
 
+/* 「留守のあいだ」（前に見てから起きたことのまとめ） */
+.away-banner { background: color-mix(in srgb, var(--accent) 12%, var(--panel)); border-bottom-color: color-mix(in srgb, var(--accent) 45%, transparent); }
+.away-banner > span { display: inline-flex; align-items: center; gap: 6px; }
+.away-view { flex: 1; min-width: 0; padding: 16px 20px 40px; overflow: auto; }
+.away-view > * { max-width: 880px; margin-left: auto; margin-right: auto; }
+.away-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.away-head h2 { margin: 0 0 2px; font-size: 16px; display: flex; align-items: center; gap: 6px; }
+.away-head p { margin: 0; }
+.away-actions { display: flex; gap: 6px; flex: none; }
+.away-actions .btn { display: inline-flex; align-items: center; gap: 4px; }
+.away-headline { margin: 14px auto 10px; font-size: 15px; font-weight: 600; }
+.away-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin-bottom: 18px; }
+.away-stat { --c: var(--muted); display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-top: 3px solid var(--c); border-radius: 8px; background: var(--panel-2); color: var(--text); text-decoration: none; min-width: 0; }
+.away-stat:hover { border-color: var(--c); }
+.away-stat.zero { opacity: 0.55; }
+.away-stat-n { font-size: 22px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.away-stat-label { font-size: 12px; color: var(--muted); }
+.away-stat-new { font-size: 11px; color: var(--c); }
+.away-view .k-waiting { --c: var(--warn); }
+.away-view .k-ci, .away-view .k-failed { --c: var(--err); }
+.away-view .k-done { --c: var(--ok); }
+.away-view .k-running { --c: var(--run); }
+.away-group { margin-bottom: 18px; }
+.away-group h3 { display: flex; align-items: center; gap: 6px; margin: 0 auto 6px; font-size: 13px; color: var(--c); }
+.away-count { font-size: 11px; padding: 0 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.away-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.away-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 9px 12px; text-align: left; font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-left: 3px solid var(--c); border-radius: 8px; cursor: pointer; }
+.away-item:hover, .away-item:focus-visible { border-color: var(--c); outline: none; }
+.away-item-main { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.away-item-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.away-item-sub { font-size: 12px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.away-repo { display: inline-flex; align-items: center; gap: 3px; }
+.away-repo svg { width: 12px; height: 12px; }
+.away-item-time { flex: none; font-size: 12px; }
+.away-new { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 999px; font-size: 10.5px; font-weight: 600; vertical-align: 1px; color: var(--c); border: 1px solid color-mix(in srgb, var(--c) 60%, transparent); }
+@media (max-width: 720px) { .away-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 /* タスクの振り返り（GIF・スライド） */
 .recap-preview:empty { display: none; }
 .recap-preview { margin: 4px 0 12px; display: flex; flex-direction: column; gap: 6px; }
@@ -1589,3 +1625,19 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 .dv-risk li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .dv-risk-file { font-family: var(--mono); font-size: 11px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--line); background: var(--panel-2); color: inherit; cursor: pointer; }
 .dv-risk-file:hover { border-color: var(--accent); }
+
+/* 詳細の「動作確認」タブ: エージェントが内蔵ブラウザで操作したときの録画（renderer/verify-view.js） */
+.av-status { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-bottom: 10px; }
+.av-run { margin: 12px 0 22px; }
+.av-run-title { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.av-badge { font-size: 11px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); }
+.av-badge.pass { color: #fff; background: var(--ok, #2da44e); border-color: var(--ok, #2da44e); }
+.av-badge.fail { color: #fff; background: #d73a3a; border-color: #d73a3a; }
+.av-badge.unfinished { color: var(--muted); }
+.av-summary { margin: 4px 0 8px; font-size: 13px; white-space: pre-wrap; }
+.av-body { display: grid; grid-template-columns: minmax(0, 3fr) minmax(180px, 1fr); gap: 12px; align-items: start; }
+.av-gif { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
+.av-steps { margin: 0; padding-left: 20px; font-size: 12px; line-height: 1.6; word-break: break-word; }
+.av-steps li.err { color: var(--danger, #e5534b); }
+.av-step-err { font-size: 11px; opacity: 0.85; }
+@media (max-width: 720px) { .av-body { grid-template-columns: minmax(0, 1fr); } }

@@ -89,6 +89,7 @@ function takeChromeCommand(prompt) {
 
 const MAX_LOGS = 2000;
 const MCP_SERVER_NAME = 'agent_kanban';
+const AgentVerifyLib = require('./agent-verify');
 const PERMISSION_TOOL = `mcp__${MCP_SERVER_NAME}__approve`;
 const INTERRUPTED_MESSAGE = 'アプリの終了で中断されました。「再開」で中断したところから続けられます（追加指示を送っても再開できます）。';
 function quitInterruptMessage() {
@@ -1723,6 +1724,13 @@ class AgentManager extends EventEmitter {
   // プロジェクトの設定「エージェントに必ず TODO リストを作ってもらう」（既定は OFF）
   requireTodos(c) {
     return !!c && this.store.repoSettings(c.repoPath).requireTodos === true;
+  }
+
+  // エージェント自身による画面での動作確認（src/agent-verify.js）を、このタスクで使えるか。
+  // プロジェクトの設定が ON で、worktree を作るタスクだけ（会話・ソースを変えないタスク・Git の無いフォルダは使わない）
+  verifyEnabled(c) {
+    if (!c || isChat(c) || isNoGit(c) || c.readOnly || !c.repoPath) return false;
+    return this.store.repoSettings(c.repoPath).agentVerify === true;
   }
 
   // カードのエージェントに合わせて、指示にスキルを付ける。
@@ -4169,7 +4177,9 @@ class AgentManager extends EventEmitter {
             KANBAN_TOKEN: this.permission.token,
             KANBAN_CARD: c.id,
             KANBAN_LANGUAGE: I18n.getLanguage(),
-            ...(wslDistro ? { WSLENV: 'ELECTRON_RUN_AS_NODE/u:KANBAN_PORT/u:KANBAN_TOKEN/u:KANBAN_CARD/u:KANBAN_LANGUAGE/u' } : {}),
+            // 画面での動作確認（browser_* のツール）を渡すか
+            KANBAN_VERIFY: this.verifyEnabled(c) ? '1' : '0',
+            ...(wslDistro ? { WSLENV: 'ELECTRON_RUN_AS_NODE/u:KANBAN_PORT/u:KANBAN_TOKEN/u:KANBAN_CARD/u:KANBAN_LANGUAGE/u:KANBAN_VERIFY/u' } : {}),
           },
         },
       },
@@ -4526,7 +4536,11 @@ class AgentManager extends EventEmitter {
     }
     // 追加指示では、完了の条件のチェックリストも付け直してもらう
     if (progressFollow) followed = DoneChecklist.withChecklistFollowNote(followed, c.doneChecklist);
-    const spoken = withReplyLanguage(progressFollow ? withProgressFollowNote(followed, this.requireTodos(c)) : followed);
+    let toAgent = progressFollow ? withProgressFollowNote(followed, this.requireTodos(c)) : followed;
+    // 画面での動作確認のツールの使い方（Claude Code だけ。アプリの MCP から使う）
+    const verify = agent === 'claude' && !afterDone && !chat && this.verifyEnabled(c) && !!this.permission;
+    if (verify && toAgent) toAgent = AgentVerifyLib.withVerifyNote(toAgent);
+    const spoken = withReplyLanguage(toAgent);
     let args;
     let rpcKind = null;
     let rpcVariant = null; // ACP の起動のしかた（providers.js の ACP_LAUNCH の何番目か）
@@ -4538,6 +4552,8 @@ class AgentManager extends EventEmitter {
       const model = modelOf(c, s);
       if (model) args.push('--model', model);
       const allowed = splitList(rs.allowedTools);
+      // 動作確認のツールは、1回ずつ承認を求めない（開くのはこのタスクの開発サーバーだけ）
+      if (verify) for (const t of AgentVerifyLib.TOOL_NAMES) allowed.push(`mcp__${MCP_SERVER_NAME}__${t}`);
       if (allowed.length) args.push('--allowedTools', ...allowed);
       if (c.chrome) args.push('--chrome');
       // ソースを変更しないタスクは、ファイルを書き換えるツールを止める

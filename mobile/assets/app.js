@@ -1,4 +1,4 @@
-/* global I18n, tr, MobileApi, MobileMarkdown, MobileChat, BoardModel, PromptLint, VoiceText */
+/* global I18n, tr, MobileApi, MobileMarkdown, MobileChat, BoardModel, AwayModel, PromptLint, VoiceText */
 // スマホ用の画面（ペアリング・ボード・タスクの詳細・承認と質問・タスクを作る・通知）。
 // サーバーからの文字列は textContent で入れる（innerHTML は使わない）。Markdown は markdown-dom.js が DOM を組み立てる
 (function () {
@@ -64,6 +64,7 @@
     terminal: ['M3 5h18v14H3z', 'M7 10l3 2-3 2', 'M13 15h4'],
     download: ['M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4', 'M7 10l5 5 5-5', 'M12 15V3'],
     image: ['M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z', 'M9 7a2 2 0 1 0 0 4a2 2 0 1 0 0-4', 'M21 15l-5-5L5 21'],
+    clock: ['M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20', 'M12 6v6l4 2'],
     branch: ['M6 3v12', 'M18 9a3 3 0 1 0 0-6a3 3 0 1 0 0 6', 'M6 21a3 3 0 1 0 0-6a3 3 0 1 0 0 6', 'M18 9a9 9 0 0 1-9 9'],
     mic: ['M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0z', 'M5 10v1a7 7 0 0 0 14 0v-1', 'M12 18v4', 'M8 22h8'],
     zap: ['M13 2L4 14h7l-1 8 9-12h-7z'],
@@ -173,6 +174,9 @@
     edit: null, // 編集しているカード（作る画面を編集に使う）
     notifSeen: new Set(),
     hiddenAt: 0,
+    away: null, // 留守のあいだのまとめ（away:summary）
+    awaySeq: 0,
+    awayTimer: null,
   };
   const card = (id) => S.model.card(id);
 
@@ -188,7 +192,7 @@
 
   // ---------------- 画面の切り替え（戻るボタンで戻れるように、深い画面は履歴に積む） ----------------
 
-  const SCREENS = ['pair', 'board', 'detail', 'create', 'notif'];
+  const SCREENS = ['pair', 'board', 'detail', 'create', 'notif', 'away'];
   function show(name) {
     if (S.screen === 'notif' && name !== 'notif') leaveNotifications();
     S.screen = name;
@@ -209,6 +213,7 @@
     if (name === 'detail' && st.id && card(st.id)) return openDetail(st.id);
     if (name === 'create') return openCreate(st.edit ? card(st.edit) : null);
     if (name === 'notif') return openNotifications();
+    if (name === 'away') return openAway();
     S.selected = null;
     show('board');
     renderBoard();
@@ -225,6 +230,7 @@
       return renderDetail();
     }
     if (S.screen === 'notif') return renderNotifications();
+    if (S.screen === 'away') return renderAway();
     if (S.screen === 'create') return openCreate(S.edit ? card(S.edit) : null);
   }
 
@@ -324,6 +330,7 @@
     renderBoard();
     await loadSession();
     startEvents();
+    checkAway();
   }
   function startEvents() {
     stopEvents();
@@ -370,6 +377,7 @@
       ensureLogsFresh(c);
       markSeenIfOpen(c);
     } else if (S.screen === 'notif') renderNotifications();
+    else if (S.screen === 'away') scheduleAwayLoad();
     renderBellCount();
   }
 
@@ -377,8 +385,10 @@
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       S.hiddenAt = Date.now();
+      if (S.client && S.client.hasToken()) AwayModel.Seen.touch(awayStorage());
       return;
     }
+    if (S.client && S.client.hasToken()) checkAway();
     if (S.unsubscribe && S.hiddenAt && Date.now() - S.hiddenAt > 10000) S.unsubscribe.reconnect();
     S.hiddenAt = 0;
     const c = card(S.selected);
@@ -467,6 +477,7 @@
       ),
       h('span.conn-dot'),
       terminalAllowed() ? h('button.icon-btn', { type: 'button', 'aria-label': tr('ターミナル'), title: tr('ターミナル'), onclick: () => (location.href = '/terminal.html') }, icon('terminal')) : null,
+      h('button.icon-btn', { type: 'button', 'aria-label': tr('留守のあいだ'), title: tr('留守のあいだ'), onclick: () => go('away') }, icon('clock')),
       bellButton(),
       h('button.icon-btn', { type: 'button', 'aria-label': tr('ログアウト'), title: tr('ログアウト'), onclick: logout }, icon('logout')),
     );
@@ -1587,6 +1598,142 @@
       h('div.notif-main', null, h('div.notif-title', { text: n.title || '' }), n.body ? h('div.notif-body', { text: MobileMarkdown.plain(n.body) }) : null, h('div.notif-foot', null, h('span.muted.small', { text: n.t ? timeAgo(n.t) : '' }), action)),
       h('button.icon-btn.notif-x', { type: 'button', 'aria-label': tr('この通知を消す'), title: tr('この通知を消す'), onclick: stop((e) => run(() => invoke('notifications:clear', { ids: [n.id] }), null, e.currentTarget)) }, icon('x')),
     );
+  }
+
+  // ---------------- 留守のあいだ（前に見てから起きたことのまとめ） ----------------
+
+  function awayStorage() {
+    try {
+      return window.localStorage;
+    } catch {
+      return null;
+    }
+  }
+  // 見ているあいだは、最後に見た時刻を進める
+  setInterval(() => {
+    if (!document.hidden && S.client && S.client.hasToken()) AwayModel.Seen.touch(awayStorage());
+  }, 30 * 1000);
+
+  async function loadAway() {
+    const since = AwayModel.Seen.since(awayStorage());
+    try {
+      return await invoke('away:summary', { since });
+    } catch (err) {
+      if (err && err.status === 401) return null;
+      // 古いアプリ（away:summary を知らない）は、今のボードのカードだけでまとめる
+      return { ...AwayModel.summarize(S.board.cards, { since }), repos: [S.board.settings.repoPath || ''] };
+    }
+  }
+  // 開いたとき・画面に戻ったとき: しばらく離れていて何か起きていたら、まとめを先に見せる
+  async function checkAway() {
+    if (!AwayModel.Seen.onReturn(awayStorage())) return;
+    const s = await loadAway();
+    if (!s) return;
+    S.away = s;
+    if (s.hasNews && S.screen === 'board') go('away');
+    else if (S.screen === 'away') renderAway();
+  }
+  function scheduleAwayLoad() {
+    clearTimeout(S.awayTimer);
+    S.awayTimer = setTimeout(refreshAway, S.away ? 400 : 0);
+  }
+  async function refreshAway() {
+    const seq = ++S.awaySeq;
+    const s = await loadAway();
+    if (seq !== S.awaySeq || !s) return;
+    S.away = s;
+    if (S.screen === 'away') renderAway();
+  }
+  function openAway() {
+    S.selected = null;
+    show('away');
+    renderAway();
+    scheduleAwayLoad();
+  }
+  const AWAY_ICON = { waiting: 'bell', ci: 'alert', failed: 'alert', done: 'check', running: 'play' };
+  function renderAway() {
+    const root = $('awayScreen');
+    const prev = root.querySelector('.scroll');
+    const top = prev ? prev.scrollTop : 0;
+    clear(root);
+    const s = S.away;
+    const head = h(
+      'header.topbar',
+      null,
+      h('button.icon-btn', { type: 'button', 'aria-label': tr('戻る'), title: tr('戻る'), onclick: back }, icon('back')),
+      h('h1.top-title', { text: tr('留守のあいだ') }),
+      h('button.btn.ghost.small', {
+        type: 'button',
+        text: tr('ここまで見た'),
+        title: tr('今の時刻から、次のまとめを数え直します'),
+        onclick: (e) => {
+          AwayModel.Seen.markRead(awayStorage());
+          S.away = null;
+          run(() => refreshAway(), tr('ここまで見たことにしました'), e.currentTarget);
+        },
+      }),
+    );
+    if (!s) {
+      append(root, [head, h('main.scroll', null, h('p.muted.pad.center', { text: tr('読み込んでいます…') }))]);
+      return;
+    }
+    const showRepo = (s.repos || []).length > 1;
+    const stats = h(
+      'nav.away-stats',
+      null,
+      AwayModel.GROUPS.filter((k) => k !== 'running' || s.counts[k]).map((k) =>
+        h(
+          'button.away-stat',
+          { type: 'button', class: `k-${k}${s.counts[k] ? '' : ' zero'}`, onclick: () => { const t = root.querySelector(`#away-${k}`); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); } },
+          h('span.away-stat-n', { text: String(s.counts[k] || 0) }),
+          h('span.away-stat-label', { text: AwayModel.groupLabel(k) }),
+        ),
+      ),
+    );
+    const groups = s.groups.length
+      ? s.groups.map((g) =>
+          h(
+            'section.away-group',
+            { class: `k-${g.key}`, id: `away-${g.key}` },
+            h('h2.away-group-title', null, icon(AWAY_ICON[g.key] || 'bell'), h('span', { text: g.label }), h('span.count', { text: String(s.counts[g.key]) })),
+            g.items.map((it) =>
+              h(
+                'button.away-item',
+                { type: 'button', class: `k-${it.kind}`, onclick: (e) => openAwayItem(it, e.currentTarget) },
+                h(
+                  'span.away-item-main',
+                  null,
+                  h('span.away-item-title', null, it.isNew && it.kind !== 'running' ? h('span.away-new', { text: tr('新しく') }) : null, h('span', { text: it.title || tr('（無題）') })),
+                  h('span.away-item-sub', null, h('span', { text: it.reason }), showRepo && it.repoPath ? h('span.away-repo', null, icon('folder'), h('span', { text: folderName(it.repoPath) })) : null),
+                ),
+                h('span.away-item-time.muted.small', { text: it.at ? timeAgo(it.at) : '' }),
+              ),
+            ),
+            g.more ? h('p.muted.small.pad', { text: tr('ほかに {n} 件あります', { n: g.more }) }) : null,
+          ),
+        )
+      : h('div.empty', null, h('h2', { text: tr('前に見てから、新しい出来事はありません') }), h('p.muted', { text: tr('タスクが終わったり、あなたの対応が必要になったりすると、ここにまとまります。') }));
+    append(root, [
+      head,
+      h(
+        'main.scroll.away',
+        null,
+        h('p.away-headline', { text: AwayModel.headline(s) }),
+        h('p.muted.small.away-since', { text: tr('{when}から今までのことを、対応してほしい順に並べています', { when: new Date(s.since).toLocaleString(I18n.locale(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) }) }),
+        stats,
+        groups,
+      ),
+    ]);
+    root.querySelector('.scroll').scrollTop = top;
+  }
+  // 別のリポジトリのタスクなら、そのタブに切り替えてから開く
+  async function openAwayItem(it, btn) {
+    if (it.repoPath && it.repoPath !== (S.board.settings.repoPath || '')) {
+      const t = repoTabsList().find((x) => x.path === it.repoPath) || { path: it.repoPath };
+      await switchRepo(t, btn);
+    }
+    if (!card(it.id)) return toast(tr('このタスクはボードから無くなりました'), 'info');
+    go('detail', { id: it.id });
   }
 
   // ---------------- 画面全体のクリック（コードのコピー・画像の拡大） ----------------

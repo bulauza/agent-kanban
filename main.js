@@ -159,6 +159,7 @@ let mobileServer = null; // スマホ用のサーバー（src/mobile-server.js�
 let mobileTunnel = null; // 外からスマホ用のサーバーへつなぐ Cloudflare Tunnel
 let mobilePair = null; // 画面に出したペアリングコード（{ code, expiresAt }）。QR に入れる URL を作るため
 let visualCompare = null; // 変更の前と後の画面を並べて比べる（src/visual-compare.js）
+let agentVerify = null; // エージェント自身による画面での動作確認と録画（src/agent-verify.js）
 let recap = null; // タスクの振り返り（GIF・スライド。src/recap.js）
 let secretStore = null; // OS の安全な保存先に置く秘密（連携のトークン・名前付きトンネルのトークン）
 let remoteClient = null;
@@ -205,7 +206,11 @@ function createWindow() {
     cb(permission === 'clipboard-sanitized-write');
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
-  win.on('closed', () => (win = null));
+  win.on('closed', () => {
+    win = null;
+    // 動作確認の見えないウィンドウが残っていると、Windows・Linux で閉じてもアプリが終わらないので閉じる
+    if (!HEADLESS && process.platform !== 'darwin') agentVerify?.closeAll();
+  });
   // Windows / Linux はウインドウを閉じるとアプリも終わるので、閉じる前に終了の確認を出す（キャンセルならウインドウを残す）
   win.on('close', (e) => {
     if (process.platform === 'darwin' || quitState === 'done' || !agents) return;
@@ -277,6 +282,15 @@ function boardState() {
   const { cleanRepoTabs, repoTabSummary } = require('./src/store');
   const repoTabs = repoTabSummary(cleanRepoTabs(store.settings.repoTabs, store.settings.repoPath), store.cards, store.settings);
   return { settings: store.settings, repoTabs, issueProviders: trackersRegistry.issueProviderMeta(), trackerStatus: trackers.statusMap(), cards: agents.publicCards(store.settings.repoPath), totalCostUsd: store.totalCost(store.settings.repoPath), notifications: agents.listNotifications(store.settings.repoPath), schedules: store.schedulesOf(store.settings.repoPath), cycles: store.cyclesOf(store.settings.repoPath), boardColumns: boardColumnsState(store.settings.repoPath) };
+}
+
+// 留守のあいだのまとめ。タブで開いているリポジトリのカードを、優先順にまとめる
+function awaySummary(arg) {
+  const { cleanRepoTabs } = require('./src/store');
+  const AwayModel = require('./renderer/away-model');
+  const repos = cleanRepoTabs(store.settings.repoTabs, store.settings.repoPath);
+  const since = arg && typeof arg === 'object' ? Number(arg.since) || 0 : 0;
+  return { ...AwayModel.summarize(store.cards, { since, repos }), repos };
 }
 
 // 画面に渡すボードの列の設定（ファイルがあるか・読めなかった理由も）
@@ -512,7 +526,7 @@ async function startRemoteHost() {
 // スマホが見るのは、いつもこのマシンのボード（このマシンが別のホストにつないでいても、そのホストのボードは混ぜない）
 const MOBILE_TOKEN_SECRET = 'mobile:namedTunnelToken';
 // 見るだけの操作。これ以外の操作は、どのスマホから行ったかを記録に残す
-const MOBILE_READ_CHANNELS = new Set(['board:get', 'card:logs', 'card:diff', 'card:markSeen', 'notifications:read', 'skills:list', 'sessions:list']);
+const MOBILE_READ_CHANNELS = new Set(['board:get', 'away:summary', 'card:logs', 'card:diff', 'card:markSeen', 'notifications:read', 'skills:list', 'sessions:list']);
 
 function mobileCloudflared() {
   const found = findCloudflared(store.settings.cloudflaredPath || '');
@@ -918,7 +932,14 @@ app.whenReady().then(async () => {
     confirmScript: confirmSharedScript, // リポジトリで共有しているスクリプトを、初めて動かす・中身が変わったときに確かめる
   });
 
-  permServer = new PermissionServer((payload, signal) => agents.requestPermission(payload, signal));
+  // 画面での動作確認（MCP の browser_* ツール）も同じサーバーで受ける。作るのは下（agents の changed を見るので）
+  permServer = new PermissionServer(
+    (payload, signal) => agents.requestPermission(payload, signal),
+    (payload) => {
+      if (!agentVerify) throw new Error('not ready');
+      return agentVerify.handle(String((payload && payload.cardId) || ''), (payload && payload.action) || '', (payload && payload.args) || {});
+    },
+  );
   await permServer.start();
   agents.setPermissionEndpoint(permServer.port, permServer.token);
 
@@ -950,6 +971,26 @@ app.whenReady().then(async () => {
       }, 200);
     });
     visualCompare.onChanged(); // 起動したときの状態を覚える（すでにレビュー待ちのものは撮らない）
+  }
+  // エージェント自身による画面での動作確認（プロジェクトの設定で ON にしたときだけ、MCP のツールで操作して録画する）
+  {
+    const { AgentVerify } = require('./src/agent-verify');
+    const { createVerifyBrowser } = require('./src/verify-browser');
+    agentVerify = new AgentVerify({
+      agents,
+      store,
+      dir: path.join(userData, 'agent-verify'),
+      openBrowser: ({ isAllowedUrl }) => createVerifyBrowser({ BrowserWindow, isAllowedUrl }),
+    });
+    let avTimer = null;
+    agents.on('changed', () => {
+      if (avTimer) return;
+      avTimer = setTimeout(() => {
+        avTimer = null;
+        agentVerify.onChanged();
+      }, 300);
+    });
+    agentVerify.onChanged();
   }
   // タスクの振り返り（GIF・スライド）。カードのボタンから作る
   {
@@ -1106,6 +1147,8 @@ app.whenReady().then(async () => {
   );
 
   handle('board:get', () => viewBoard());
+  // 留守のあいだのまとめ（開いているリポジトリのタブすべて）。{ since: 前に見た時刻 }
+  handle('away:summary', (arg) => awaySummary(arg));
   handle('app:info', () => ({ version: app.getVersion(), packaged: app.isPackaged }));
   // 言語はこのマシンの設定。sendSync で読み、選んだらすぐ保存する（画面の読み直しはレンダラが行う）
   ipcMain.on('app:language', (e) => {
@@ -1630,7 +1673,7 @@ app.whenReady().then(async () => {
     return { branches, current, hasOrigin };
   });
   handle('settings:update', (patch) => {
-    const allowed = ['portStart', 'portCount', 'baseBranch', 'permissionMode', 'allowedTools', 'model', 'claudePath', 'maxParallel', 'defaultSkill', 'integration', 'issueProvider', 'issueComments', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'suggestSkillsOnDone', 'promptLint', 'deleteSessionsOnMerge', 'specCheck', 'learnNotes', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'setupScript', 'teardownScript', 'runScript', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'defaultAgent', 'codexPath', 'codexModel', 'antigravityPath', 'antigravityModel', 'geminiPath', 'geminiModel', 'cursorPath', 'cursorModel', 'opencodePath', 'opencodeModel', 'copilotPath', 'copilotModel', 'ampPath', 'ampModel', 'piPath', 'piModel', 'droidPath', 'droidModel', 'relaySteps', 'relayFlow', 'relayFlows', 'relayFlowId', 'competeAgents', 'competeCustomAgents', 'competes', 'customAgents', 'orchestration', 'enabledAgents', 'skillsOffAgents', 'budgetUsd', 'budgetMinutes', 'digestEnabled', 'weeklyResetDay', 'weeklyResetTime', 'cycleView', 'progressScene'];
+    const allowed = ['portStart', 'portCount', 'baseBranch', 'permissionMode', 'allowedTools', 'model', 'claudePath', 'maxParallel', 'defaultSkill', 'integration', 'issueProvider', 'issueComments', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'suggestSkillsOnDone', 'promptLint', 'deleteSessionsOnMerge', 'specCheck', 'learnNotes', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'setupScript', 'teardownScript', 'runScript', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'agentVerify', 'defaultAgent', 'codexPath', 'codexModel', 'antigravityPath', 'antigravityModel', 'geminiPath', 'geminiModel', 'cursorPath', 'cursorModel', 'opencodePath', 'opencodeModel', 'copilotPath', 'copilotModel', 'ampPath', 'ampModel', 'piPath', 'piModel', 'droidPath', 'droidModel', 'relaySteps', 'relayFlow', 'relayFlows', 'relayFlowId', 'competeAgents', 'competeCustomAgents', 'competes', 'customAgents', 'orchestration', 'enabledAgents', 'skillsOffAgents', 'budgetUsd', 'budgetMinutes', 'digestEnabled', 'weeklyResetDay', 'weeklyResetTime', 'cycleView', 'progressScene'];
     if (patch && 'budgetUsd' in patch) patch = { ...patch, budgetUsd: Budget.cleanUsd(patch.budgetUsd) };
     if (patch && 'budgetMinutes' in patch) patch = { ...patch, budgetMinutes: Budget.cleanMinutes(patch.budgetMinutes) };
     if (patch && 'branchNamingRule' in patch) patch = { ...patch, branchNamingRule: String(patch.branchNamingRule || '').trim() };
@@ -1649,6 +1692,7 @@ app.whenReady().then(async () => {
     if (patch && 'ciAutoFix' in patch) patch = { ...patch, ciAutoFix: !!patch.ciAutoFix };
     if (patch && 'reviewAutoFix' in patch) patch = { ...patch, reviewAutoFix: !!patch.reviewAutoFix };
     if (patch && 'visualCompare' in patch) patch = { ...patch, visualCompare: !!patch.visualCompare };
+    if (patch && 'agentVerify' in patch) patch = { ...patch, agentVerify: !!patch.agentVerify };
     for (const [k, max] of [['visualComparePages', 2000], ['visualCompareLoginPath', 500], ['visualCompareUsername', 500]]) if (patch && k in patch) patch = { ...patch, [k]: require('./src/store').cleanVisualText(patch[k], max) };
     if (patch && 'sprintBranch' in patch) patch = { ...patch, sprintBranch: !!patch.sprintBranch };
     if (patch && 'digestEnabled' in patch) patch = { ...patch, digestEnabled: patch.digestEnabled === true };
@@ -1986,6 +2030,8 @@ app.whenReady().then(async () => {
     return true;
   });
   handle('visualCompare:login', () => visualCompare.loginState(store.settings.repoPath));
+  // 動作確認の録画（GIF は data URL）
+  handle('card:agentVerifyResult', (id) => agentVerify.images(id));
   handle('visualCompare:setPassword', ({ password } = {}) => visualCompare.setPassword(store.settings.repoPath, String(password || '').slice(0, 1000)));
   handle('card:runScript', ({ id, kind }) => agents.startScriptNow(id, kind));
   handle('card:stopScript', (id) => agents.stopScriptNow(id));
@@ -2346,6 +2392,7 @@ app.on('before-quit', (e) => {
   scheduler?.stop();
   if (quitState === 'done' || !agents) {
     terminals?.closeAll();
+    agentVerify?.closeAll();
     slack?.stop();
     store?.flush();
     permServer?.close();
