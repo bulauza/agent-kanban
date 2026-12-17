@@ -23,6 +23,7 @@ test('phaseOf: 走っている・承認待ち・レビュー待ち・完了を�
   assert.strictEqual(M.phaseOf({ status: 'done' }), 'done');
   assert.strictEqual(M.phaseOf({ status: 'todo' }), 'idle');
   assert.strictEqual(M.phaseOf(null), 'idle');
+  assert.strictEqual(M.phaseOf({ status: 'review', later: { at: null, since: 1 } }), 'idle', '「あとで」に置いたものは人待ちに数えない');
 });
 
 test('record: 状態が変わったときだけ足し、会話や始めていないカードは記録しない', () => {

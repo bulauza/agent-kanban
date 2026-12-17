@@ -1,4 +1,4 @@
-/* global I18n, tr, MobileApi, MobileMarkdown, MobileChat, BoardModel */
+/* global I18n, tr, MobileApi, MobileMarkdown, MobileChat, BoardModel, AwayModel, PromptLint, VoiceText */
 // スマホ用の画面（ペアリング・ボード・タスクの詳細・承認と質問・タスクを作る・通知）。
 // サーバーからの文字列は textContent で入れる（innerHTML は使わない）。Markdown は markdown-dom.js が DOM を組み立てる
 (function () {
@@ -64,7 +64,10 @@
     terminal: ['M3 5h18v14H3z', 'M7 10l3 2-3 2', 'M13 15h4'],
     download: ['M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4', 'M7 10l5 5 5-5', 'M12 15V3'],
     image: ['M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z', 'M9 7a2 2 0 1 0 0 4a2 2 0 1 0 0-4', 'M21 15l-5-5L5 21'],
+    clock: ['M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20', 'M12 6v6l4 2'],
     branch: ['M6 3v12', 'M18 9a3 3 0 1 0 0-6a3 3 0 1 0 0 6', 'M6 21a3 3 0 1 0 0-6a3 3 0 1 0 0 6', 'M18 9a9 9 0 0 1-9 9'],
+    mic: ['M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0z', 'M5 10v1a7 7 0 0 0 14 0v-1', 'M12 18v4', 'M8 22h8'],
+    zap: ['M13 2L4 14h7l-1 8 9-12h-7z'],
   };
   function icon(name, cls) {
     const NS = 'http://www.w3.org/2000/svg';
@@ -171,6 +174,9 @@
     edit: null, // 編集しているカード（作る画面を編集に使う）
     notifSeen: new Set(),
     hiddenAt: 0,
+    away: null, // 留守のあいだのまとめ（away:summary）
+    awaySeq: 0,
+    awayTimer: null,
   };
   const card = (id) => S.model.card(id);
 
@@ -186,7 +192,7 @@
 
   // ---------------- 画面の切り替え（戻るボタンで戻れるように、深い画面は履歴に積む） ----------------
 
-  const SCREENS = ['pair', 'board', 'detail', 'create', 'notif'];
+  const SCREENS = ['pair', 'board', 'detail', 'create', 'notif', 'away'];
   function show(name) {
     if (S.screen === 'notif' && name !== 'notif') leaveNotifications();
     S.screen = name;
@@ -207,6 +213,7 @@
     if (name === 'detail' && st.id && card(st.id)) return openDetail(st.id);
     if (name === 'create') return openCreate(st.edit ? card(st.edit) : null);
     if (name === 'notif') return openNotifications();
+    if (name === 'away') return openAway();
     S.selected = null;
     show('board');
     renderBoard();
@@ -223,6 +230,7 @@
       return renderDetail();
     }
     if (S.screen === 'notif') return renderNotifications();
+    if (S.screen === 'away') return renderAway();
     if (S.screen === 'create') return openCreate(S.edit ? card(S.edit) : null);
   }
 
@@ -322,6 +330,7 @@
     renderBoard();
     await loadSession();
     startEvents();
+    checkAway();
   }
   function startEvents() {
     stopEvents();
@@ -368,6 +377,7 @@
       ensureLogsFresh(c);
       markSeenIfOpen(c);
     } else if (S.screen === 'notif') renderNotifications();
+    else if (S.screen === 'away') scheduleAwayLoad();
     renderBellCount();
   }
 
@@ -375,8 +385,10 @@
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       S.hiddenAt = Date.now();
+      if (S.client && S.client.hasToken()) AwayModel.Seen.touch(awayStorage());
       return;
     }
+    if (S.client && S.client.hasToken()) checkAway();
     if (S.unsubscribe && S.hiddenAt && Date.now() - S.hiddenAt > 10000) S.unsubscribe.reconnect();
     S.hiddenAt = 0;
     const c = card(S.selected);
@@ -465,6 +477,7 @@
       ),
       h('span.conn-dot'),
       terminalAllowed() ? h('button.icon-btn', { type: 'button', 'aria-label': tr('ターミナル'), title: tr('ターミナル'), onclick: () => (location.href = '/terminal.html') }, icon('terminal')) : null,
+      h('button.icon-btn', { type: 'button', 'aria-label': tr('留守のあいだ'), title: tr('留守のあいだ'), onclick: () => go('away') }, icon('clock')),
       bellButton(),
       h('button.icon-btn', { type: 'button', 'aria-label': tr('ログアウト'), title: tr('ログアウト'), onclick: logout }, icon('logout')),
     );
@@ -558,6 +571,7 @@
       c.error && c.status === 'failed' ? h('div.card-err', { text: c.error }) : null,
       c.lastMessage && !waiting ? h('div.card-msg', { text: MobileMarkdown.plain(c.lastMessage) }) : null,
       BM.isSpecPending(c) ? h('div.card-msg.card-spec', { text: tr('内容が詰まっていないので、開発を開始できません。開いて質問に答えてください') }) : null,
+      BM.hasPlanPending(c) ? h('div.card-msg.card-spec', { text: tr('実装の前の計画が出ています。開いて、OK・直す・やめるを選んでください') }) : null,
       BM.hasSubtaskProposal(c) ? h('div.card-msg.card-spec', { text: tr('サブタスクに分けて進めることを提案しています。開いて、サブタスクでやるかを選んでください') }) : null,
       quickQuestionEl(c),
       quickPermissionEl(c),
@@ -1008,7 +1022,7 @@
       const k = x.cardId ? card(x.cardId) : null;
       return [x.key, x.state, x.title, k && k.status, k && m.subtaskNeedsCheck(k)];
     }) : [];
-    const sig = JSON.stringify([I18n.getLanguage(), c.id, c.status, c.error, c.interrupted, c.conflict, c.permissions, c.questions, c.specState, c.specQuestions, c.awaitingReply, c.subtaskProposal, c.subtasks && c.subtasks.phase, kids, m.subtaskNeedsCheck(c), c.afterDone]);
+    const sig = JSON.stringify([I18n.getLanguage(), c.id, c.status, c.error, c.interrupted, c.conflict, c.permissions, c.questions, c.specState, c.specQuestions, c.awaitingReply, c.planGate, c.subtaskProposal, c.subtasks && c.subtasks.phase, kids, m.subtaskNeedsCheck(c), c.afterDone]);
     box.classList.toggle('hidden', S.tab === 'diff');
     if (sig === S.actionsSig) return;
     const body = $('dBody');
@@ -1030,7 +1044,8 @@
       const qs = BM.specQuestions(c);
       box.appendChild(h('div.box.spec', null, h('b', null, icon('question'), tr('内容が詰まっていないので、開発を開始できません')), h('small', { text: qs ? tr('このすぐ下のフォームで {who} の質問に答えて、仕様を詰めてください。', { who }) : tr('下の欄で、上の {who} の質問に答えて仕様を詰めてください。', { who }) })));
       if (qs) box.appendChild(specFormEl(c, qs, who));
-    } else if (BM.hasSubtaskProposal(c)) box.appendChild(subtaskProposalEl(c, who));
+    } else if (BM.hasPlanPending(c)) box.appendChild(planBoxEl(c, who));
+    else if (BM.hasSubtaskProposal(c)) box.appendChild(subtaskProposalEl(c, who));
     else if (c.awaitingReply && (s === 'review' || s === 'failed')) {
       box.appendChild(h('div.box', null, h('b', null, icon('chat'), tr('{who} が質問しています', { who })), h('small', { text: tr('下の欄に答えを書いて送ると、同じ会話の続きから進めます。') })));
     }
@@ -1163,6 +1178,22 @@
     );
   }
 
+  // 計画の確認: 計画の文は上のチャットにある。書き換えはデスクトップで、直してほしい点は下の欄から文章で送る
+  function planBoxEl(c, who) {
+    return h(
+      'div.box.spec',
+      null,
+      h('b', null, icon('edit'), tr('{who} が、実装の前の計画を出しました', { who })),
+      h('small', { text: tr('上の計画を確かめて、OK なら実装に進みます。直してほしい点は、下の欄に文章で書いて送ると、計画を作り直してもらえます（計画の文を直接書き換えるときは、デスクトップのアプリで行ってください）。') }),
+      h(
+        'div.row',
+        null,
+        h('button.btn.primary', { type: 'button', onclick: (e) => run(() => invoke('plan:approve', { id: c.id }), tr('計画を OK しました。実装を始めます'), e.currentTarget) }, icon('play'), tr('OK・この計画で実装する')),
+        h('button.btn.ghost', { type: 'button', text: tr('やめる'), onclick: (e) => confirm(tr('実装をせずに、このタスクをやめます。よろしいですか？')) && run(() => invoke('plan:cancel', c.id), tr('計画の段階でやめました'), e.currentTarget) }),
+      ),
+    );
+  }
+
   function subtaskProposalEl(c, who) {
     const items = c.subtaskProposal.items || [];
     const merge = (S.board.settings || {}).subtaskMerge === 'review' ? 'review' : 'auto';
@@ -1267,6 +1298,160 @@
     }
   }
 
+  // ---------------- 指示の点検・音声で指示する ----------------
+
+  // 指示の点検: 書いているあいだに、足りない点（完了の条件・対象・あいまいな言葉）を出し、
+  // 似た過去のタスクの指示から書き足す案を出す（判断は renderer/prompt-lint.js。デスクトップと同じ）。
+  // 手を止めたときに出す。「×」で閉じたら、この画面ではもう出さない。デスクトップの設定でオフにできる
+  const PROMPT_LINT_DELAY = 600;
+  function promptLintIssueText(x) {
+    if (x.id === 'done') return tr('完了の条件がありません。どうなれば完了か（例: どのテストが通ればよいか・画面がどう動けばよいか）を書くと、エージェントが確かめてから終われます');
+    if (x.id === 'target') return tr('対象があいまいです。触るファイル・関数・画面などの場所を書くと、探し回らずに済みます');
+    return tr('あいまいな言葉があります（{words}）。どうしてほしいかを具体的に書くと、思った通りになりやすくなります', { words: x.words.map((w) => `「${w}」`).join(tr('、')) });
+  }
+  function bindPromptLint(box, input, titleInput, exclude) {
+    if (typeof PromptLint === 'undefined' || (S.board && S.board.settings && S.board.settings.promptLint === false)) return;
+    let timer = null;
+    let closed = false;
+    const draw = () => {
+      if (closed || !box.isConnected) return;
+      const issues = PromptLint.check(input.value);
+      clear(box);
+      if (!issues.length) return box.classList.add('hidden');
+      const pool = ((S.board && S.board.cards) || []).filter((c) => !BM.isChat(c) && c.id !== exclude && c.prompt);
+      let sugg = [];
+      try {
+        sugg = PromptLint.suggest(input.value, pool, { title: titleInput ? titleInput.value : '', issues });
+      } catch {
+        sugg = [];
+      }
+      append(box, [
+        h(
+          'div.pl-head',
+          null,
+          icon('zap'),
+          h('b', { text: tr('指示の点検') }),
+          h('button.pl-close', {
+            type: 'button',
+            'aria-label': tr('閉じる'),
+            title: tr('この画面では点検を出さない'),
+            text: '×',
+            onclick: () => {
+              closed = true;
+              clearTimeout(timer);
+              box.classList.add('hidden');
+            },
+          }),
+        ),
+        h('ul.pl-issues', null, issues.map((x) => h('li', { text: promptLintIssueText(x) }))),
+        sugg.map((sg) =>
+          h(
+            'div.pl-sugg',
+            null,
+            h('div.muted.small', { text: tr('似た過去のタスク「{title}」の指示から', { title: sg.card.title }) }),
+            sg.lines.map((l) =>
+              h(
+                'div.pl-line',
+                null,
+                h('span.pl-kind', { text: l.kind === 'done' ? tr('完了の条件') : tr('対象') }),
+                h('span.pl-text', { text: l.text }),
+                h('button.btn.small', {
+                  type: 'button',
+                  text: tr('書き足す'),
+                  onclick: () => {
+                    input.value = PromptLint.appendLine(input.value, l.text);
+                    draw();
+                  },
+                }),
+              ),
+            ),
+          ),
+        ),
+      ]);
+      box.classList.remove('hidden');
+    };
+    input.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(draw, PROMPT_LINT_DELAY);
+    });
+    if (input.value) draw();
+  }
+
+  // 音声で指示する: ブラウザの音声認識（Web Speech API）で文字にし、手元で整えて（renderer/voice-text.js）
+  // 指示の欄の最後に足す。足したら input を起こすので、指示の点検がそのまま動く。
+  // 音声認識の無いブラウザでは、ボタンを出さない
+  function voiceButton(input) {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR || typeof VoiceText === 'undefined') return null;
+    const label = h('span', { text: tr('音声で入力') });
+    const status = h('span.voice-status.muted.small', { 'aria-live': 'polite' });
+    const btn = h('button.voice-btn', { type: 'button', title: tr('話した内容を文字にして、指示に足します') }, icon('mic'), label);
+    let rec = null;
+    let heard = '';
+    let interim = '';
+    const setState = (on, text) => {
+      btn.classList.toggle('recording', on);
+      label.textContent = on ? tr('止める') : tr('音声で入力');
+      status.textContent = text || '';
+    };
+    const flush = () => {
+      const spoken = `${heard} ${interim}`.trim();
+      heard = '';
+      interim = '';
+      if (!spoken) return false;
+      const next = VoiceText.append(input.value, spoken);
+      if (next === input.value) return false;
+      input.value = next;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    };
+    btn.onclick = () => {
+      if (rec) {
+        rec.stop();
+        return;
+      }
+      try {
+        rec = new SR();
+      } catch {
+        rec = null;
+        return toast(tr('このブラウザでは音声入力が使えません'));
+      }
+      rec.lang = VoiceText.speechLang(I18n.getLanguage());
+      rec.continuous = true;
+      rec.interimResults = true;
+      heard = '';
+      interim = '';
+      rec.onresult = (e) => {
+        interim = '';
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const r = e.results[i];
+          if (r.isFinal) heard += ` ${r[0].transcript}`;
+          else interim += r[0].transcript;
+        }
+        status.textContent = `${heard} ${interim}`.trim() || tr('聞いています… 話し終わったら「止める」を押してください');
+      };
+      rec.onerror = (e) => {
+        const err = e && e.error;
+        if (err === 'not-allowed' || err === 'service-not-allowed') toast(tr('マイクが許可されていません。ブラウザの設定でこのページにマイクを許可してください'));
+        else if (err && err !== 'no-speech' && err !== 'aborted') toast(tr('音声入力が止まりました: {error}', { error: err }));
+      };
+      rec.onend = () => {
+        rec = null;
+        const added = flush();
+        setState(false, added ? tr('指示に足しました。見直してから作成してください') : '');
+        if (added) input.focus();
+      };
+      try {
+        rec.start();
+        setState(true, tr('聞いています… 話し終わったら「止める」を押してください'));
+      } catch (err) {
+        rec = null;
+        toast((err && err.message) || String(err));
+      }
+    };
+    return h('div.voice-slot', null, btn, status);
+  }
+
   // ---------------- タスクを作る（編集にも使う） ----------------
 
   let skillsCache = null;
@@ -1317,7 +1502,9 @@
       if (choice.value) agent.value = choice.value;
       fields.push(h('label.field', null, h('span', { text: tr('エージェント') }), agent));
     }
-    fields.push(h('label.field', null, h('span', { text: tr('エージェントへの指示') }), prompt));
+    const lintBox = h('div.prompt-lint.hidden', { 'aria-live': 'polite' });
+    fields.push(h('div.field', null, h('label', { for: 'nPrompt' }, h('span', { text: tr('エージェントへの指示') })), prompt, voiceButton(prompt), lintBox));
+    bindPromptLint(lintBox, prompt, title, editCard ? editCard.id : null);
     fields.push(h('label.field', null, h('span', { text: tr('スキル') }), skill));
     if (!editCard) {
       readOnly = h('input', { type: 'checkbox', id: 'nReadOnly' });
@@ -1429,6 +1616,142 @@
       h('div.notif-main', null, h('div.notif-title', { text: n.title || '' }), n.body ? h('div.notif-body', { text: MobileMarkdown.plain(n.body) }) : null, h('div.notif-foot', null, h('span.muted.small', { text: n.t ? timeAgo(n.t) : '' }), action)),
       h('button.icon-btn.notif-x', { type: 'button', 'aria-label': tr('この通知を消す'), title: tr('この通知を消す'), onclick: stop((e) => run(() => invoke('notifications:clear', { ids: [n.id] }), null, e.currentTarget)) }, icon('x')),
     );
+  }
+
+  // ---------------- 留守のあいだ（前に見てから起きたことのまとめ） ----------------
+
+  function awayStorage() {
+    try {
+      return window.localStorage;
+    } catch {
+      return null;
+    }
+  }
+  // 見ているあいだは、最後に見た時刻を進める
+  setInterval(() => {
+    if (!document.hidden && S.client && S.client.hasToken()) AwayModel.Seen.touch(awayStorage());
+  }, 30 * 1000);
+
+  async function loadAway() {
+    const since = AwayModel.Seen.since(awayStorage());
+    try {
+      return await invoke('away:summary', { since });
+    } catch (err) {
+      if (err && err.status === 401) return null;
+      // 古いアプリ（away:summary を知らない）は、今のボードのカードだけでまとめる
+      return { ...AwayModel.summarize(S.board.cards, { since }), repos: [S.board.settings.repoPath || ''] };
+    }
+  }
+  // 開いたとき・画面に戻ったとき: しばらく離れていて何か起きていたら、まとめを先に見せる
+  async function checkAway() {
+    if (!AwayModel.Seen.onReturn(awayStorage())) return;
+    const s = await loadAway();
+    if (!s) return;
+    S.away = s;
+    if (s.hasNews && S.screen === 'board') go('away');
+    else if (S.screen === 'away') renderAway();
+  }
+  function scheduleAwayLoad() {
+    clearTimeout(S.awayTimer);
+    S.awayTimer = setTimeout(refreshAway, S.away ? 400 : 0);
+  }
+  async function refreshAway() {
+    const seq = ++S.awaySeq;
+    const s = await loadAway();
+    if (seq !== S.awaySeq || !s) return;
+    S.away = s;
+    if (S.screen === 'away') renderAway();
+  }
+  function openAway() {
+    S.selected = null;
+    show('away');
+    renderAway();
+    scheduleAwayLoad();
+  }
+  const AWAY_ICON = { waiting: 'bell', ci: 'alert', failed: 'alert', done: 'check', running: 'play' };
+  function renderAway() {
+    const root = $('awayScreen');
+    const prev = root.querySelector('.scroll');
+    const top = prev ? prev.scrollTop : 0;
+    clear(root);
+    const s = S.away;
+    const head = h(
+      'header.topbar',
+      null,
+      h('button.icon-btn', { type: 'button', 'aria-label': tr('戻る'), title: tr('戻る'), onclick: back }, icon('back')),
+      h('h1.top-title', { text: tr('留守のあいだ') }),
+      h('button.btn.ghost.small', {
+        type: 'button',
+        text: tr('ここまで見た'),
+        title: tr('今の時刻から、次のまとめを数え直します'),
+        onclick: (e) => {
+          AwayModel.Seen.markRead(awayStorage());
+          S.away = null;
+          run(() => refreshAway(), tr('ここまで見たことにしました'), e.currentTarget);
+        },
+      }),
+    );
+    if (!s) {
+      append(root, [head, h('main.scroll', null, h('p.muted.pad.center', { text: tr('読み込んでいます…') }))]);
+      return;
+    }
+    const showRepo = (s.repos || []).length > 1;
+    const stats = h(
+      'nav.away-stats',
+      null,
+      AwayModel.GROUPS.filter((k) => k !== 'running' || s.counts[k]).map((k) =>
+        h(
+          'button.away-stat',
+          { type: 'button', class: `k-${k}${s.counts[k] ? '' : ' zero'}`, onclick: () => { const t = root.querySelector(`#away-${k}`); if (t) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); } },
+          h('span.away-stat-n', { text: String(s.counts[k] || 0) }),
+          h('span.away-stat-label', { text: AwayModel.groupLabel(k) }),
+        ),
+      ),
+    );
+    const groups = s.groups.length
+      ? s.groups.map((g) =>
+          h(
+            'section.away-group',
+            { class: `k-${g.key}`, id: `away-${g.key}` },
+            h('h2.away-group-title', null, icon(AWAY_ICON[g.key] || 'bell'), h('span', { text: g.label }), h('span.count', { text: String(s.counts[g.key]) })),
+            g.items.map((it) =>
+              h(
+                'button.away-item',
+                { type: 'button', class: `k-${it.kind}`, onclick: (e) => openAwayItem(it, e.currentTarget) },
+                h(
+                  'span.away-item-main',
+                  null,
+                  h('span.away-item-title', null, it.isNew && it.kind !== 'running' ? h('span.away-new', { text: tr('新しく') }) : null, h('span', { text: it.title || tr('（無題）') })),
+                  h('span.away-item-sub', null, h('span', { text: it.reason }), showRepo && it.repoPath ? h('span.away-repo', null, icon('folder'), h('span', { text: folderName(it.repoPath) })) : null),
+                ),
+                h('span.away-item-time.muted.small', { text: it.at ? timeAgo(it.at) : '' }),
+              ),
+            ),
+            g.more ? h('p.muted.small.pad', { text: tr('ほかに {n} 件あります', { n: g.more }) }) : null,
+          ),
+        )
+      : h('div.empty', null, h('h2', { text: tr('前に見てから、新しい出来事はありません') }), h('p.muted', { text: tr('タスクが終わったり、あなたの対応が必要になったりすると、ここにまとまります。') }));
+    append(root, [
+      head,
+      h(
+        'main.scroll.away',
+        null,
+        h('p.away-headline', { text: AwayModel.headline(s) }),
+        h('p.muted.small.away-since', { text: tr('{when}から今までのことを、対応してほしい順に並べています', { when: new Date(s.since).toLocaleString(I18n.locale(), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) }) }),
+        stats,
+        groups,
+      ),
+    ]);
+    root.querySelector('.scroll').scrollTop = top;
+  }
+  // 別のリポジトリのタスクなら、そのタブに切り替えてから開く
+  async function openAwayItem(it, btn) {
+    if (it.repoPath && it.repoPath !== (S.board.settings.repoPath || '')) {
+      const t = repoTabsList().find((x) => x.path === it.repoPath) || { path: it.repoPath };
+      await switchRepo(t, btn);
+    }
+    if (!card(it.id)) return toast(tr('このタスクはボードから無くなりました'), 'info');
+    go('detail', { id: it.id });
   }
 
   // ---------------- 画面全体のクリック（コードのコピー・画像の拡大） ----------------

@@ -13,7 +13,7 @@
   //   queue    同時実行の空きを待っている（人待ちではない）
   //   approval 人の答え待ち（ツールの承認・質問・仕様の確認・返事待ち）
   //   review   エージェントが終わって、レビュー・マージ待ち
-  //   idle     まだ始めていない
+  //   idle     まだ始めていない・「あとで」に置いている（自分で後回しにしたので、人待ちには数えない）
   //   done     完了
   const PHASES = ['run', 'queue', 'approval', 'review', 'idle', 'done'];
   // 帯にする状態
@@ -36,6 +36,7 @@
     const asking = hasItems(c.permissions) || hasItems(c.questions);
     if (c.status === 'running') return asking ? 'approval' : 'run';
     if (c.status === 'queued') return 'queue';
+    if (c.later && typeof c.later === 'object') return 'idle';
     if (c.status === 'review' || c.status === 'failed') {
       if (asking || c.awaitingReply || c.specState === 'pending') return 'approval';
       return 'review';

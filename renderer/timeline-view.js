@@ -165,7 +165,7 @@
 
     el.innerHTML = `<div class="sched-head tl-head">
         <div>
-          <h2>${icon('clock')}${esc(tr('タイムライン'))}</h2>
+          <h2>${icon('timeline')}${esc(tr('タイムライン'))}</h2>
           <p class="muted">${esc(tr('タスクが走っていた時間と、人の承認やレビューを待って止まっていた時間を、時間の流れで並べます。'))}</p>
         </div>
         <div class="tl-controls">
