@@ -1,5 +1,5 @@
 // Electron メインプロセス
-const { app, BrowserWindow, ipcMain, dialog, shell, Notification, safeStorage, powerMonitor } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Notification, safeStorage, powerMonitor, systemPreferences } = require('electron');
 const path = require('path');
 
 // 承認用の MCP サーバーとして呼ばれたのに ELECTRON_RUN_AS_NODE が効かなかったとき
@@ -113,6 +113,12 @@ const { CloudflareTunnel, findCloudflared, installHint } = require('./src/cloudf
 const { createScheduleApi, notificationClickPlan } = require('./src/schedule-wiring');
 const { TerminalManager } = require('./src/terminal');
 const fs = require('fs');
+const voice = require('./src/voice');
+// getUserMedia の求めが、マイク（音）だけか
+const micOnlyRequest = (details) => {
+  const types = (details && details.mediaTypes) || [];
+  return types.length > 0 && types.every((t) => t === 'audio');
+};
 
 // Finder やスタートメニューから起動しても claude / git / node が見つかるようにする
 fixPath();
@@ -194,7 +200,11 @@ function createWindow() {
     if (url !== appUrl) e.preventDefault();
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.webContents.session.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'clipboard-sanitized-write'));
+  // マイクは、アプリの画面（指示の音声入力）が音だけを求めたときだけ許す（カメラ・画面の共有は許さない）
+  win.webContents.session.setPermissionRequestHandler((wc, permission, cb, details) => {
+    if (permission === 'media') return cb(wc === win?.webContents && micOnlyRequest(details));
+    cb(permission === 'clipboard-sanitized-write');
+  });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.on('closed', () => {
     win = null;
@@ -1096,6 +1106,47 @@ app.whenReady().then(async () => {
     resumeError = (err && err.message) || String(err);
     notifyRemoteOnly();
   });
+
+  // 音声で指示する（PC）: この PC の Whisper で文字にする（src/voice.js）。
+  // マイクも Whisper もこのマシンのものなので、遠隔操作中もホストには送らない（handle ではなく ipcMain で受ける）
+  const voiceSettings = () => ({ whisperPath: store.settings.whisperPath || '', whisperModel: store.settings.whisperModel || '' });
+  const voiceReply = (fn) => async (_e, arg) => {
+    try {
+      return { ok: true, data: await fn(arg) };
+    } catch (err) {
+      return { ok: false, error: (err && err.message) || String(err) };
+    }
+  };
+  ipcMain.handle(
+    'voice:status',
+    voiceReply(() => {
+      const info = voice.detect(voiceSettings());
+      return { available: info.available, reason: info.reason || null, engine: info.engine || null, command: info.command || null, model: info.model || null, platform: process.platform, ...voiceSettings() };
+    }),
+  );
+  ipcMain.handle(
+    'voice:setConfig',
+    voiceReply((cfg) => {
+      for (const k of ['whisperPath', 'whisperModel']) if (cfg && k in cfg) store.settings[k] = String(cfg[k] || '').trim();
+      store.save();
+      return voiceSettings();
+    }),
+  );
+  // 録音を始める前に、macOS のマイクの許可を求める（初めてのときだけダイアログが出る）
+  ipcMain.handle(
+    'voice:askMic',
+    voiceReply(async () => (process.platform === 'darwin' && systemPreferences.askForMediaAccess ? systemPreferences.askForMediaAccess('microphone') : true)),
+  );
+  ipcMain.handle(
+    'voice:transcribe',
+    voiceReply(async (arg) => {
+      const data = arg && arg.audio;
+      const buf = Buffer.isBuffer(data) ? data : data instanceof Uint8Array ? Buffer.from(data) : data instanceof ArrayBuffer ? Buffer.from(new Uint8Array(data)) : null;
+      if (!buf) throw new Error(tr('録音が空です'));
+      // 話す言語は画面の言語と同じとは限らない（英語の画面で日本語を話すと、言語を決めた Whisper は英語に訳してしまう）ので、Whisper に見分けさせる
+      return voice.transcribe(buf, { settings: voiceSettings(), lang: 'auto' });
+    }),
+  );
 
   handle('board:get', () => viewBoard());
   // 留守のあいだのまとめ（開いているリポジトリのタブすべて）。{ since: 前に見た時刻 }

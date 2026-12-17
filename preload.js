@@ -56,6 +56,11 @@ contextBridge.exposeInMainWorld('api', {
   saveFile: (p) => call('file:save', p),
   openFile: () => call('file:open'),
   createCard: (p) => call('card:create', p),
+  // 音声で指示する（PC）: この PC の Whisper の状態・設定、マイクの許可、録音（ArrayBuffer）を文字にする
+  voiceStatus: () => call('voice:status'),
+  setVoiceConfig: (cfg) => call('voice:setConfig', cfg || {}),
+  askMic: () => call('voice:askMic'),
+  transcribe: (audio) => call('voice:transcribe', { audio }),
   estimateTask: (p) => call('card:estimate', p),
   updateCard: (p) => call('card:update', p),
   createFromIssues: (p) => call('card:createFromIssues', p),

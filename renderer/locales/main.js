@@ -1,5 +1,6 @@
 // アプリ本体（main.js と src）の表示文。原文（日本語）がキー。
 (typeof module === 'object' && module.exports ? require('../i18n.js') : I18n).add({
+  "録音が空です": {"en":"The recording is empty","es":"La grabación está vacía","fr":"L’enregistrement est vide","zh":"录音为空"},
   "ホストのタブではこの操作を使えません（このマシンのタブで行うか、ホスト側で行ってください）": {"en":"This action is not available on a host tab (do it on this machine's tab, or on the host).","es":"Esta acción no está disponible en una pestaña del host (hágalo en una pestaña de este equipo, o en el host).","fr":"Cette action n'est pas disponible dans un onglet de l'hôte (faites-la dans un onglet de cette machine, ou sur l'hôte).","zh":"主机的标签页上不能使用此操作（请在本机的标签页上操作，或在主机上操作）。"},
   "未対応の操作です: {channel}": {"en":"Unsupported action: {channel}","es":"Acción no admitida: {channel}","fr":"Action non prise en charge : {channel}","zh":"不支持的操作：{channel}"},
   "この操作は遠隔では使えません: {channel}": {"en":"This action is not available while connected remotely: {channel}","es":"Esta acción no está disponible durante el control remoto: {channel}","fr":"Cette action n'est pas disponible pendant le contrôle à distance : {channel}","zh":"远程连接时不能使用此操作：{channel}"},
