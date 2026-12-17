@@ -2713,6 +2713,12 @@ $('detailBody').addEventListener('keydown', (e) => {
   if (c) sendReplyAnswer(form, c);
 });
 function logActionClick(e) {
+  const ln = e.target.closest('[data-lnact]');
+  if (ln) {
+    const c = card(state.selected);
+    if (c) learningsAction(c, ln);
+    return;
+  }
   const fx = e.target.closest('[data-fixact]');
   if (fx) {
     const c = card(state.selected);
@@ -2993,6 +2999,7 @@ function chatActionsHtml(c) {
     backgroundBoxHtml(c),
     completeBoxHtml(c),
     fixTaskBoxHtml(c),
+    learningsBoxHtml(c),
   ];
   return parts.join('');
 }
@@ -3050,6 +3057,26 @@ function madeFixTask(c) {
   const since = Math.max((c.fixTaskProposal && c.fixTaskProposal.at) || 0, c.afterDoneAt || 0);
   return state.board.cards.filter((x) => x.fromChat === c.id && x.createdAt >= since).sort((a, b) => b.createdAt - a.createdAt)[0] || null;
 }
+// 「学んだこと」の提案（承認すると .worktree-kanban/notes.md に足して、次からのタスクに渡す）
+const pendingLearnings = (c) => ((c && c.learnings) || []).filter((x) => x.state === 'pending');
+function learningsBoxHtml(c) {
+  const items = pendingLearnings(c);
+  if (!items.length) return '';
+  const rows = items.map((x) => tr('<div class="ln-item" data-lid="{id}"><textarea class="ln-text" rows="2" maxlength="300">{text}</textarea><div class="cf-actions"><button class="btn small primary" data-lnact="add" data-lid="{id}">承認して足す</button><button class="btn small ghost" data-lnact="skip" data-lid="{id}">見送る</button></div></div>', { id: esc(x.id), text: esc(x.text) })).join('');
+  return tr('<div class="d-fix d-learn"><b>{v}このリポジトリで学んだこと（{n} 件の提案）</b><small>{who} が、次からのタスクで同じところでつまずかないように書き残しました。承認すると {file} に足し、次からのタスクの最初の指示に添えて渡します。文は直してから承認できます。</small>{rows}{all}</div>', { v: icon('bulb'), n: items.length, who: esc(agentShort(agentOf(c))), file: '<code>.worktree-kanban/notes.md</code>', rows, all: items.length > 1 ? tr('<div class="cf-actions"><button class="btn small" data-lnact="addAll">すべて承認して足す</button></div>') : '' });
+}
+async function learningsAction(c, btn) {
+  if (btn.disabled) return;
+  const act = btn.dataset.lnact;
+  const box = btn.closest('.d-learn');
+  const texts = {};
+  for (const el of box ? box.querySelectorAll('.ln-item') : []) texts[el.dataset.lid] = el.querySelector('.ln-text').value;
+  const ids = act === 'addAll' ? pendingLearnings(c).map((x) => x.id) : [btn.dataset.lid];
+  btn.disabled = true;
+  const r = await run(() => api.settleLearnings(c.id, { ids, approve: act !== 'skip', texts }));
+  btn.disabled = false;
+  if (r && act !== 'skip') toast(r.added && r.added.length ? tr('{file} に足しました', { file: '.worktree-kanban/notes.md' }) : tr('同じことがもうメモにあったので、足しませんでした'), 'ok');
+}
 function fixTaskDraft(c) {
   const p = c.fixTaskProposal;
   return {
@@ -3091,7 +3118,7 @@ function chatPending(c) {
   return !!(c && ((c.questions || []).length || isSpecPending(c) || hasSubtaskProposal(c) || (c.awaitingReply && (c.status === 'review' || c.status === 'failed'))));
 }
 function hasChatActions(c) {
-  return !!(c && (chatPending(c) || isInterrupted(c) || budgetBoxHtml(c) || conflictBoxHtml(c) || subtaskConflictHtml(c) || subtaskNeedsCheck(c)));
+  return !!(c && (chatPending(c) || isInterrupted(c) || budgetBoxHtml(c) || conflictBoxHtml(c) || subtaskConflictHtml(c) || subtaskNeedsCheck(c) || pendingLearnings(c).length));
 }
 // 中身が変わったときだけ描き直す（選びかけのラジオや入力中の文字を消さない）
 function drawLogActions(c, force) {
@@ -5804,6 +5831,8 @@ function renderSettingsView() {
       <small class="muted s-note">${I18n.forHost(tr('切っていても、カードの「直してもらう」から頼めます。取り込むのは、解決していない行コメント・レビューの本文・会話欄のコメント（bot のものも含む）です。'), s.codeHost)}</small>
       <label class="check"><input type="checkbox" id="sSpecCheck" ${s.specCheck !== false ? 'checked' : ''} /> ${tr('新しいタスクの内容が詰まっていなければ、開発を始める前にエージェントと対話して仕様を詰める')}</label>
       <small class="muted s-note">${tr('仕様を詰めるときに、分けたほうがよい大きなタスクなら、エージェントがサブタスクに分けることを提案します（「サブタスクでやる」と答えたら分けます）。開始前のタスクには、進捗タブから手動でサブタスクを足せます（足したあとは「サブタスク」タブで見られます）。')}</small>
+      <label class="check"><input type="checkbox" id="sLearnNotes" ${s.learnNotes !== false ? 'checked' : ''} /> ${tr('タスクが完了・差し戻されたときに、このリポジトリでのはまりどころをエージェントに書き残してもらう')}</label>
+      <small class="muted s-note">${tr('提案はタスクのチャットの最後に出ます。承認したものだけを .worktree-kanban/notes.md に足し、次からのタスクの最初の指示に添えて渡します（コミットすると、チームで同じメモを使えます）。提案を書いてもらう分だけ、少しトークンを使います。')}</small>
       <label class="check"><input type="checkbox" id="sRequireTodos" ${s.requireTodos === true ? 'checked' : ''} /> ${tr('エージェントに、作業を始めるときに必ず TODO リストを作ってもらう')}</label>
       <small class="muted s-note">${tr('オンにすると、小さな作業や追加指示でも TODO リストを作ってもらい、カードと進捗タブの「レビュー待ちまでの見込み」を TODO の完了数から出します。TODO を作る分だけ、少し時間とトークンが増えます。オフのときは、TODO を作るかはエージェントに任せます（作らないときは、エージェントが報告する進み具合から見込みを出します）。TODO のツールがないエージェントは、オンでも進み具合の報告になります。')}</small>
       <label class="field">${tr('<span>サブタスクが終わったら（既定。タスクごとに開始前に変えられます）</span>')}<select id="sSubtaskMerge"><option value="auto"${s.subtaskMerge !== 'review' ? ' selected' : ''}>${tr('自動で親のブランチにマージする')}</option><option value="review"${s.subtaskMerge === 'review' ? ' selected' : ''}>${tr('確かめてからマージする')}</option></select></label>
@@ -6479,6 +6508,8 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         deleteSessionsOnMerge: $('sDeleteSessions').checked,
         specCheck: $('sSpecCheck').checked,
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
+        ...($('sLearnNotes').checked !== (s.learnNotes !== false) ? { learnNotes: $('sLearnNotes').checked } : {}),
+        // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
         ...($('sRequireTodos').checked !== (s.requireTodos === true) ? { requireTodos: $('sRequireTodos').checked } : {}),
         ciAutoFix: $('sCiAutoFix').checked,
         reviewAutoFix: $('sReviewAutoFix').checked,
@@ -6522,6 +6553,7 @@ function sharedKeyLabel(k) {
     allowedTools: tr('許可しておくツール'),
     defaultSkill: tr('最初から選んでおくスキル'),
     specCheck: tr('仕様の確認'),
+    learnNotes: tr('学んだことのメモ'),
     requireTodos: tr('TODO リストを必ず作る'),
     ciAutoFix: tr('CI の失敗の自動修正'),
     reviewAutoFix: tr('レビューコメントの自動修正'),
@@ -6575,6 +6607,7 @@ const SHARED_FIELD_IDS = {
   allowedTools: 'sAllowed',
   defaultSkill: 'sSkill',
   specCheck: 'sSpecCheck',
+  learnNotes: 'sLearnNotes',
   requireTodos: 'sRequireTodos',
   ciAutoFix: 'sCiAutoFix',
   reviewAutoFix: 'sReviewAutoFix',

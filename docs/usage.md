@@ -115,6 +115,15 @@ When you start a new task (written by hand or created from an Issue), the agent 
 - During the spec check, the Issue's Status in Projects does not move to review (it stays In progress)
 - You can turn this off with "If a new task is not specific enough, talk with the agent to pin down the spec before development starts" in Settings
 
+## The repository's "what was learned" notes
+When a task is completed or sent back (you send a follow-up asking for fixes to a task in review), the agent writes down short "pitfalls in this repository" (for example, "Run tests with npm run test:unit; e2e is slow, so do not use it"). This keeps the same send-backs from happening again.
+
+- The suggestions appear at the end of the task's "Chat" tab (and in 🔔). Edit each one if needed, then choose "Approve and add" or "Skip"
+- Only the approved ones are added as bullet points to `.worktree-kanban/notes.md` in the repository. Items already in the notes are not added again
+- The notes are passed along with the first instruction of the next tasks. You can also edit the file by hand. Commit it to share the same notes with your team
+- To write the suggestions, the task's agent is called once more on its own (it does not change files; if there is nothing worth noting, nothing appears)
+- You can turn this off with "When a task is completed or sent back, have the agent write down the pitfalls of this repository" in Settings (per project)
+
 ## Run tasks at a set time (Task scheduler)
 
 Press the menu button (three lines) at the left end of the top bar to switch between "Kanban", "Task scheduler", and "Settings". Kanban is the usual board. For Settings, see [settings.md](settings.md).
