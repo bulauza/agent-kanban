@@ -47,6 +47,8 @@
   const specQuestions = (c) => (isSpecPending(c) && Array.isArray(c.specQuestions) && c.specQuestions.length ? c.specQuestions : null);
   const hasSubtasks = (c) => !!(c && c.subtasks && Array.isArray(c.subtasks.items) && c.subtasks.items.length);
   const subtasksRunning = (c) => !!(c && c.subtasks && c.subtasks.phase === 'run');
+  // 実装の前の計画が出て、人の OK・直す・やめるを待っているか
+  const hasPlanPending = (c) => !!(c && c.planGate && c.planGate.state === 'pending' && (c.status === 'review' || c.status === 'failed'));
   const hasSubtaskProposal = (c) => !!(c && c.subtaskProposal && Array.isArray(c.subtaskProposal.items) && (c.status === 'review' || c.status === 'failed'));
 
   // cards: ボードのカードの一覧（サブタスクの親を探すのに使う）
@@ -56,7 +58,8 @@
   // config: ボードの列の設定（board.boardColumns.config。省くと今までの4つの列）
   function model(cards, config) {
     const list = Array.isArray(cards) ? cards : [];
-    const cfg = BCols().cleanConfig(config && Array.isArray(config.columns) && config.columns.length ? config : BCols().defaultConfig());
+    // AI の改善の提案（まだ選んでいないもの）があれば、デスクトップと同じく左端に「提案」の列を足す
+    const cfg = BCols().withProposals(BCols().cleanConfig(config && Array.isArray(config.columns) && config.columns.length ? config : BCols().defaultConfig()), list);
     // 画面に出す列（key・label・レーン）
     const columns = () => cfg.columns.map((c) => ({ key: c.id, label: () => c.name, stage: c.stage, description: c.description, lanes: c.lanes }));
     const places = new Map();
@@ -89,7 +92,7 @@
     function needsYou(c) {
       if (!c) return false;
       if (subtasksRunning(c) && subNeedsYou(c)) return true;
-      if (hasSubtaskProposal(c)) return true;
+      if (hasSubtaskProposal(c) || hasPlanPending(c)) return true;
       return !!(isInterrupted(c) || (c.questions || []).length || (c.permissions || []).length || (c.awaitingReply && c.status === 'review') || (c.conflict && !c.conflict.resolving && c.status === 'review'));
     }
 
@@ -102,6 +105,7 @@
       if (c.conflict && !c.conflict.resolving && !isActive(c)) return ['conflict', tr('コンフリクト')];
       if (isSpecPending(c)) return ['spec', tr('仕様の確認')];
       if (c.prState === 'OPEN' && c.prChecks && c.prChecks.state === 'FAILURE' && (c.status === 'review' || c.status === 'failed')) return ['conflict', tr('CI 失敗')];
+      if (hasPlanPending(c)) return ['spec', tr('計画の確認')];
       if (hasSubtaskProposal(c)) return ['spec', tr('サブタスクの提案')];
       if (subtasksRunning(c) && (c.status === 'review' || c.status === 'failed')) return subNeedsYou(c) ? ['awaiting', tr('サブタスクが対応待ち')] : ['running', tr('サブタスク実行中')];
       if (c.subtaskOf && subtaskNeedsCheck(c)) return ['awaiting', tr('確認待ち')];
@@ -119,9 +123,9 @@
     }
     // 対応が必要なものを上に、あとは新しい順
     const byAttention = (a, b) => (needsYou(b) ? 1 : 0) - (needsYou(a) ? 1 : 0) || (b.createdAt || 0) - (a.createdAt || 0);
-    // 列ごとのカード（会話は出さない。サブタスクのカードも出し、同じ列に親がいれば親のすぐ下に並べる）
+    // 列ごとのカード（会話と、あとでに置いたタスクは出さない。サブタスクのカードも出し、同じ列に親がいれば親のすぐ下に並べる）
     function columnCards(key) {
-      const sorted = list.filter((c) => c && !isChat(c) && columnOf(c) === key).sort(byAttention);
+      const sorted = list.filter((c) => c && !isChat(c) && !c.later && columnOf(c) === key).sort(byAttention);
       const ids = new Set(sorted.map((c) => c.id));
       const kids = new Map();
       const rest = [];
@@ -266,6 +270,7 @@
     hasSubtasks,
     subtasksRunning,
     hasSubtaskProposal,
+    hasPlanPending,
     canSendFollow,
     waitingBackground,
     composerMode,

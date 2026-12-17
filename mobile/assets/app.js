@@ -571,6 +571,7 @@
       c.error && c.status === 'failed' ? h('div.card-err', { text: c.error }) : null,
       c.lastMessage && !waiting ? h('div.card-msg', { text: MobileMarkdown.plain(c.lastMessage) }) : null,
       BM.isSpecPending(c) ? h('div.card-msg.card-spec', { text: tr('内容が詰まっていないので、開発を開始できません。開いて質問に答えてください') }) : null,
+      BM.hasPlanPending(c) ? h('div.card-msg.card-spec', { text: tr('実装の前の計画が出ています。開いて、OK・直す・やめるを選んでください') }) : null,
       BM.hasSubtaskProposal(c) ? h('div.card-msg.card-spec', { text: tr('サブタスクに分けて進めることを提案しています。開いて、サブタスクでやるかを選んでください') }) : null,
       quickQuestionEl(c),
       quickPermissionEl(c),
@@ -1021,7 +1022,7 @@
       const k = x.cardId ? card(x.cardId) : null;
       return [x.key, x.state, x.title, k && k.status, k && m.subtaskNeedsCheck(k)];
     }) : [];
-    const sig = JSON.stringify([I18n.getLanguage(), c.id, c.status, c.error, c.interrupted, c.conflict, c.permissions, c.questions, c.specState, c.specQuestions, c.awaitingReply, c.subtaskProposal, c.subtasks && c.subtasks.phase, kids, m.subtaskNeedsCheck(c), c.afterDone]);
+    const sig = JSON.stringify([I18n.getLanguage(), c.id, c.status, c.error, c.interrupted, c.conflict, c.permissions, c.questions, c.specState, c.specQuestions, c.awaitingReply, c.planGate, c.subtaskProposal, c.subtasks && c.subtasks.phase, kids, m.subtaskNeedsCheck(c), c.afterDone]);
     box.classList.toggle('hidden', S.tab === 'diff');
     if (sig === S.actionsSig) return;
     const body = $('dBody');
@@ -1043,7 +1044,8 @@
       const qs = BM.specQuestions(c);
       box.appendChild(h('div.box.spec', null, h('b', null, icon('question'), tr('内容が詰まっていないので、開発を開始できません')), h('small', { text: qs ? tr('このすぐ下のフォームで {who} の質問に答えて、仕様を詰めてください。', { who }) : tr('下の欄で、上の {who} の質問に答えて仕様を詰めてください。', { who }) })));
       if (qs) box.appendChild(specFormEl(c, qs, who));
-    } else if (BM.hasSubtaskProposal(c)) box.appendChild(subtaskProposalEl(c, who));
+    } else if (BM.hasPlanPending(c)) box.appendChild(planBoxEl(c, who));
+    else if (BM.hasSubtaskProposal(c)) box.appendChild(subtaskProposalEl(c, who));
     else if (c.awaitingReply && (s === 'review' || s === 'failed')) {
       box.appendChild(h('div.box', null, h('b', null, icon('chat'), tr('{who} が質問しています', { who })), h('small', { text: tr('下の欄に答えを書いて送ると、同じ会話の続きから進めます。') })));
     }
@@ -1173,6 +1175,22 @@
         h('button.btn.ghost', { type: 'button', disabled: !can, text: tr('おまかせで進める'), title: tr('答えていない質問は、{v4} に妥当な案で決めてもらいます', { v4: who }), onclick: (e) => send(true, e.currentTarget) }),
       ),
       h('small.muted', { text: tr('答えていない質問は「おまかせ」として送ります。下の欄に文章で書いて送ってもかまいません。') }),
+    );
+  }
+
+  // 計画の確認: 計画の文は上のチャットにある。書き換えはデスクトップで、直してほしい点は下の欄から文章で送る
+  function planBoxEl(c, who) {
+    return h(
+      'div.box.spec',
+      null,
+      h('b', null, icon('edit'), tr('{who} が、実装の前の計画を出しました', { who })),
+      h('small', { text: tr('上の計画を確かめて、OK なら実装に進みます。直してほしい点は、下の欄に文章で書いて送ると、計画を作り直してもらえます（計画の文を直接書き換えるときは、デスクトップのアプリで行ってください）。') }),
+      h(
+        'div.row',
+        null,
+        h('button.btn.primary', { type: 'button', onclick: (e) => run(() => invoke('plan:approve', { id: c.id }), tr('計画を OK しました。実装を始めます'), e.currentTarget) }, icon('play'), tr('OK・この計画で実装する')),
+        h('button.btn.ghost', { type: 'button', text: tr('やめる'), onclick: (e) => confirm(tr('実装をせずに、このタスクをやめます。よろしいですか？')) && run(() => invoke('plan:cancel', c.id), tr('計画の段階でやめました'), e.currentTarget) }),
+      ),
     );
   }
 

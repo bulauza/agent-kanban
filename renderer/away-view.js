@@ -24,7 +24,7 @@
     }
   };
   const TOUCH_MS = 30 * 1000;
-  const GROUP_ICON = { waiting: 'bell', ci: 'alert', failed: 'alert', done: 'checkCircle', running: 'play' };
+  const GROUP_ICON = { waiting: 'bell', ci: 'alert', failed: 'alert', human: 'users', done: 'checkCircle', running: 'play' };
 
   const V = { summary: null, loading: false, seq: 0, banner: null, bannerClosed: false, timer: null };
 

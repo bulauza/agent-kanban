@@ -1,4 +1,4 @@
-// 画面（カンバン管理 / タスクスケジューラ / 設定）の切り替えと、ハンバーガーメニューの開け閉め、設定画面の左の一覧
+// 画面（カンバン管理 / タスクスケジューラ / タイムライン / 設定）の切り替えと、ハンバーガーメニューの開け閉め、設定画面の左の一覧
 // レンダラ（<script> で読み込む）とテスト（require）の両方から使う。
 (function (root, factory) {
   const api = factory();
@@ -6,7 +6,7 @@
   else root.AppView = api;
 })(typeof self !== 'undefined' ? self : this, function () {
   const tr = (typeof module === 'object' && module.exports ? require('./i18n.js') : I18n).tr;
-  const VIEWS = ['kanban', 'away', 'scheduler', 'settings'];
+  const VIEWS = ['kanban', 'inbox', 'away', 'scheduler', 'timeline', 'settings'];
   const DEFAULT_VIEW = 'kanban';
   const VIEW_KEY = 'agent-kanban.view';
   // 設定画面は起動時に復元しない（次の起動は、その前のカンバンかスケジューラに戻る）
@@ -88,6 +88,7 @@
         { id: 'update', label: tr('アプリの更新'), icon: 'download' },
         { id: 'integrations', label: tr('連携'), icon: 'zap' },
         { id: 'cli', label: tr('CLI・MCP'), icon: 'terminal' },
+        { id: 'hooks', label: tr('フック'), icon: 'zap' },
       ],
     },
     {

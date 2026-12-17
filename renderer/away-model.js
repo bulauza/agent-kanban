@@ -20,7 +20,9 @@
   }
 
   // 並べる順（先にあるものほど、先に対応してほしい）
-  const GROUPS = ['waiting', 'ci', 'failed', 'done', 'running'];
+  // human: マージ・完了したのに、まだ済んでいない人の作業（本番の環境変数・マイグレーションなど）が残っているタスク。
+  // ほかのかたまりとは別に数える（完了のかたまりにも出る）。いつ見ても、済むまで出し続ける
+  const GROUPS = ['waiting', 'ci', 'failed', 'human', 'done', 'running'];
   const DAY_MS = 24 * 60 * 60 * 1000;
   // これより長く離れていたら「留守だった」とみなす
   const AWAY_MS = 10 * 60 * 1000;
@@ -39,6 +41,18 @@
   const isChat = (c) => c.kind === 'chat';
   const ciFailed = (c) => !!(c.prChecks && c.prChecks.state === 'FAILURE' && !(num(c.prChecks.pending) > 0));
   const specPending = (c) => c.specState === 'pending' && (c.status === 'review' || c.status === 'failed');
+  // まだ済んでいない人の作業（src/human-tasks.js が c.humanTasks に載せたもの）
+  const humanLeft = (c) => (Array.isArray(c.humanTasks) ? c.humanTasks : []).filter((x) => x && x.text && !x.done);
+  const merged = (c) => c.status === 'done' || (Array.isArray(c.mergedInto) && c.mergedInto.length > 0) || c.prState === 'MERGED';
+  // 人の作業のかたまりに入れるか（マージ・完了したタスクだけ。会話のカードは除く）
+  function classifyHuman(c) {
+    if (!c || isChat(c) || !merged(c)) return null;
+    const left = humanLeft(c);
+    if (!left.length) return null;
+    const shown = left.slice(0, 3).map((x) => x.text).join(' / ');
+    const reason = left.length > 3 ? tr('まだ済んでいない人の作業: {items} ほか {n} 件', { items: shown, n: left.length - 3 }) : tr('まだ済んでいない人の作業: {items}', { items: shown });
+    return { kind: 'human', reason, rank: 0, at: num(c.mergedAt) || num(c.completedAt) || num(c.finishedAt) || cardTime(c) };
+  }
   const subtaskProposal = (c) => !!(c.subtaskProposal && Array.isArray(c.subtaskProposal.items) && (c.status === 'review' || c.status === 'failed'));
 
   /**
@@ -86,21 +100,23 @@
     const byKind = Object.fromEntries(GROUPS.map((k) => [k, []]));
     for (const c of list) {
       if (repos && !repos.has(c.repoPath || '')) continue;
-      const r = classify(c, list, since);
-      if (!r) continue;
-      byKind[r.kind].push({
-        id: c.id,
-        title: c.title || '',
-        repoPath: c.repoPath || '',
-        status: c.status || '',
-        kind: r.kind,
-        reason: r.reason,
-        rank: r.rank,
-        at: r.at,
-        isNew: r.at >= since,
-        prUrl: c.prUrl || '',
-        ...(c.remote !== undefined ? { remote: !!c.remote } : {}),
-      });
+      // 人の作業が残っているタスクは、ほかのかたまりとは別に「人の作業が残っている」にも出す
+      for (const r of [classify(c, list, since), classifyHuman(c)]) {
+        if (!r) continue;
+        byKind[r.kind].push({
+          id: c.id,
+          title: c.title || '',
+          repoPath: c.repoPath || '',
+          status: c.status || '',
+          kind: r.kind,
+          reason: r.reason,
+          rank: r.rank,
+          at: r.at,
+          isNew: r.at >= since,
+          prUrl: c.prUrl || '',
+          ...(c.remote !== undefined ? { remote: !!c.remote } : {}),
+        });
+      }
     }
     const counts = {};
     const newCounts = {};
@@ -122,6 +138,7 @@
     if (key === 'waiting') return tr('あなた待ち');
     if (key === 'ci') return tr('CI で止まっている');
     if (key === 'failed') return tr('エラーで止まっている');
+    if (key === 'human') return tr('人の作業が残っている');
     if (key === 'done') return tr('完了');
     if (key === 'running') return tr('動いている');
     return key;
@@ -135,6 +152,7 @@
     if (c.waiting) parts.push(tr('{n}件があなた待ち', { n: c.waiting }));
     if (c.ci) parts.push(tr('{n}件が CI で止まっている', { n: c.ci }));
     if (c.failed) parts.push(tr('{n}件がエラーで止まっている', { n: c.failed }));
+    if (c.human) parts.push(tr('{n}件に人の作業が残っている', { n: c.human }));
     const body = parts.length ? parts.join(tr('・')) : tr('新しい出来事はありません');
     return prefix ? tr('前に見てから: {body}', { body }) : body;
   }
@@ -185,5 +203,5 @@
     },
   };
 
-  return { GROUPS, AWAY_MS, DEFAULT_RANGE_MS, classify, summarize, headline, groupLabel, cardTime, Seen };
+  return { GROUPS, AWAY_MS, classifyHuman, DEFAULT_RANGE_MS, classify, summarize, headline, groupLabel, cardTime, Seen };
 });

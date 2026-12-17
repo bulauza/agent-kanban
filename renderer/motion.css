@@ -1,0 +1,139 @@
+/* ふだんの操作の手ざわり（renderer/motion.js と組で使う）
+   動きの量は --m（にぎやか 1・控えめ 0.5・オフ 0）を掛けて決める。
+   html[data-fx] は fx.js が付ける。OS の「視差効果を減らす」でもオフにする */
+:root { --m: 0.5; }
+html[data-fx='lively'] { --m: 1; }
+html[data-fx='subtle'] { --m: 0.5; }
+html[data-fx='off'] { --m: 0; }
+@media (prefers-reduced-motion: reduce) { :root, html[data-fx] { --m: 0; } }
+
+/* ---- hover・押したとき ---- */
+.btn, .icon, .nav-item, .mtab, .tab, .cy-item, .repo-tab {
+  transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-spring);
+}
+.btn:hover:not(:disabled) { transform: translateY(calc(var(--m) * -1px)); box-shadow: 0 calc(var(--m) * 6px) calc(var(--m) * 14px) -8px color-mix(in srgb, var(--accent) 55%, transparent); }
+.btn:active:not(:disabled), .icon:active, .nav-item:active, .cy-item:active { transform: scale(calc(1 - var(--m) * 0.06)); transition-duration: var(--dur-instant); }
+.card:hover:not(.mo-dragging) { transform: translateY(calc(var(--m) * -2px)); }
+.card:active:not(.mo-dragging) { transform: translateY(0) scale(calc(1 - var(--m) * 0.03)); transition-duration: var(--dur-instant); }
+
+/* focus-visible: キーボードで動かしたときは、アクセントの輪ではっきり見せる */
+button:focus-visible, a:focus-visible, summary:focus-visible, [tabindex]:focus-visible, .card:focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+/* ---- カードのドラッグ ---- */
+/* ドラッグの画像（motion.js の liftCard が作る写し）: 少し傾けて、影を濃くする */
+.mo-drag-ghost { z-index: -1; }
+.card.mo-lifted {
+  border-color: color-mix(in srgb, var(--accent) 70%, var(--line));
+  box-shadow: var(--fam-bar), var(--glow-accent), 0 18px 36px -10px rgba(0, 0, 0, 0.75), 0 6px 14px rgba(0, 0, 0, 0.4);
+  opacity: 1;
+}
+/* 元の場所は「抜けた跡」 */
+.card.mo-dragging {
+  opacity: 0.35;
+  border-style: dashed;
+  box-shadow: none;
+  transform: scale(calc(1 - var(--m) * 0.04));
+}
+/* ドラッグ中: 落とせる列はうっすら縁取り、落とせない列は少し沈める */
+.board.mo-drag-active .column { transition: opacity var(--dur-base) var(--ease-out), border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-base) var(--ease-out), transform var(--dur-base) var(--ease-out); }
+.board.mo-drag-active .column.mo-can-drop { border-color: color-mix(in srgb, var(--accent) 40%, var(--line-soft)); border-style: dashed; }
+.board.mo-drag-active .column:not(.mo-can-drop):not(.drop) { opacity: 0.55; }
+.board.mo-drag-active .column.drop { border-style: solid; border-color: var(--accent); }
+/* 落とす先の列: 光らせて、少し前に出す */
+.column.drop {
+  border-style: solid;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 14%, var(--panel)), color-mix(in srgb, var(--accent) 5%, var(--panel)));
+  transform: translateY(calc(var(--m) * -2px));
+  animation: mo-drop-glow 1.4s var(--ease-in-out) infinite;
+}
+.col-slot.drop { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+@keyframes mo-drop-glow {
+  0%, 100% { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent), 0 10px 32px -10px color-mix(in srgb, var(--accent) 60%, transparent); }
+  50% { box-shadow: 0 0 0 calc(2px + var(--m) * 2px) color-mix(in srgb, var(--accent) 42%, transparent), 0 12px calc(32px + var(--m) * 16px) -8px color-mix(in srgb, var(--accent) 80%, transparent); }
+}
+/* 置いたとき: 軽く弾ませる */
+.card.mo-land { animation: mo-land 0.5s var(--ease-spring); }
+@keyframes mo-land {
+  0% { transform: scale(1); }
+  35% { transform: scale(calc(1 + var(--m) * 0.05)) translateY(calc(var(--m) * -3px)); box-shadow: var(--fam-bar), var(--glow-accent), var(--shadow-2); }
+  70% { transform: scale(calc(1 - var(--m) * 0.015)); }
+  100% { transform: scale(1); }
+}
+/* 新しく現れたカード */
+.card.mo-enter { animation: mo-enter var(--dur-slow) var(--ease-out) both; }
+@keyframes mo-enter {
+  from { opacity: 0; transform: translateY(calc(var(--m) * 10px)) scale(calc(1 - var(--m) * 0.04)); }
+}
+
+/* ---- 状態のバッジ: 色はなめらかに、実行中はうっすら脈打つ ---- */
+.badge { transition: color var(--dur-slow) var(--ease-out), background-color var(--dur-slow) var(--ease-out); }
+.card { transition: border-color var(--dur-base) var(--ease-out), box-shadow var(--dur-base) var(--ease-out), transform var(--dur-fast) var(--ease-spring), background-color var(--dur-fast) var(--ease-out), opacity var(--dur-base) var(--ease-out); }
+.card .badge.b-running { animation: mo-breathe 2.2s var(--ease-in-out) infinite; }
+@keyframes mo-breathe {
+  0%, 100% { box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 22%, transparent), 0 0 0 0 color-mix(in srgb, var(--run) 0%, transparent); }
+  50% { box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 40%, transparent), 0 0 calc(var(--m) * 12px) calc(var(--m) * 1px) color-mix(in srgb, var(--run) 45%, transparent); }
+}
+.badge.mo-badge-change, .card .badge.mo-badge-change { animation: mo-badge-pop 0.6s var(--ease-spring); }
+@keyframes mo-badge-pop { 40% { transform: scale(calc(1 + var(--m) * 0.14)); } }
+
+/* ---- 画面の切り替え・モーダル・トースト ---- */
+.board:not(.hidden), .scheduler-view:not(.hidden), .settings-view:not(.hidden) { animation: mo-view-in var(--dur-base) var(--ease-out); }
+@keyframes mo-view-in { from { opacity: 0; transform: translateY(calc(var(--m) * 8px)); } }
+
+.modal:not(.hidden) { animation: mo-fade-in var(--dur-base) var(--ease-out); }
+.modal:not(.hidden) > .modal-box { animation: mo-modal-in var(--dur-slow) var(--ease-spring); }
+@keyframes mo-fade-in { from { opacity: 0; } }
+@keyframes mo-modal-in { from { opacity: 0; transform: translateY(calc(var(--m) * 16px)) scale(calc(1 - var(--m) * 0.06)); } }
+/* 閉じたモーダルの写し（motion.js の fadeOut）。押せないようにして、フェードで消す */
+.modal.mo-ghost-out { pointer-events: none; animation: mo-fade-out var(--dur-base) var(--ease-in) forwards; }
+.modal.mo-ghost-out > .modal-box { animation: mo-modal-out var(--dur-base) var(--ease-in) forwards; }
+@keyframes mo-fade-out { to { opacity: 0; } }
+@keyframes mo-modal-out { to { opacity: 0; transform: translateY(calc(var(--m) * 10px)) scale(calc(1 - var(--m) * 0.04)); } }
+
+.toast:not(.hidden) { animation: mo-toast-in var(--dur-slow) var(--ease-spring); }
+.toast.mo-ghost-out { pointer-events: none; animation: mo-toast-out var(--dur-base) var(--ease-in) forwards; }
+@keyframes mo-toast-in { from { opacity: 0; transform: translate(-50%, calc(var(--m) * 24px)) scale(calc(1 - var(--m) * 0.08)); } }
+@keyframes mo-toast-out { to { opacity: 0; transform: translate(-50%, calc(var(--m) * 16px)); } }
+
+/* ---- 空の列: 待っているロボットと、次にやることのひとこと ---- */
+.col-empty.mo-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 22px 12px; color: var(--text-3); line-height: 1.5; }
+.col-empty.mo-empty .mo-robot { color: color-mix(in srgb, var(--accent) 55%, var(--text-3)); overflow: visible; }
+.col-empty.mo-empty .mo-hint { max-width: 220px; font-size: var(--fs-sm); color: var(--text-2); }
+.col-slot .col-empty.mo-empty { padding: 10px 8px; gap: 4px; }
+.col-slot .col-empty.mo-empty .mo-robot { width: 36px; height: 36px; }
+.mo-robot-body { animation: mo-robot-bob 3.2s var(--ease-in-out) infinite; transform-box: fill-box; }
+.mo-robot-eyes { fill: var(--accent-strong); animation: mo-robot-blink 4.6s infinite; transform-box: fill-box; transform-origin: center; }
+.mo-robot-lamp { fill: var(--st-waiting); animation: mo-robot-lamp 2.4s var(--ease-in-out) infinite; }
+.mo-robot-shadow { opacity: 0.18; animation: mo-robot-shadow 3.2s var(--ease-in-out) infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes mo-robot-bob { 50% { transform: translateY(calc(var(--m) * -3px)); } }
+@keyframes mo-robot-shadow { 50% { transform: scaleX(calc(1 - var(--m) * 0.18)); opacity: 0.12; } }
+@keyframes mo-robot-blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.15); } }
+@keyframes mo-robot-lamp { 50% { opacity: calc(1 - var(--m) * 0.7); } }
+/* ドラッグ中に空の列の上に来たら、ロボットが顔を上げる */
+.column.drop .mo-robot-eyes { transform: translateY(-1px) scale(1.15); animation: none; }
+.column.drop .mo-robot-lamp { fill: var(--st-review); }
+
+/* ---- オフ（設定・OS の reduced-motion）: 動きは止める（色の変化だけは残す） ---- */
+html[data-fx='off'] .card,
+html[data-fx='off'] .btn,
+html[data-fx='off'] .column { transform: none !important; }
+html[data-fx='off'] .column.drop,
+html[data-fx='off'] .card.mo-land,
+html[data-fx='off'] .card.mo-enter,
+html[data-fx='off'] .badge,
+html[data-fx='off'] .board,
+html[data-fx='off'] .scheduler-view,
+html[data-fx='off'] .settings-view,
+html[data-fx='off'] .modal,
+html[data-fx='off'] .modal-box,
+html[data-fx='off'] .toast,
+html[data-fx='off'] .mo-robot *,
+html[data-fx='off'] .mo-robot-body { animation: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .card, .btn, .column { transform: none !important; }
+  .column.drop, .card.mo-land, .card.mo-enter, .badge, .board, .scheduler-view, .settings-view, .modal, .modal-box, .toast, .mo-robot * { animation: none !important; }
+}

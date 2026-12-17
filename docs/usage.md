@@ -31,6 +31,16 @@ You can also create tasks that end without changing source code, such as only wr
 - The SQL or other output appears in the reply on the "Chat" tab. Once you have checked it, press "Mark done" (the same as tasks in a folder not managed by git). Diff, merge, and PR do not appear
 - Competition and Pipelines with parallel paths cannot be used. The task cannot be split into subtasks either
 
+## Priority and run order
+
+Each task has a priority: **High**, **Normal** (the default), or **Low**. Choose it in "+ New task", or change it later on the task's "Info" tab. Cards show "↑High" or "↓Low" (Normal shows nothing).
+
+- When the "Max parallel tasks" limit is reached, waiting tasks start in priority order, and tasks with the same priority start in the order they began waiting. Subtasks and parallel Pipeline branches use their parent's priority unless they have their own
+- **Give way to urgent tasks**: turn on Settings → "General" → "When a high-priority task is waiting at the limit, pause a running lower-priority task" (off by default). Then a High task waiting for a slot pauses the lowest-priority running task (the most recently started one if there are several). The paused task's work so far is committed to its branch, and it goes back to waiting; when a slot frees up, it resumes automatically in the same conversation, where it stopped
+- Even with that setting off, a waiting task's "Info" tab has "Pause a lower-priority task and start now" while a running task with a lower priority exists
+- Stopping a paused task yourself sends it to Review instead of resuming it. Conversations (💬), tasks resolving a conflict, and tasks still running their setup script are never paused
+- From the CLI / MCP: `kanban create --priority high …` / `create_task` with `priority`
+
 ## Drag cards between columns
 You can change a card's column (state) by drag and drop on the board. This changes only the state, without waiting for a merge or PR.
 
@@ -77,6 +87,15 @@ When a task starts, the agent writes down 3–7 items for "what counts as done" 
 When the agent finishes and the task goes to review, it marks each item "met" or "unverified" with evidence: the names of the tests it checked, the screens it looked at (such as the screen comparison), or places in the diff (such as `src/foo.js:120`). A "met" without evidence is treated as "unverified". The card shows "3/5 met · 2 unverified", and the detail panel's "Info" tab lists each item with its result and evidence, so a reviewer can tell from the checklist alone whether anything was left undone.
 
 After a follow-up instruction, the agent is shown the current checklist and asked to add or change items for the follow-up and report them again. The agent writes the checklist as a ` ```done-checklist ` block (JSON) at the end of its reply; the block is not shown in the chat.
+
+
+### Build from a design file and compare with the design
+
+Attach a Figma link or a design image to the instructions and the agent's first message gets a note to build to that design (layout, spacing, colors, font sizes and so on). An image counts as a design when the instructions mention words such as "design", "mock" or "Figma", or when its file name looks like one (`top-mock.png`). The agent reads Figma links through the Figma MCP when it is available.
+
+With "Compare screens before and after the change" turned on under Settings → Scripts, a task that becomes ready for review also gets the design and the built screen (the task's dev server captured at the design's width) side by side with differences in red, in the **Screens** tab. The **Design** list in that tab chooses which designs to compare and against which page (a plain image can be turned into a design there too). Comparing with a Figma frame needs a `node-id` in the link (select the frame and use "Copy link") and a Figma personal access token under Settings → Scripts.
+
+For tasks with a design, the agent is asked to include a "Matches the design" item in the done criteria checklist, and the app rewrites that item from the comparison: met when every design differs by no more than "Max difference to count as Matches the design" (10% by default), otherwise unverified, with the percentage for each design as evidence.
 
 ### Test results on the card
 
@@ -144,6 +163,16 @@ While you write instructions in "New task", pause and the box below the field sh
 
 When something is missing and the same repository has similar past tasks, lines from their instructions that could fill the gap (for example “npm test passes” or “fix renderer/login.js”) are offered. Press "Add" to append one as a bullet at the end of the instructions. The check only compares text locally and does not use an agent (Issue boilerplate is never suggested). Press "×" to hide it in that dialog, or turn it off in Settings → "General".
 
+## Help while writing instructions (@ for files and functions, # for tasks and issues)
+
+Works in the instruction boxes of new tasks, conversations, follow-ups, and editing before start.
+
+- **@ for file and function names**: type `@` and part of a name to get files and function / class definitions from the repository (in a task's follow-up box, from that task's worktree). Choose with ↑↓ and insert with Enter / Tab (Esc closes). Files go in as `@src/store.js` (Claude Code reads the file in this form) and functions as `` `loadCards` (src/store.js:12) ``. Files are those tracked by git (plus new files not added yet, excluding `.gitignore`d ones); functions are definitions whose name contains what you typed (2 characters or more)
+- **# for tasks and issues**: type `#` to get this repository's tasks (title, ID, branch) and open GitHub issues (number, title). Tasks go in as `#task-1a2b3c4d` and issues as `#12`; when you send, a "References" section is added at the end of the instructions with the task's status, branch, worktree, PR, and a summary of its instructions and latest report, or the issue's title and URL, so the agent gets exactly what you meant without searching
+- **Fold pasted logs**: pasting an error log or stack trace (8 lines or more) inserts only the key lines — error lines, the top of each stack trace and your own code's frames, and the last few lines — and attaches the full text as `pasted-log-….txt`. Library frames (`node_modules` and so on) and repeated lines are left out, with the number of skipped lines shown as `⋮ (12)`. "Paste as is" under the box puts the full text back and removes the attachment. Text pasted inside a code block (```) is left as is
+
+It can be turned off in Settings → "General".
+
 ## Dictate instructions by voice (PC and phone)
 
 When typing is a hassle, for example while you are out, you can speak a task’s instructions. What you say is tidied up locally first (fillers such as “um” and “uh”, or `えー` and `あのー` in Japanese, are removed, and spacing and punctuation are cleaned up) and then appended to the end of the instructions. Existing text is kept. The instruction check above then runs as usual and shows what’s missing and lines you could add. The task is not created right away: review the text and press "Create". Tidying is plain local text processing and does not use an agent.
@@ -159,6 +188,19 @@ When you start a new task (written by hand or created from an Issue), the agent 
 - Each time you answer, the agent judges again and asks further questions if needed. Once the spec is settled, it summarizes the decided spec and starts development in the same conversation
 - During the spec check, the Issue's Status in Projects does not move to review (it stays In progress)
 - You can turn this off with "If a new task is not specific enough, talk with the agent to pin down the spec before development starts" in Settings
+
+## Review a plan before implementing
+For big or risky work, stop before time and money go into an implementation that heads the wrong way. The per-project setting "Review a plan before implementing (when to ask for a plan)" decides which tasks get a plan step (default: "Never").
+
+- For those tasks, before writing any code the agent proposes a plan — files to change, approach, how to verify, done-when, and concerns — and stops. If the spec check has questions, those come first
+- The card shows "**Plan review**" (🔔 and desktop notifications also appear), and the end of the "Chat" tab shows the plan with three buttons
+  - **OK, implement this plan**: implementation starts with that plan. You can edit the plan text right in the box; if you edit it and press OK, the edited plan is implemented
+  - **Ask to revise**: write what to change and the agent redoes the plan, returning to "Plan review" (sending text from the box below does the same)
+  - **Cancel**: stops without implementing. The card stays in review; delete it if you don't need it
+- "Only tasks that look high-risk" checks locally (no agent) whether the instructions (title, body, Issue) mention authentication, money, data deletion, migrations, or secrets
+- With "Only tasks marked on the card", "+ New task" shows "Review the plan before implementing"
+- Scheduled tasks that start automatically, tasks that don't change source code, Pipelines, and competitions never get a plan step
+- If the repository has `.worktree-kanban/map.md` (a map of the repository), it is given to the agent as material for the plan
 
 ## Repository map
 When you open a repository for the first time, the agent reads it and writes a "map": an overview, the layout, the main modules, how to run it, how to test it, and things to watch out for. It is passed to the agent as background for every new task, and people can read it as an introduction to the repository. The "what was learned" notes below collect lessons from mistakes; the map prepares what is known from the start.
@@ -207,6 +249,14 @@ How it works:
 - Click a result (or use ↑ / ↓ and Enter) to open it: a card opens its detail panel (switching the repository tab if needed), and a document opens in the dialog, scrolled to the match. "← Back to search" keeps your words
 - With several repository tabs open, choose "This repository" or "All open repositories"
 - The same search is available to the phone page, remote control, and the CLI API (`search:query`, `search:doc`)
+
+## Manual steps for a person
+To avoid "merged, but it does not work in production" (a missing environment variable, a migration nobody ran), steps outside the code that need a person are shown on the card as a checklist (for example, "Add the STRIPE_KEY environment variable in production", "Run the migrations in production", "Configure it in the Apple admin console").
+
+- The agent is asked to list such steps at the end of its final reply (they are hidden from the chat)
+- Each time the agent finishes, the diff is also checked: environment variables newly read by the code (not tests) or added to `.env.example` and similar files (names already used in the base commit are skipped), and new migration files are added, marked "from diff". If the agent wrote the same step, they are merged into one
+- Board cards show "N manual steps left" with the steps still to do, and you can check them off right there. The detail panel's "Info" tab lets you check, remove, and add your own steps
+- The list stays after merging or marking done. If steps are still left when the task is done, 🔔 tells you, and the "While you were away" screen lists the task under "Manual steps left" until they are checked off
 
 ## Run tasks at a set time (Task scheduler)
 
@@ -263,7 +313,35 @@ Choose "Issue watch" under "Type" in a schedule, and at each repeat it checks th
 - **Run history**: only card creation and failures are kept. A check with no new Issues only updates "Last checked" in the detail view. If reading keeps failing, you are notified only the first time
 - **Check now**: "Check now" in the detail view checks without waiting. Cards are handled according to the schedule's setting
 
-> The Issue body and comments become instructions to the agent as they are. Anyone can write them in a public repository, so narrow the target by label or author when you choose "Start automatically". Only people with write access can add labels. Also, even when the project's permission mode is "Allow everything automatically", tasks created from Issues run with file edits automatic and commands needing approval (`acceptEdits`). A malicious Issue can never run commands without approval.
+> The Issue body and comments become instructions to the agent as they are. Anyone can write them in a public repository, so narrow the target by label or author when you choose "Start automatically".
+
+### Have AI propose improvement tasks (Improvement proposals)
+
+Choose "Improvement proposals" under "Type" in a schedule, and at each repeat (once a day suits it) the app reviews the repository and places improvement candidates as cards in a **Proposals** column at the left of the board. The column only appears while there are proposals to choose from.
+
+| Setting | What it does |
+|---|---|
+| Signals to look at | TODO / FIXME comments (`git grep`), lint warnings (runs the `lint` script in `package.json`; scripts that rewrite files, such as ones with `--fix` or `--write`, are not run), outdated npm dependencies (`npm outdated`), flaky tests (the records of "Spot flaky tests"), and low coverage (reads `coverage/coverage-summary.json` or `lcov.info` if present; without a report the agent judges from the code) |
+| Maximum proposals per run | 1–10 (5 by default) |
+| Agent / model | The agent that writes the proposals, and the agent the created tasks use. Pipelines and competitions write the proposals with the default agent |
+| Additional instructions | Optional. Areas to focus on, things to avoid, and so on |
+
+- **In idle time**: when the time comes, it waits until no task is running or queued in that repository, then runs. If tasks keep running for 6 hours or until the next scheduled time, that run is skipped
+- **Nothing starts by itself**: proposals stay in the Proposals column and cannot be started. "Make a task" (on the card or in the detail panel) turns one into a normal Todo task; start it as usual. "Dismiss" removes it, and the same proposal is not made again
+- **You can see it came from AI**: cards made from proposals keep an "AI proposal" chip with the signal it came from, even after they become tasks. The Info tab shows which agent proposed it, from which signal, and why
+- **No duplicates**: titles that match an existing task or a dismissed proposal are not proposed again
+- **Propose now**: "Propose now" in the schedule's detail view runs it right away, without waiting for running tasks
+- No files are changed while proposals are made. If you defined your own board columns, a column whose condition is "AI improvement proposal" (`proposal: true`) is used instead of adding one Only people with write access can add labels. Also, even when the project's permission mode is "Allow everything automatically", tasks created from Issues run with file edits automatic and commands needing approval (`acceptEdits`). A malicious Issue can never run commands without approval.
+
+## Set a task aside for later (pause it and bring it back at a set time)
+
+Tasks you won't work on right away, or ideas you don't want to run yet, can be taken off the board and kept aside. This is separate from "Stop" (which stops a running agent): the task keeps its state (Todo, Review, or Error) and is just hidden from the columns.
+
+- **Setting aside**: press "Later" in a task's details and choose when to bring it back (in 1 hour, tonight 8:00 PM, tomorrow 9:00 AM, next Monday 9:00 AM, a date and time you pick, or no time). In "New task", "Save for later" creates the task without starting it, sets it aside, and then lets you choose the time (closing that dialog keeps it aside with no time).
+- **The Later list**: the "Later" button at the top shows how many tasks are set aside. It lists them with the soonest first, and you can "Change time" or "Bring back now"; click a title to open its details.
+- **Coming back**: at the chosen time the task goes back to its column and you get a bell and desktop notification. If the app was closed at that time, it comes back the next time the app starts. Tasks with no time stay aside until you bring them back. Starting a task that is set aside, or sending it a follow-up, also puts it back on the board.
+- **Which tasks**: Todo, Review and Error tasks. Running or queued tasks (stop them first), completed tasks, conversations, subtasks, tasks running subtasks or Pipeline parallel branches, and tasks in the merge queue can't be set aside.
+- Unlike the Task scheduler (which creates and runs a new task at a set time), this is for putting an existing task aside and being reminded of it later. It is not started automatically when it comes back.
 
 ## Write a daily or weekly digest
 
@@ -372,6 +450,20 @@ The "Progress" tab in the detail panel shows how far a task has come.
 - For a task that has not started, you can edit the title and first instruction here (after it starts, the instruction can be seen at the top of "Chat")
 
 For a competition task, the list of candidates, "Adopt", and "Compare" also appear here. For a subtask, the parent task and how it merges appear. For a task split into subtasks, overall progress appears, and each subtask's state and actions are on the "Subtasks" tab.
+
+## Timeline (see work over time)
+
+Choose "Timeline" in the menu (three lines) to see tasks along a time axis: time runs left to right, one row per task.
+
+- Blue: the agent was running
+- Gray: queued, waiting for a free slot
+- Orange: stopped waiting for a person — a tool approval, an answer to a question, or the spec check
+- Purple: the agent finished and the task waited for review or merge
+- Green line: when the task was merged (or marked done)
+
+The summary shows the running time, the time spent waiting on people and its share, and the tasks that waited longest. Pick 24 hours, 3 days or 7 days, and switch to "By agent" to group rows per agent. Hover a bar for its times and length; click a task name to open its card. Use it to see where work sat waiting on you, and to rethink when you clear reviews in batches or how you set priorities.
+
+State changes are recorded from this version on. Older tasks are drawn as approximate (striped) bars from their start, finish and merge times.
 
 ## Restore an earlier point
 This is separate from moving a card between columns ("Move back", from Done to Review). Here, the work itself returns to a recorded point.

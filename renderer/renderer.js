@@ -1,4 +1,4 @@
-/* global api, icon, agentIcon, NOTIF_ICON, Budget, AppView, tr, I18n, CycleView, CycleModel, TerminalView, BrowserView, BoardColumns, ColumnsEditor */
+/* global api, icon, agentIcon, NOTIF_ICON, Budget, Later, AppView, tr, I18n, CycleView, CycleModel, TerminalView, BrowserView, BoardColumns, ColumnsEditor */
 // 言語の土台（i18n.js）が先に tr を置く。まだ無いときは原文のまま返す
 if (typeof tr !== 'function') {
   var tr = (key, vars) => (vars ? String(key ?? '').replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : key);
@@ -8,9 +8,38 @@ if (typeof I18n === 'undefined') {
 }
 
 // ボードの列とレーン（プロジェクトごと。リポジトリの .worktree-kanban/board.json。なければ今までの4つの列）
+// AI の改善の提案（まだ選んでいないもの）があれば、左端に「提案」の列を足す
 function boardConfig() {
   const bc = state.board && state.board.boardColumns;
-  return (bc && bc.config) || BoardColumns.defaultConfig();
+  return BoardColumns.withProposals((bc && bc.config) || BoardColumns.defaultConfig(), (state.board && state.board.cards) || []);
+}
+// 改善タスクの提案（src/improve.js）: どの手がかりから出た提案か
+function proposalSourceLabel(source) {
+  return { todo: tr('TODO / FIXME'), lint: tr('lint の警告'), deps: tr('古い依存'), flaky: tr('不安定なテスト'), coverage: tr('カバレッジ') }[source] || tr('その他');
+}
+const isProposal = (c) => BoardColumns.isProposal(c);
+// カードの「AI の提案」のしるし。タスクにしたあとも残す（AI が出したタスクだと分かるように）
+function proposalChipHtml(c) {
+  if (!c || !c.proposal) return '';
+  const p = c.proposal;
+  const by = p.by ? agentShort(p.by) : 'AI';
+  const title = tr('{by} が「{source}」から提案したタスクです', { by, source: proposalSourceLabel(p.source) }) + (p.reason ? `\n${p.reason}` : '');
+  return `<div class="card-skill-row"><span class="proposal-chip${isProposal(c) ? ' pending' : ''}" title="${esc(title)}">${icon('zap')}${esc(tr('AI の提案'))}<span class="proposal-src">${esc(proposalSourceLabel(p.source))}</span></span></div>`;
+}
+// まだ選んでいない提案のカード: 理由と「タスクにする」「見送る」
+function proposalActionsHtml(c) {
+  if (!isProposal(c)) return '';
+  return `${c.proposal.reason ? `<div class="card-msg proposal-reason">${esc(c.proposal.reason)}</div>` : ''}
+    <div class="int-quick proposal-actions">
+      <button class="btn small primary" data-proposal-accept="${esc(c.id)}" title="${esc(tr('Todo のタスクにします。開始は、いつものように「開始」を押してから'))}">${icon('check')}${esc(tr('タスクにする'))}</button>
+      <button class="btn small ghost" data-proposal-dismiss="${esc(c.id)}" title="${esc(tr('この提案を消します。同じ提案はもう出しません'))}">${esc(tr('見送る'))}</button>
+    </div>`;
+}
+function acceptProposal(id) {
+  return runBusy(tr('タスクにしています…'), () => api.acceptProposal(id), tr('Todo のタスクにしました'));
+}
+function dismissProposal(id) {
+  return runBusy(tr('見送っています…'), () => api.dismissProposal(id), tr('提案を見送りました'));
 }
 // 画面に出す列（key・label はスイムレーンの表示と共通の形）
 function boardColumns() {
@@ -234,8 +263,12 @@ function toast(msg, kind = 'error') {
   const t = $('toast');
   t.textContent = msg;
   t.className = `toast ${kind}`;
+  toast.shown = { kind, at: Date.now() };
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => t.classList.add('hidden'), kind === 'error' ? 8000 : 3000);
+  toast.timer = setTimeout(() => {
+    Motion.fadeOut(t);
+    t.classList.add('hidden');
+  }, kind === 'error' ? 8000 : 3000);
 }
 async function run(fn, okMsg) {
   try {
@@ -329,6 +362,7 @@ function badgeFor(c) {
   if (waitingBackground(c)) return ['running', tr('バックグラウンド待ち')];
   if (c.conflict && !c.conflict.resolving && c.status !== 'running' && c.status !== 'queued') return ['conflict', tr('コンフリクト')];
   if (isSpecPending(c)) return ['spec', tr('仕様の確認')];
+  if (hasPlanPending(c)) return ['spec', tr('計画の確認')];
   if (c.prState === 'OPEN' && c.prChecks?.state === 'FAILURE' && (c.status === 'review' || c.status === 'failed')) return ['conflict', tr('CI 失敗')];
   if (c.prState === 'OPEN' && c.prReview?.items?.length && (c.status === 'review' || c.status === 'failed')) return ['awaiting', tr('レビューコメント')];
   if (hasSubtaskProposal(c)) return ['spec', tr('サブタスクの提案')];
@@ -450,7 +484,7 @@ function reviewBadgeHtml(c, s) {
 }
 function needsYou(c) {
   if (subtasksRunning(c) && subNeedsYou(c)) return true;
-  if (hasSubtaskProposal(c)) return true;
+  if (hasSubtaskProposal(c) || hasPlanPending(c)) return true;
   return isInterrupted(c) || (c.questions || []).length || (c.permissions || []).length || (c.awaitingReply && c.status === 'review') || (c.conflict && !c.conflict.resolving && c.status === 'review');
 }
 
@@ -814,6 +848,61 @@ async function sendAnswer(cardId, reqId, answers) {
   return run(() => api.answerQuestion(cardId, reqId, answers).then(() => true), answers ? tr('回答しました') : tr('そのまま続けてもらいます'));
 }
 
+// 人がやることのリスト（src/human-tasks.js。エージェントの返事と差分から抜き出したもの）。マージ・完了したあとも残す
+const humanTasksOf = (c) => ((c && c.humanTasks) || []).filter((x) => x && x.id);
+const humanLeft = (c) => humanTasksOf(c).filter((x) => !x.done);
+const CARD_HUMAN_MAX = 3; // ボードのカードに並べる数
+// ボードのカード: まだ済んでいない人の作業を、その場でチェックできるリストにする
+function cardHumanHtml(c) {
+  const left = humanLeft(c);
+  if (!left.length || isChat(c)) return '';
+  const rows = left
+    .slice(0, CARD_HUMAN_MAX)
+    .map((x) => `<label class="ht-row" title="${esc(x.detail ? `${x.text}\n${x.detail}` : x.text)}"><input type="checkbox" data-htdone="${esc(x.id)}" data-card="${esc(c.id)}"><span>${esc(x.text)}</span></label>`)
+    .join('');
+  const more = left.length > CARD_HUMAN_MAX ? `<div class="ht-more">${esc(tr('ほか {n} 件', { n: left.length - CARD_HUMAN_MAX }))}</div>` : '';
+  return `<div class="card-human${c.status === 'done' ? ' after-merge' : ''}"><div class="ht-head">${icon('users')}<span>${esc(tr('人の作業 あと {n} 件', { n: left.length }))}</span></div>${rows}${more}</div>`;
+}
+// 詳細の「情報」タブ: 人がやることのチェックリスト（チェック・消す・足す）
+function humanTasksDetailHtml(c) {
+  if (isChat(c)) return '';
+  const all = humanTasksOf(c);
+  const done = all.length - humanLeft(c).length;
+  const rows = all
+    .map((x) => {
+      const from = x.source === 'diff' ? ` <span class="ht-src">${esc(tr('差分から'))}</span>` : '';
+      return `<li class="ht-item${x.done ? ' done' : ''}"><div class="ht-line"><label><input type="checkbox" data-htdone="${esc(x.id)}" data-card="${esc(c.id)}"${x.done ? ' checked' : ''}><span class="ht-text">${esc(x.text)}</span></label>${from}<button type="button" class="icon ht-del" data-htdel="${esc(x.id)}" title="${esc(tr('リストから消す'))}">✕</button></div>${x.detail ? `<div class="ht-detail">${esc(x.detail)}</div>` : ''}</li>`;
+    })
+    .join('');
+  const head = all.length ? `<span class="muted small">${esc(tr('済み {done} / {all} 件', { done, all: all.length }))}</span>` : '';
+  return `<div class="d-human"><div class="t-head"><b>${icon('users')}${esc(tr('人がやること'))}</b> ${head}</div>
+    <div class="muted small">${esc(tr('本番の環境変数・マイグレーション・管理画面の設定など、コードの外で人の手が必要な作業です。エージェントの返事と差分から抜き出します。マージしたあとも残るので、済んだらチェックを付けてください。'))}</div>
+    ${rows ? `<ul class="ht-list">${rows}</ul>` : ''}
+    <form class="ht-add" data-htadd="${esc(c.id)}"><input type="text" maxlength="200" placeholder="${esc(tr('人の作業を足す（例: 本番の環境変数 STRIPE_KEY を足す）'))}"><button class="btn small" type="submit">${esc(tr('足す'))}</button></form></div>`;
+}
+
+// 優先度（高・中・低）。判断は src/priority.js。カードには「中」以外だけ印を出す
+const PRIORITY_LABEL = { high: tr('優先度: 高'), normal: tr('優先度: 中'), low: tr('優先度: 低') };
+const PRIORITY_SHORT = { high: tr('高'), normal: tr('中'), low: tr('低') };
+function priorityChipHtml(c) {
+  const p = Priority.clean(c.priority);
+  if (p === Priority.DEFAULT || isChat(c)) return '';
+  return `<span class="prio-chip prio-${p}" title="${esc(PRIORITY_LABEL[p])}">${p === 'high' ? '↑' : '↓'}${esc(PRIORITY_SHORT[p])}</span>`;
+}
+function priorityOptionsHtml(sel) {
+  const cur = Priority.clean(sel);
+  return Priority.LEVELS.map((p) => `<option value="${p}" ${p === cur ? 'selected' : ''}>${esc(PRIORITY_SHORT[p])}</option>`).join('');
+}
+// 待機中のタスクを、優先度の低い実行中のタスクに席を譲ってもらって今すぐ始められるか（同時に動かす数の上限で待っているとき）
+function canStartNow(c) {
+  if (!c || c.status !== 'queued' || isChat(c)) return false;
+  const cards = state.board.cards || [];
+  const running = cards.filter((x) => x.status === 'running' && !isChat(x));
+  if (running.length < (Number(state.board.settings.maxParallel) || 1)) return false;
+  const yieldable = running.filter((x) => !x.afterDone && !x.yielding && !x.conflict);
+  return !!Priority.pickYield(yieldable, c.priority);
+}
+
 function cardHtml(c) {
   const waiting = needsYou(c);
   const [bcls] = badgeFor(c);
@@ -826,12 +915,14 @@ function cardHtml(c) {
       ${fam && fam.child ? parentRowHtml(fam.parent) : ''}
       <div class="card-top">
         ${badgeHtml(c)}
+        ${priorityChipHtml(c)}
         ${isUnreadChat(c) ? tr('<span class="unread-chip" title="まだ読んでいない返事があります">未読</span>') : ''}
         ${since ? `<span class="elapsed" data-since="${since}">${elapsed(since)}</span>` : ''}
       </div>
       <div class="card-title">${c.issue ? tr('<a class="issue-chip" data-url="{url}" title="Issue を開く">{key}</a> {v}', { url: (esc(c.issue.url)), key: (esc(IssueRef.keyOf(c.issue))), v: (esc(IssueRef.stripKey(c.title, c.issue))) }) : esc(c.title)}</div>
       ${orchChipsHtml(c)}
       ${CycleView.chipsHtml(c)}
+      ${proposalChipHtml(c)}
       ${c.readOnly ? tr('<div class="card-skill-row"><span class="readonly-chip" title="ソースを変更しないタスク: worktree を作らず、ファイルを書き換えるツールを止めて動かします。確かめたら「完了にする」で完了にします">{v}ソース変更なし</span></div>', { v: (icon('lock')) }) : ''}
       ${c.skill ? tr('<div class="card-skill-row"><span class="skill-chip small" title="最初の指示で使うスキル">{v}/{skill}</span></div>', { v: (icon('zap')), skill: (esc(c.skill)) }) : ''}
       ${c.error && c.status === 'failed' ? `<div class="card-err">${icon('alert')}<span>${esc(c.error)}</span></div>` : ''}
@@ -840,17 +931,22 @@ function cardHtml(c) {
       ${cardEtaHtml(c)}
       ${cardChecklistHtml(c)}
       ${cardTestsHtml(c)}
+      ${cardHumanHtml(c)}
       ${cardBgHtml(c)}
       ${isChat(c) && c.lastMessage && !waiting ? `<div class="card-msg">${esc(plainText(c.lastMessage))}</div>` : ''}
       ${isSpecPending(c) ? tr('<div class="card-msg card-spec">{v}内容が詰まっていないので、開発を開始できません。開いて質問に答えてください</div>', { v: (icon('note')) }) : ''}
+      ${hasPlanPending(c) ? tr('<div class="card-msg card-spec">{v}実装の前の計画が出ています。開いて、OK・直す・やめるを選んでください</div>', { v: (icon('flag')) }) : ''}
       ${hasSubtaskProposal(c) ? tr('<div class="card-msg card-spec">{v}サブタスクに分けて進めることを提案しています。開いて、サブタスクでやるかを選んでください</div>', { v: (icon('branch')) }) : ''}
       ${baseSyncCardHtml(c)}
       ${overlapCardHtml(c)}
       ${cardRiskHtml(c)}
       ${subtasksRunning(c) ? `<div class="card-msg card-sub${subNeedsYou(c) ? ' card-act' : ''}">${icon('branch')}<span>${esc(subPhaseText(c))}</span></div>` : ''}
       ${c.budgetHold ? `<div class="card-msg card-act">${icon('pause')}<span>${esc(tr('予算の上限で止めました。開いて、続けるかを選んでください'))}</span></div>` : ''}
+      ${c.yielding ? `<div class="card-msg">${icon('pause')}<span>${esc(tr('優先度の高いタスクに席を譲るため、一時停止しています…'))}</span></div>` : ''}
+      ${c.paused && c.status === 'queued' ? `<div class="card-msg">${icon('pause')}<span>${esc(tr('優先度の高いタスクに席を譲って一時停止中です。席が空いたら、続きから自動で再開します'))}</span></div>` : ''}
       ${isInterrupted(c) ? tr('<div class="int-quick"><button class="btn small primary" data-resume="{id}" title="中断したところから続けます">{v}再開</button></div>', { id: (c.id), v: (icon('play')) }) : ''}
       ${canCompleteNoGit(c) ? tr('<div class="int-quick"><button class="btn small primary" data-complete="{id}" title="{COMPLETE_TITLE}">{v}完了にする</button></div>', { id: (c.id), COMPLETE_TITLE, v: (icon('check')) }) : ''}
+      ${proposalActionsHtml(c)}
       ${questionCompactHtml(c)}
       ${permissionBlock(c, true)}
       <div class="card-meta">
@@ -1129,11 +1225,14 @@ function renderRemoteInfo() {
   el.onclick = () => openRemoteSettings();
 }
 
-// 表示する画面（カンバン管理 / タスクスケジューラ / 設定）を DOM に反映する
+// 表示する画面（カンバン管理 / タスクスケジューラ / タイムライン / 設定）を DOM に反映する
 function applyView() {
   $('board').classList.toggle('hidden', state.view !== 'kanban');
+  $('inboxView').classList.toggle('hidden', state.view !== 'inbox');
+  $('inboxBtn').classList.toggle('active', state.view === 'inbox');
   $('schedulerView').classList.toggle('hidden', state.view !== 'scheduler');
   $('awayView').classList.toggle('hidden', state.view !== 'away');
+  $('timelineView').classList.toggle('hidden', state.view !== 'timeline');
   $('settingsView').classList.toggle('hidden', state.view !== 'settings');
   document.querySelectorAll('#navMenu [data-view]').forEach((b) => {
     const on = b.dataset.view === state.view;
@@ -1162,6 +1261,29 @@ function renderSchedulerView() {
   else $('schedulerView').innerHTML = tr('<div class="empty-state"><h2>タスクスケジューラを読み込めませんでした</h2><p>アプリを開き直しても直らないときは、最新の版に更新してください。</p></div>');
 }
 
+// タイムライン画面を描く。timeline-view.js が読み込めていなくても、ほかの画面は止めない
+function renderTimelineView() {
+  if (typeof window.TimelineView?.render === 'function') window.TimelineView.render();
+  else $('timelineView').innerHTML = tr('<div class="empty-state"><h2>タイムラインを読み込めませんでした</h2><p>アプリを開き直しても直らないときは、最新の版に更新してください。</p></div>');
+}
+
+// 承認と質問の画面（renderer/inbox-view.js）。読み込めていなくても、ほかの画面は止めない
+function renderInboxView() {
+  if (typeof window.InboxView?.render === 'function') window.InboxView.render();
+  else $('inboxView').innerHTML = tr('<div class="empty-state"><h2>承認と質問の画面を読み込めませんでした</h2><p>アプリを開き直しても直らないときは、最新の版に更新してください。</p></div>');
+}
+// 上の「承認と質問」ボタンの件数（全部のリポジトリ）
+function renderInboxBtn() {
+  const n = typeof window.InboxView?.count === 'function' ? window.InboxView.count(state.board) : 0;
+  const el = $('inboxCount');
+  el.textContent = n > 99 ? '99+' : String(n);
+  el.classList.toggle('hidden', !n);
+  $('inboxBtn').classList.toggle('has-items', n > 0);
+}
+// 承認と質問の画面とカンバンを行き来する
+function toggleInboxView() {
+  setView(state.view === 'inbox' ? 'kanban' : 'inbox');
+}
 // 「留守のあいだ」の画面を描く。away-view.js が読み込めていなくても、ほかの画面は止めない
 function renderAwayView() {
   if (typeof window.AwayView?.render === 'function') window.AwayView.render();
@@ -1177,6 +1299,7 @@ function openScheduleEditor(c) {
 
 function renderBoard() {
   const { settings, cards } = state.board;
+  Fx.configure(settings);
   renderInterruptBanner();
   renderRemoteInfo();
   // Claude Code を使わない設定なら、Claude Code の会話の一覧は出さない
@@ -1186,10 +1309,15 @@ function renderBoard() {
   const running = cards.filter((c) => c.status === 'running' && !isChat(c)).length;
   renderNotifications();
   renderChatBtn();
+  renderLaterBtn();
   $('runInfo').textContent = tr('実行中 {running}/{v}', { running, v: (settings.maxParallel || 1) });
+  renderPlayInfo();
+  renderInboxBtn();
+  if (state.view === 'inbox') return renderInboxView();
   window.AwayView?.renderBanner();
   if (state.view === 'scheduler') return renderSchedulerView();
   if (state.view === 'away') return renderAwayView();
+  if (state.view === 'timeline') return renderTimelineView();
   if (state.view === 'settings') return renderSettingsViewIfStale();
 
   if (!settings.repoPath) {
@@ -1203,13 +1331,16 @@ function renderBoard() {
   // 作り直すとスクロールが先頭に戻るので、ボードと各列の位置を覚えておいて戻す
   const boardEl = $('board');
   const boardScroll = [boardEl.scrollLeft, boardEl.scrollTop];
+  // 状態が変わって列を移ったカードを、前の位置から動かす（FLIP）ために、描き直す前の位置を覚える
+  const motionBefore = Motion.snapshot(boardEl);
   const colScroll = {};
   const scrollKey = (sec, list) => `${sec.dataset.col}|${sec.dataset.lane || ''}|${list.closest('[data-slot]')?.dataset.slot || ''}`;
   boardEl.querySelectorAll('.column[data-col]').forEach((sec) => {
     sec.querySelectorAll('.cards').forEach((list) => (colScroll[scrollKey(sec, list)] = list.scrollTop));
   });
   // サブタスクのカードもボードに出す（どの親のサブタスクかは、カードの「親」の行と左の色の帯で分かる）
-  const boardCards = cards.filter((c) => !isChat(c));
+  // あとでに置いたタスクは列に出さない（上の「あとで」の置き場に出す）
+  const boardCards = cards.filter((c) => !isChat(c) && !c.later);
   // スプリント: 上のタブ・左のサイドバーでは選んだスプリントのタスクだけ、スイムレーンではスプリントごとの段に分ける
   const cv = CycleView.mode();
   boardEl.className = `board cv-${cv}`;
@@ -1235,6 +1366,9 @@ function renderBoard() {
     });
   });
   [boardEl.scrollLeft, boardEl.scrollTop] = boardScroll;
+  Motion.play(boardEl, motionBefore);
+  // ドラッグ中に描き直したら、落とせる列の印を付け直す
+  if (boardDragId) markDropTargets();
   AgentSprite.drawNow();
 }
 
@@ -1266,7 +1400,7 @@ function groupFamilies(sorted) {
 }
 // 列の中身。レーンが2つ以上あれば、上下に区切って出す（withEmpty: 空のときに「なし」を出す）
 function columnInnerHtml(list, col, withEmpty) {
-  const empty = () => (withEmpty ? `<div class="col-empty">${col.stage === 'todo' ? tr('「＋ 新しいタスク」から追加') : tr('なし')}</div>` : '');
+  const empty = () => (withEmpty ? emptyColumnHtml(col) : '');
   if (col.lanes.length <= 1) return `<div class="cards">${list.map(cardHtml).join('') || empty()}</div>`;
   const cfg = boardConfig();
   const laneOf = new Map(list.map((c) => [c.id, (BoardColumns.placeOf(cfg, c) || {}).lane]));
@@ -1279,6 +1413,17 @@ function columnInnerHtml(list, col, withEmpty) {
       </div>`;
     })
     .join('')}</div>`;
+}
+
+// 空の列: 待っているロボットと、次にやることのひとこと
+function emptyColumnHtml(col) {
+  const hint = {
+    todo: tr('「＋ 新しいタスク」で、エージェントに最初の仕事を頼みましょう'),
+    running: tr('Todo のカードをここへドラッグすると、エージェントが動き出します'),
+    review: tr('エージェントの作業が終わると、ここで確かめてもらうのを待ちます'),
+    done: tr('レビューが済んでマージしたタスクが、ここに並びます'),
+  }[col.stage] || tr('カードが来るのを待っています');
+  return `<div class="col-empty mo-empty">${Motion.robotSvg()}<span class="mo-hint">${esc(hint)}</span></div>`;
 }
 
 // 対応が必要なものを上に、あとは新しい順
@@ -1336,6 +1481,14 @@ document.addEventListener('visibilitychange', markSeenIfOpen);
 // ボード上のクリック・ドラッグ（イベント委譲）
 $('board').addEventListener('click', boardClick);
 function boardClick(e) {
+  // カードの「人の作業」: その場でチェックを付ける（カードは開かない）
+  const ht = e.target.closest('.card-human');
+  if (ht) {
+    e.stopPropagation();
+    const box = e.target.closest('input[data-htdone]');
+    if (box) run(() => api.setHumanTask(box.dataset.card, box.dataset.htdone, box.checked));
+    return;
+  }
   // サブタスクのカードの「親」の行: 親のタスクを開く
   const op = e.target.closest('[data-open-card]');
   if (op) {
@@ -1353,6 +1506,18 @@ function boardClick(e) {
   if (cp) {
     e.stopPropagation();
     completeNoGit(card(cp.dataset.complete));
+    return;
+  }
+  const pa = e.target.closest('[data-proposal-accept]');
+  if (pa) {
+    e.stopPropagation();
+    acceptProposal(pa.dataset.proposalAccept);
+    return;
+  }
+  const pd = e.target.closest('[data-proposal-dismiss]');
+  if (pd) {
+    e.stopPropagation();
+    dismissProposal(pd.dataset.proposalDismiss);
     return;
   }
   const tf = e.target.closest('[data-testfix]');
@@ -1409,17 +1574,52 @@ function canDropCard(c, to, slot) {
 }
 let boardDragId = null;
 let boardDragLane = null; // スイムレーンで、ドラッグを始めた段（スプリントの ID か 'none'）
+let boardDragGrab = null; // カードのどこを掴んだか（置いたあと、落とした位置から動かすのに使う）
+let boardDragFrom = ''; // ドラッグを始めた場所（Motion.placeKey）
 $('board').addEventListener('dragstart', (e) => {
   const el = e.target.closest('.card');
   if (!el) return;
   boardDragId = el.dataset.id;
   boardDragLane = el.closest('[data-lane]')?.dataset.lane || null;
   e.dataTransfer.setData('text/plain', el.dataset.id);
+  // 持ち上げたカードは少し傾けて影を濃くする。落とせる列には印を付ける
+  boardDragGrab = Motion.liftCard(e, el);
+  boardDragFrom = Motion.placeKey(el);
+  markDropTargets();
 });
 $('board').addEventListener('dragend', () => {
   boardDragId = null;
   boardDragLane = null;
+  clearDropTargets();
   $('board').querySelectorAll('.column.drop, .col-slot.drop, [data-cycle-drop].drop').forEach((x) => x.classList.remove('drop'));
+});
+// ドラッグ中: 落とせる列（どれかのレーンに落とせればよい）に印を付ける。見た目だけで、落とせるかは dragover で決める
+function markDropTargets() {
+  const c = card(boardDragId);
+  const boardEl = $('board');
+  boardEl.classList.add('mo-drag-active');
+  boardEl.querySelectorAll('.column[data-col]').forEach((col) => {
+    const slots = [...col.querySelectorAll('[data-slot]')];
+    const ok = slots.length ? slots.some((s) => boardDropPlan(c, col, s)) : !!boardDropPlan(c, col, null);
+    col.classList.toggle('mo-can-drop', ok);
+  });
+  // 描き直したあとも、元の場所は「抜けた跡」に見せる
+  if (c) boardEl.querySelector(`.card[data-id="${CSS.escape(c.id)}"]`)?.classList.add('mo-dragging');
+}
+function clearDropTargets() {
+  const boardEl = $('board');
+  boardEl.classList.remove('mo-drag-active');
+  boardEl.querySelectorAll('.mo-can-drop').forEach((x) => x.classList.remove('mo-can-drop'));
+  boardEl.querySelectorAll('.card.mo-dragging').forEach((x) => x.classList.remove('mo-dragging'));
+}
+// ドラッグ中にボードが描き直されると、掴んだカードが外れて dragend がボードまで届かないことがある。
+// ドラッグ中はマウスの移動が来ないので、来たらドラッグは終わっている。印が残らないように片付ける
+document.addEventListener('mousemove', () => {
+  if (!$('board').classList.contains('mo-drag-active')) return;
+  boardDragId = null;
+  boardDragLane = null;
+  clearDropTargets();
+  $('board').querySelectorAll('.column.drop, .col-slot.drop').forEach((x) => x.classList.remove('drop'));
 });
 // 落とす先の列（スイムレーンでは段も）に動かせるか: 列の移動・段の移動のどちらかがあり、どちらも動かせること
 function boardDropPlan(c, col, slotEl) {
@@ -1468,6 +1668,8 @@ $('board').addEventListener('drop', async (e) => {
     e.preventDefault();
     cy.classList.remove('drop');
     boardDragId = null;
+    clearDropTargets();
+    Fx.sound('click');
     return CycleView.dropOn(c, cy.dataset.cycleDrop);
   }
   const col = e.target.closest('.column[data-col]');
@@ -1478,7 +1680,11 @@ $('board').addEventListener('drop', async (e) => {
   const plan = boardDropPlan(c, col, e.target.closest('[data-slot]'));
   const from = boardDragLane;
   boardDragId = null;
+  clearDropTargets();
   if (!plan) return;
+  // 置いた音を鳴らし、次に新しい列で描いたとき、落とした位置から動かして弾ませる
+  Fx.sound('click');
+  if (c && boardDragGrab) Motion.expectLanding(c.id, boardDragFrom, { left: e.clientX - boardDragGrab.dx, top: e.clientY - boardDragGrab.dy });
   if (plan.moveLane) await CycleView.moveLane(c, from, plan.lane);
   if (plan.moveCol) moveCardTo(c, plan.to, plan.slot);
 });
@@ -2046,6 +2252,42 @@ const subtasksRunning = (c) => !!(c && c.subtasks && c.subtasks.phase === 'run')
 // 親のマージ・PR を止めているか（サブタスクが終わって、仕上げが済むまで）
 const subtasksBlockMerge = (c) => !!(c && c.subtasks && (c.subtasks.phase === 'run' || (c.subtasks.phase === 'plan' && c.status !== 'todo')));
 const hasSubtaskProposal = (c) => !!(c && c.subtaskProposal && (c.status === 'review' || c.status === 'failed'));
+// 実装の前の計画が出て、人の OK・直す・やめるを待っているか
+const hasPlanPending = (c) => !!(c && c.planGate && c.planGate.state === 'pending' && (c.status === 'review' || c.status === 'failed'));
+// 計画を挟んだ理由（設定: 毎回 / リスクが高そう / カードで印を付けた）
+function planReasonText(g) {
+  if (!g) return '';
+  if (g.reason === 'always') return tr('このプロジェクトでは、毎回計画を挟みます');
+  if (g.reason === 'flagged') return tr('このタスクに「計画を見てから実装する」の印が付いています');
+  const kinds = ((g.risk && g.risk.kinds) || []).map((k) => PLAN_RISK_LABEL[k] ? PLAN_RISK_LABEL[k]() : k);
+  return tr('指示の文から、リスクが高そうなタスクと判定しました（{v}）', { v: kinds.join(tr('・')) });
+}
+const PLAN_RISK_LABEL = { migration: () => tr('マイグレーション'), delete: () => tr('データの削除'), auth: () => tr('認証'), money: () => tr('お金'), secret: () => tr('秘密情報'), config: () => tr('設定ファイル'), api: () => tr('公開 API') };
+// 計画の確認の箱: 計画の文はその場で書き換えられる。指摘を書いて作り直してもらうこともできる
+function planBoxHtml(c) {
+  const g = c.planGate;
+  const who = esc(agentShort(agentOf(c)));
+  return tr('<div class="sub-box plan-box" id="planBox"><b>{v}{who} が、実装の前の計画を出しました（{n} 回目）</b>\n    <small>{reason}。計画を確かめて、OK なら実装に進みます。計画の文はここで直接書き換えられます（書き換えて OK すると、書き換えた計画で実装します）。</small>\n    <textarea id="planText" class="plan-text" rows="14" spellcheck="false">{text}</textarea>\n    <textarea id="planFeedback" class="plan-feedback" rows="2" placeholder="直してほしい点（「直してもらう」で、{who} に計画を作り直してもらいます）"></textarea>\n    <div class="d-actions"><button class="btn primary" data-sact="planOk">{v2}OK・この計画で実装する</button><button class="btn" data-sact="planRevise">直してもらう</button><button class="btn ghost" data-sact="planCancel">やめる</button></div></div>', { v: (icon('flag')), who, n: (g.round || 1), reason: (esc(planReasonText(g))), text: (esc(g.text || '')), v2: (icon('play')) });
+}
+async function planAction(c, act) {
+  if (act === 'planOk') {
+    const text = $('planText') ? $('planText').value : undefined;
+    if (typeof text === 'string' && !text.trim()) return toast(tr('計画が空です'));
+    return runBusy(tr('実装を始めています…'), () => api.approvePlan(c.id, text), tr('計画を OK しました。実装を始めます'));
+  }
+  if (act === 'planRevise') {
+    const fb = $('planFeedback') ? $('planFeedback').value.trim() : '';
+    if (!fb) {
+      $('planFeedback')?.focus();
+      return toast(tr('直してほしい点を書いてください'));
+    }
+    return runBusy(tr('計画を作り直してもらっています…'), () => api.revisePlan(c.id, fb), tr('計画を作り直してもらいます'));
+  }
+  if (act === 'planCancel') {
+    if (!confirm(tr('実装をせずに、このタスクをやめます。よろしいですか？'))) return;
+    return runBusy(tr('やめています…'), () => api.cancelPlan(c.id), tr('計画の段階でやめました'));
+  }
+}
 // 親のブランチに取り込める状態のサブタスクか
 function subtaskReady(k) {
   return !!k && !!k.worktreePath && (k.status === 'review' || k.status === 'failed') && !k.awaitingReply && !isSpecPending(k) && !k.conflict && !isInterrupted(k) && !(k.questions || []).length && !(k.permissions || []).length;
@@ -2511,6 +2753,7 @@ function subKidsSig(c) {
 // 詳細の上のサブタスクの操作（提案に答える・取り込む・編集の行を足す/外す）
 async function subtaskAction(c, el) {
   const act = el.dataset.sact;
+  if (act === 'planOk' || act === 'planRevise' || act === 'planCancel') return planAction(c, act);
   if (act === 'openTab') return openSubtasksTab();
   if (act === 'openSub') {
     const x = (c.subtasks?.items || []).find((y) => y.key === el.dataset.key);
@@ -2725,9 +2968,10 @@ function bindPromptEdit(c) {
   };
   drawNow();
   const editAttach = attachField({ box: $('editAttach'), input: $('editPrompt'), drop: $('editPrompt').closest('.field') });
+  const editAssist = PromptAssistView.bind($('editPrompt'), { cardId: () => c.id, attach: editAttach });
   $('saveEdit').onclick = async () => {
     const files = editAttach.list();
-    const ok = await runBusy(tr('保存しています…'), () => api.updateCard({ id: c.id, title: $('editTitle').value, prompt: $('editPrompt').value, skill: editSkill || '', attachments: files.length ? files : undefined, removeAttachments: removed.size ? [...removed] : undefined }).then(() => true), tr('保存しました'));
+    const ok = await runBusy(tr('保存しています…'), () => api.updateCard({ id: c.id, title: $('editTitle').value, prompt: editAssist.expand($('editPrompt').value), skill: editSkill || '', attachments: files.length ? files : undefined, removeAttachments: removed.size ? [...removed] : undefined }).then(() => true), tr('保存しました'));
     if (ok) {
       // 外したものはホストでも外れたので、一覧はホストから届く内容に任せる（入力中のタイトル・指示はそのまま）
       removed.clear();
@@ -2924,10 +3168,55 @@ function startTitleEdit(id) {
   input.onblur = () => finish(true);
 }
 
+// ---- エディタで開く（VS Code・Cursor・JetBrains） ----
+// 使えるエディタはこのマシンで探す（遠隔操作中にホストのタブを見ているときは、ホストのフォルダなので出さない）
+const EDITOR_PREF_KEY = 'wtk.preferredEditor';
+const editorUi = { list: null, loading: false, at: 0, preferred: localStorage.getItem(EDITOR_PREF_KEY) || '' };
+
+function loadEditors({ force = false } = {}) {
+  if (editorUi.loading || (!force && editorUi.list && Date.now() - editorUi.at < 60000)) return;
+  if (!api.listEditors) return;
+  editorUi.loading = true;
+  api.listEditors()
+    .then((list) => {
+      editorUi.list = Array.isArray(list) ? list : [];
+      editorUi.at = Date.now();
+    })
+    .catch(() => {})
+    .finally(() => {
+      editorUi.loading = false;
+      if (state.selected) renderDetailHead();
+    });
+}
+
+function preferredEditor() {
+  const list = editorUi.list || [];
+  return list.find((e) => e.id === editorUi.preferred) || list[0] || null;
+}
+
+function editorButtonHtml() {
+  if (viewingHost()) return '';
+  loadEditors();
+  const list = editorUi.list || [];
+  if (!list.length) return '';
+  const cur = preferredEditor();
+  const main = `<button class="btn ghost editor-open" data-act="editor" data-editor="${esc(cur.id)}" title="${esc(tr('この worktree を {name} で開きます。直したところは、次の追加指示でエージェントに伝えます', { name: cur.label }))}">${icon('code')}${esc(tr('{name} で開く', { name: cur.label }))}</button>`;
+  if (list.length < 2) return main;
+  const opts = list.map((e) => `<option value="${esc(e.id)}"${e.id === cur.id ? ' selected' : ''}>${esc(e.label)}</option>`).join('');
+  return `<span class="editor-split">${main}<select class="editor-pick" data-editor-pick title="${esc(tr('開くエディタを選ぶ'))}" aria-label="${esc(tr('開くエディタを選ぶ'))}">${opts}</select></span>`;
+}
+
+function openInEditor(c, id) {
+  if (!c || !id) return;
+  editorUi.preferred = id;
+  localStorage.setItem(EDITOR_PREF_KEY, id);
+  run(() => api.openInEditor(c.id, id));
+}
+
 function renderDetailHead() {
   const c = card(state.selected);
   if (!c) return closeDetailOrBack();
-  const sig = JSON.stringify([c.conflict, c.conflictResolved, c.baseSync, c.status, c.title, c.error, c.branch, c.worktreePath, c.costUsd, c.permissions, c.alwaysAllow, c.mergedInto, c.pushedTo, c.prUrl, c.prBase, c.prState, c.prMergeable, c.prChecks, c.ciFix, c.testReport && [c.testReport.script, c.testReport.ci].map((r) => r && [r.at, r.passed, r.failed, r.failedTests, r.newFailed]), c.testFix, c.doneChecklist && [c.doneChecklist.at, c.doneChecklist.items], c.prReview, c.reviewFix, state.board.settings.integration, c.sessionId, c.forkNext, c.sessions, c.questions, c.awaitingReply, c.specState, c.specQuestions, c.interrupted, c.agent, c.relay, c.compete, competitors(c).map((x) => [x.id, x.status, x.branch]), relayKidsSig(c), c.subtasks, c.subtaskProposal, c.subtaskOf, subKidsSig(c), c.cycleIds, state.board.cycles, c.mergeQueue, c.mergeQueueError, mergeQueuePos(c)]);
+  const sig = JSON.stringify([c.conflict, c.conflictResolved, c.baseSync, c.status, c.title, c.error, c.branch, c.worktreePath, c.costUsd, c.permissions, c.alwaysAllow, c.mergedInto, c.pushedTo, c.prUrl, c.prBase, c.prState, c.prMergeable, c.prChecks, c.ciFix, c.testReport && [c.testReport.script, c.testReport.ci].map((r) => r && [r.at, r.passed, r.failed, r.failedTests, r.newFailed]), c.testFix, c.doneChecklist && [c.doneChecklist.at, c.doneChecklist.items], c.prReview, c.reviewFix, state.board.settings.integration, c.sessionId, c.forkNext, c.sessions, c.questions, c.awaitingReply, c.specState, c.specQuestions, c.planGate, c.interrupted, c.agent, c.relay, c.compete, competitors(c).map((x) => [x.id, x.status, x.branch]), relayKidsSig(c), c.subtasks, c.subtaskProposal, c.subtaskOf, subKidsSig(c), c.cycleIds, state.board.cycles, c.mergeQueue, c.mergeQueueError, mergeQueuePos(c), editorUi.list, editorUi.preferred, viewingHost(), c.later, c.humanTasks, c.proposal]);
   if (sig === state.headSig) return;
   state.headSig = sig;
   const s = c.status;
@@ -2940,7 +3229,9 @@ function renderDetailHead() {
     tr('<button class="btn danger" data-act="discard">削除</button>'),
   ].filter(Boolean) : [
     isInterrupted(c) && tr('<button class="btn primary" data-act="resume" title="中断したところから続けます">{v}再開</button>', { v: (icon('play')) }),
-    s === 'todo' && !isInterrupted(c) && tr('<button class="btn primary" data-act="start">{v}開始</button>', { v: (icon('play')) }),
+    isProposal(c) && `<button class="btn primary" data-act="acceptProposal" title="${esc(tr('Todo のタスクにします。開始は、いつものように「開始」を押してから'))}">${icon('check')}${esc(tr('タスクにする'))}</button>`,
+    isProposal(c) && `<button class="btn ghost" data-act="dismissProposal" title="${esc(tr('この提案を消します。同じ提案はもう出しません'))}">${esc(tr('見送る'))}</button>`,
+    s === 'todo' && !isInterrupted(c) && !isProposal(c) && tr('<button class="btn primary" data-act="start">{v}開始</button>', { v: (icon('play')) }),
     (s === 'running' || s === 'queued') && tr('<button class="btn" data-act="stop">{v}停止</button>', { v: (icon('stop')) }),
     (s === 'review' || s === 'failed') && isNoGit(c) &&
       tr('<button class="btn primary" data-act="complete" title="{COMPLETE_TITLE}">{v}完了にする</button>', { COMPLETE_TITLE, v: (icon('check')) }),
@@ -2954,11 +3245,15 @@ function renderDetailHead() {
     // 完了したタスクは開き直さない。修正は別のタスクにする（このタスクのやりとりを引き継ぐ）
     s === 'done' && tr('<button class="btn" data-act="fixTask" title="このタスクのやりとり（完了後の会話も含む）を引き継いで、修正のための新しいタスクを作ります">{v}修正タスクを作る</button>', { v: (icon('wrench')) }),
     (c.worktreePath || isNoGit(c)) && tr('<button class="btn ghost" data-act="open">フォルダを開く</button>'),
+    (c.worktreePath || isNoGit(c)) && editorButtonHtml(),
+    c.later && `<span class="orch-chip later" title="${esc(tr('ボードの列から外して置いています'))}">${icon('clock')}${esc(laterWhenText(c.later.at))}</span>`,
+    c.later && tr('<button class="btn" data-act="unlater" title="ボードの列に今すぐ戻します">{v}今すぐ戻す</button>', { v: (icon('play')) }),
+    (c.later || !Later.parkError(c)) && `<button class="btn ghost" data-act="later" title="${esc(tr('すぐには進めず、ボードの列から外して置いておきます。決めた日時になったら列に戻して知らせます'))}">${icon('clock')}${c.later ? tr('戻す日時を変える') : tr('あとで')}</button>`,
     CycleView.detailButtonHtml(c),
     canRecap(c) && `<button class="btn ghost" data-act="recap" title="${esc(tr('このタスクの流れ（指示 → 主な操作 → 画面の変化 → マージ）を、GIF とスライドにまとめます'))}">${icon('image')}${esc(tr('振り返り'))}</button>`,
     AppView.canSchedule(c) && tr('<button class="btn ghost" data-act="schedule" title="このタスクの内容をコピーして、スケジュールに登録します（添付ファイルはコピーしません）">{v}スケジュール登録</button>', { v: (icon('calendar')) }),
     // 完了したタスク（完了後の会話の途中も含む）は削除できない
-    s !== 'done' && !c.afterDone && tr('<button class="btn danger" data-act="discard">破棄</button>'),
+    s !== 'done' && !c.afterDone && !isProposal(c) && tr('<button class="btn danger" data-act="discard">破棄</button>'),
   ].filter(Boolean);
   // タイトルを書き換えている途中は、タイトルの段を描き直さない（入力が消えないように）
   if (state.titleEdit && state.titleEdit !== c.id) state.titleEdit = null; // 書き換えの途中でほかのタスクを開いた
@@ -2991,16 +3286,40 @@ function renderDetailHead() {
     : tr('エージェントの作業中は送れません');
 }
 
+// 詳細の「情報」タブの上: AI の改善の提案から作ったタスクなら、どこから・なぜ提案したか
+function proposalInfoHtml(c) {
+  const p = c && c.proposal;
+  if (!p) return '';
+  const by = p.by ? agentShort(p.by) : 'AI';
+  const note = isProposal(c) ? tr('まだ選んでいない提案です。「タスクにする」を押すと Todo のタスクになり、開始できるようになります') : tr('提案からタスクにしました');
+  return `<div class="proposal-info">
+    <div class="proposal-info-head">${icon('zap')}<b>${esc(tr('AI の提案'))}</b><span class="muted small">${esc(tr('{by} が「{source}」から提案', { by, source: proposalSourceLabel(p.source) }))}${p.at ? ` · ${esc(timeAgo(p.at))}` : ''}</span></div>
+    ${p.reason ? `<p>${esc(p.reason)}</p>` : ''}
+    <p class="muted small">${esc(note)}</p>
+  </div>`;
+}
+
 // 詳細の「情報」タブ: エージェント・会話・ブランチ・worktree・PR・コストなど
 function detailMetaHtml(c) {
   const s = c.status;
   const chat = isChat(c);
-  return checklistDetailHtml(c) + testsDetailHtml(c) + tr('<dl class="d-meta">\n      {v}\n      {v2}\n      <dt>モデル</dt><dd>{v3}</dd>\n      {v4}\n      {v5}\n      {v6}\n      {v7}\n      {v8}\n      {v9}\n      {v10}\n      {v11}\n      {v12}\n      {v13}\n    </dl>', { v: (c.issue ? `<dt>Issue</dt><dd><a class="issue-chip" data-url="${esc(c.issue.url)}">${esc(IssueRef.keyOf(c.issue))}</a> ${esc(c.issue.url)}</dd>` : ''), v2: (!chat || c.persona ? tr('<dt>エージェント</dt><dd>{v}{v2}{v3}</dd>', { v: (personaIcon(c.persona, agentOf(c))), v2: (esc(whoLabel(agentOf(c), c.persona))), v3: (c.persona && c.persona.description ? ` <span class="muted small">${esc(c.persona.description)}</span>` : '') }) : ''), v3: (c.model ? esc(c.model) : settingsModel(agentOf(c)) ? tr('{v} <span class="muted small">（設定の既定）</span>', { v: (esc(settingsModel(agentOf(c)))) }) : tr('<span class="muted small">CLI の既定</span>')), v4: (sessionRowHtml(c)), v5: (chat ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（worktree は作りません）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v6: (!chat && c.readOnly ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（ソースを変更しないタスク。worktree は作らず、ファイルを書き換えるツールを止めて、このフォルダで動かします。作ったものはチャットに出ます）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v7: (!chat && isNoGit(c) && !c.readOnly ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（git で管理していないフォルダ。worktree は作らず、このフォルダで直接動かします）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v8: (c.branch ? tr('<dt>ブランチ</dt><dd>{branch} ← {baseBranch}</dd>', { branch: (esc(c.branch)), baseBranch: (esc(c.baseBranch)) }) : ''), v9: (c.worktreePath ? `<dt>worktree</dt><dd class="mono">${esc(c.worktreePath)}</dd>` : ''), v10: (c.prUrl ? `<dt>${prTr(c, 'PR')}</dt><dd><a class="issue-chip" data-url="${esc(c.prUrl)}">${esc(c.prUrl)}</a>${c.prBase ? ` → ${esc(c.prBase)}` : ''}${c.prState === 'MERGED' ? tr('（マージ済み）') : c.prState === 'CLOSED' ? tr('（閉じられました）') : ''}${c.prState === 'OPEN' && c.prMergeable === 'CONFLICTING' ? tr(' <span class="badge b-conflict">コンフリクト</span>{v}', { v: (c.worktreePath && !c.conflict && (s === 'review' || s === 'failed') ? tr(' <button class="btn small" data-act="prConflict">解消する</button>') : '') }) : ''}${ciBadgeHtml(c, s)}${reviewBadgeHtml(c, s)}</dd>` : ''), v11: ((c.mergedInto || []).length ? tr('<dt>マージ済み</dt><dd>{v}</dd>', { v: (c.mergedInto.map((b) => esc(b) + ((c.pushedTo || []).includes(b) ? tr('（origin にも push 済み）') : '')).join(', ')) }) : ''), v12: (c.costUsd ? tr('<dt>コスト</dt><dd>${v}</dd>', { v: (c.costUsd.toFixed(3)) }) : ''), v13: ((c.alwaysAllow || []).length ? tr('<dt>常に許可</dt><dd>{v}</dd>', { v: (c.alwaysAllow.map(esc).join(', ')) }) : '') });
+  return proposalInfoHtml(c) + checklistDetailHtml(c) + testsDetailHtml(c) + humanTasksDetailHtml(c) + priorityDetailHtml(c) + tr('<dl class="d-meta">\n      {v}\n      {v2}\n      <dt>モデル</dt><dd>{v3}</dd>\n      {v4}\n      {v5}\n      {v6}\n      {v7}\n      {v8}\n      {v9}\n      {v10}\n      {v11}\n      {v12}\n      {v13}\n    </dl>', { v: (c.issue ? `<dt>Issue</dt><dd><a class="issue-chip" data-url="${esc(c.issue.url)}">${esc(IssueRef.keyOf(c.issue))}</a> ${esc(c.issue.url)}</dd>` : ''), v2: (!chat || c.persona ? tr('<dt>エージェント</dt><dd>{v}{v2}{v3}</dd>', { v: (personaIcon(c.persona, agentOf(c))), v2: (esc(whoLabel(agentOf(c), c.persona))), v3: (c.persona && c.persona.description ? ` <span class="muted small">${esc(c.persona.description)}</span>` : '') }) : ''), v3: (c.model ? esc(c.model) : settingsModel(agentOf(c)) ? tr('{v} <span class="muted small">（設定の既定）</span>', { v: (esc(settingsModel(agentOf(c)))) }) : tr('<span class="muted small">CLI の既定</span>')), v4: (sessionRowHtml(c)), v5: (chat ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（worktree は作りません）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v6: (!chat && c.readOnly ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（ソースを変更しないタスク。worktree は作らず、ファイルを書き換えるツールを止めて、このフォルダで動かします。作ったものはチャットに出ます）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v7: (!chat && isNoGit(c) && !c.readOnly ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（git で管理していないフォルダ。worktree は作らず、このフォルダで直接動かします）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v8: (c.branch ? tr('<dt>ブランチ</dt><dd>{branch} ← {baseBranch}</dd>', { branch: (esc(c.branch)), baseBranch: (esc(c.baseBranch)) }) : ''), v9: (c.worktreePath ? `<dt>worktree</dt><dd class="mono">${esc(c.worktreePath)}</dd>` : ''), v10: (c.prUrl ? `<dt>${prTr(c, 'PR')}</dt><dd><a class="issue-chip" data-url="${esc(c.prUrl)}">${esc(c.prUrl)}</a>${c.prBase ? ` → ${esc(c.prBase)}` : ''}${c.prState === 'MERGED' ? tr('（マージ済み）') : c.prState === 'CLOSED' ? tr('（閉じられました）') : ''}${c.prState === 'OPEN' && c.prMergeable === 'CONFLICTING' ? tr(' <span class="badge b-conflict">コンフリクト</span>{v}', { v: (c.worktreePath && !c.conflict && (s === 'review' || s === 'failed') ? tr(' <button class="btn small" data-act="prConflict">解消する</button>') : '') }) : ''}${ciBadgeHtml(c, s)}${reviewBadgeHtml(c, s)}</dd>` : ''), v11: ((c.mergedInto || []).length ? tr('<dt>マージ済み</dt><dd>{v}</dd>', { v: (c.mergedInto.map((b) => esc(b) + ((c.pushedTo || []).includes(b) ? tr('（origin にも push 済み）') : '')).join(', ')) }) : ''), v12: (c.costUsd ? tr('<dt>コスト</dt><dd>${v}</dd>', { v: (c.costUsd.toFixed(3)) }) : ''), v13: ((c.alwaysAllow || []).length ? tr('<dt>常に許可</dt><dd>{v}</dd>', { v: (c.alwaysAllow.map(esc).join(', ')) }) : '') });
+}
+
+// 情報タブの優先度: 変える欄と、待機中なら「今すぐ始める」
+function priorityDetailHtml(c) {
+  if (isChat(c)) return '';
+  const now = canStartNow(c)
+    ? ` <button class="btn small" data-act="startNow" title="${esc(tr('優先度の低い実行中のタスクを一時停止して、このタスクに席を譲ってもらいます。止めたタスクは、席が空いたら続きから自動で再開します'))}">${icon('play')}${esc(tr('低い優先度のタスクを一時停止して、今すぐ始める'))}</button>`
+    : '';
+  return `<dl class="d-meta"><dt>${esc(tr('優先度'))}</dt><dd><select id="dPriority" class="prio-select">${priorityOptionsHtml(c.priority)}</select>${now}</dd></dl>`;
 }
 
 function renderInfo(c) {
   const body = $('detailBody');
   body.innerHTML = `<div class="pad">${detailMetaHtml(c)}</div>`;
+  const dp = $('dPriority');
+  if (dp) dp.onchange = () => run(() => api.setPriority(c.id, dp.value), tr('優先度を変えました'));
   const ds = $('dSession');
   if (ds) {
     ds.onchange = async () => {
@@ -3023,6 +3342,22 @@ $('detailBody').addEventListener('click', (e) => {
   if (chip) return run(() => api.openExternal(chip.dataset.url));
   const c = card(state.selected);
   if (c && e.target.closest('[data-act="prConflict"]')) run(() => api.reopenPrConflict(c.id));
+  const hd = e.target.closest('input[data-htdone]');
+  if (hd) run(() => api.setHumanTask(hd.dataset.card, hd.dataset.htdone, hd.checked));
+  const hx = e.target.closest('[data-htdel]');
+  if (c && hx) run(() => api.removeHumanTask(c.id, hx.dataset.htdel));
+});
+// 情報タブの「人がやること」に、自分で作業を足す
+$('detailBody').addEventListener('submit', (e) => {
+  const form = e.target.closest('form[data-htadd]');
+  if (!form) return;
+  e.preventDefault();
+  const input = form.querySelector('input');
+  const text = input.value.trim();
+  if (!text) return;
+  run(() => api.addHumanTask(form.dataset.htadd, text)).then((r) => {
+    if (r) input.value = '';
+  });
 });
 
 // ログの最後の、承認・質問・仕様の確認のフォーム
@@ -3117,6 +3452,14 @@ function logActionClick(e) {
   if (e.target.closest('[data-act], [data-goto], [data-cact]')) detailAction(e);
 }
 $('detailHead').addEventListener('click', (e) => detailAction(e));
+// エディタを選び直したら、そのエディタで開く（次からはそれを使う）
+$('detailHead').addEventListener('change', (e) => {
+  const pick = e.target.closest('[data-editor-pick]');
+  if (!pick) return;
+  state.headSig = '';
+  openInEditor(card(state.selected), pick.value);
+  renderDetailHead();
+});
 // 詳細のボタン（上の段・チャットの最後・進捗タブ）
 async function detailAction(e) {
   const sa = e.target.closest('[data-sact]');
@@ -3144,8 +3487,12 @@ async function detailAction(e) {
     return rewindCard(c, btn.dataset.cp);
   }
   if (act === 'start') runBusy(tr('タスクを開始しています…'), () => api.start(c.id));
+  if (act === 'acceptProposal') acceptProposal(c.id);
+  if (act === 'dismissProposal') dismissProposal(c.id);
   if (act === 'resume') runBusy(tr('再開しています…'), () => api.resume(c.id), tr('再開しました'));
   if (act === 'dismissInterrupted') run(() => api.dismissInterrupted(c.id));
+  if (act === 'later') openLaterDialog(c);
+  if (act === 'unlater') run(() => api.returnLater(c.id), tr('ボードの列に戻しました'));
   if (act === 'editBudget') openBudgetDialog(c);
   if (act === 'continueBudget') {
     const v = $('budgetRaise') ? $('budgetRaise').value.trim() : '';
@@ -3153,7 +3500,9 @@ async function detailAction(e) {
   }
   if (act === 'dismissBudget') run(() => api.dismissBudget(c.id));
   if (act === 'stop') runBusy(tr('停止しています…'), () => api.stop(c.id));
+  if (act === 'startNow') runBusy(tr('席を空けています…'), () => api.startNow(c.id), tr('優先度の低いタスクを一時停止しました。止まったら、このタスクを始めます'));
   if (act === 'open') run(() => api.open(c.id));
+  if (act === 'editor') openInEditor(c, btn.dataset.editor);
   if (act === 'merge') openMerge(c);
   if (act === 'unqueueMerge') {
     const running = c.mergeQueue && c.mergeQueue.state === 'running';
@@ -3334,6 +3683,8 @@ function chatActionsHtml(c) {
     questionFormHtml(c),
     spec
       ? tr('<div class="d-awaiting d-spec"><b>{v}内容が詰まっていないので、開発を開始できません</b><small>{where}</small></div>{form}', { v: (icon('note')), where: (specQuestions(c) ? tr('このすぐ下のフォーム（または下の欄）で、上の {who} の質問に答えて仕様を詰めてください。仕様が詰まると、決まった仕様をまとめてから開発を始めます。', { who }) : tr('下の欄で、上の {who} の質問に答えて仕様を詰めてください。仕様が詰まると、決まった仕様をまとめてから開発を始めます。', { who })), form: (specFormHtml(c)) })
+      : hasPlanPending(c)
+        ? planBoxHtml(c)
       : hasSubtaskProposal(c)
         ? subtaskProposalHtml(c)
       : c.awaitingReply && (s === 'review' || s === 'failed')
@@ -3502,7 +3853,7 @@ function hasLogActions(c) {
 }
 // エージェントからの質問・提案（答えを待っている）
 function chatPending(c) {
-  return !!(c && ((c.questions || []).length || isSpecPending(c) || hasSubtaskProposal(c) || (c.awaitingReply && (c.status === 'review' || c.status === 'failed'))));
+  return !!(c && ((c.questions || []).length || isSpecPending(c) || hasPlanPending(c) || hasSubtaskProposal(c) || (c.awaitingReply && (c.status === 'review' || c.status === 'failed'))));
 }
 function hasChatActions(c) {
   return !!(c && (chatPending(c) || isInterrupted(c) || budgetBoxHtml(c) || conflictBoxHtml(c) || subtaskConflictHtml(c) || subtaskNeedsCheck(c) || pendingLearnings(c).length || pendingAdr(c) || activeOverlaps(c).length));
@@ -4658,6 +5009,21 @@ function attachField({ box, input, drop, enabled = () => true, initial = [] }) {
       render();
     },
     render,
+    // 文字をテキストファイルとして添付する（貼り付けたログの全文）。付けられなければ false
+    addText: (name, text) => {
+      if (!enabled() || items.length >= ATTACH_MAX_FILES) return false;
+      const bytes = new TextEncoder().encode(String(text || ''));
+      if (total() + bytes.length > ATTACH_MAX_BYTES) return false;
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      items.push({ name, mediaType: 'text/plain', size: bytes.length, data: btoa(bin) });
+      render();
+      return true;
+    },
+    removeByName: (name) => {
+      items = items.filter((a) => a.name !== name);
+      render();
+    },
     // 使える・使えないが変わったときだけ描き直す（ファイルを選んでいる途中に、ボタンを作り直さない）
     sync: () => {
       if (enabled() !== shown) render();
@@ -4791,10 +5157,12 @@ const followAttach = attachField({
   drop: $('detailFoot'),
   enabled: () => canSendFollow(card(state.selected)),
 });
+// 追加の指示の欄でも、@ でファイル・関数、# でタスク・Issue を補完し、貼り付けたログを要点だけにする
+const followAssist = PromptAssistView.bind($('followInput'), { cardId: () => state.selected, attach: followAttach });
 
 async function sendFollow() {
   const c = card(state.selected);
-  const msg = $('followInput').value.trim();
+  const msg = followAssist.expand($('followInput').value.trim());
   if (!c || !msg) return;
   const files = followAttach.list();
   const sw = followSwitchOpts(c);
@@ -4802,6 +5170,7 @@ async function sendFollow() {
   if (ok) {
     $('followInput').value = '';
     followAttach.clear();
+    followAssist.reset();
     state.followSkill = null; // スキルはその1回だけ
     resetFollowAgent(); // 替えたエージェントは、カードの今のエージェントになる
     drawFollowSkill();
@@ -4811,6 +5180,7 @@ $('followBtn').onclick = sendFollow;
 onSendKey($('followInput'), sendFollow);
 
 // 詳細の「ブラウザ」タブ（内蔵ブラウザとデザインモード）
+PromptAssistView.init({ api, icon, esc, cards: () => state.board.cards || [], enabled: () => state.board.settings.promptAssist !== false, statusLabel: (c) => badgeFor(c)[1] || '' });
 BrowserView.init({ api, icon, esc, toast, run, card, canSendFollow, viewingHost, newTask: (o) => newTask(o), openModal, closeModal });
 CompareView.init({ api, icon, esc, run, settings: () => state.board.settings || {} });
 VerifyView.init({ api, esc, settings: () => state.board.settings || {} });
@@ -4820,6 +5190,7 @@ VerifyView.init({ api, esc, settings: () => state.board.settings || {} });
 function openModal(html, onReady) {
   state.chatListOpen = false;
   $('modalBox').classList.remove('search-modal'); // 検索の画面の印（ほかのダイアログには残さない）
+  state.laterListOpen = false;
   $('modalBox').innerHTML = html;
   $('modal').classList.remove('hidden');
   onReady?.();
@@ -4827,12 +5198,19 @@ function openModal(html, onReady) {
 function closeModal() {
   // 設定画面の上の Issue ダイアログで gh にログインしたかもしれないので、後ろの gh の欄も確かめ直す
   const ghDialog = state.view === 'settings' && !$('modal').classList.contains('hidden') && $('modal').querySelector('#ghPanel');
+  if (!$('modal').classList.contains('hidden')) globalThis.Motion?.fadeOut($('modal')); // 閉じる動き（写しをフェードで消す）
   $('modal').classList.add('hidden');
   state.chatListOpen = false;
+  state.laterListOpen = false;
   if (ghDialog) refreshGh();
 }
 $('modal').addEventListener('mousedown', (e) => {
   if (e.target === $('modal')) closeModal();
+});
+// 承認と質問の画面のキー操作（Y・N・A など）。ダイアログが開いているときは使わない
+document.addEventListener('keydown', (e) => {
+  if (state.view !== 'inbox' || !$('modal').classList.contains('hidden') || typeof window.InboxView?.onKey !== 'function') return;
+  if (window.InboxView.onKey(e)) e.preventDefault();
 });
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
@@ -5060,6 +5438,7 @@ function newTask(opts = {}) {
      : from ? `<p class="muted small">${tr('会話「{title}」の続きとして、タスクを始めます（会話の内容をエージェントが引き継ぎます。会話そのものはそのまま残ります）。', { title: esc(from.title) })}</p>` : ''}
      <label class="field"><span>${tr('タイトル（省略すると指示の1行目）')}</span><input id="nTitle" placeholder="${esc(tr('例: ログイン画面にパスワード表示ボタンを追加'))}" /></label>
      ${agentFieldHtml('n', from && from.persona && findCustomAgent(from.persona.id) && !from.relay ? CUSTOM_PREFIX + from.persona.id : from && enabledAgents().includes(agentOf(from)) ? agentOf(from) : undefined)}
+     <label class="field"><span>${tr('優先度')}</span><select id="nPriority">${priorityOptionsHtml(fromDone ? from.priority : '')}</select><small>${tr('同時に動かす数の上限に達しているときは、優先度の高いタスクから始めます')}</small></label>
      <div class="field"><span>${tr('エージェントへの指示')}</span><div id="nSkill" class="skill-slot"></div><textarea id="nPrompt" rows="10" placeholder="${esc(tr('やってほしいことを具体的に書いてください。テストの実行方法なども書いておくと確実です。画像やファイルは貼り付け・ドラッグ＆ドロップでも添付できます。'))}"></textarea><div id="nAttach" class="attach-bar"></div><div id="nVoice" class="voice-slot"></div><div id="nLint" class="prompt-lint hidden" aria-live="polite"></div></div>
      <div id="nEstimate" class="estimate hidden" aria-live="polite"></div>
      <details class="more-opts" id="nMore">
@@ -5069,8 +5448,9 @@ function newTask(opts = {}) {
        ${CycleView.fieldHtml('n', fromDone ? CycleModel.cardCycleIds(from, state.board.cards) : CycleView.newTaskIds())}
        <label class="check" title="${esc(tr('SQL を作るだけ・調べるだけなど、ソースコードを変えないタスクにします。worktree とブランチは作らず、リポジトリのフォルダでファイルを書き換えるツールを止めて動かします。作ったものはチャットの返事に出るので、確かめてから「完了にする」を押します'))}"><input type="checkbox" id="nReadOnly" /> ${tr('ソースを変更しない（調べもの・SQL などの生成だけ）')}</label>
      </details>
+     ${(state.board.settings || {}).planGate === 'flagged' ? `<label class="check" title="${esc(tr('コードを書き始める前に、エージェントが「変えるファイル・やり方・確かめ方」の計画を出します。OK すると実装に進みます'))}"><input type="checkbox" id="nPlanReview" /> ${tr('計画を見てから実装する')}</label>` : ''}
      <label class="check"><input type="checkbox" id="nStart" checked /> ${tr('作成したらすぐに開始する')}</label>
-     <div class="modal-actions"><button class="btn ghost" id="nCancel">${tr('キャンセル')}</button><button class="btn primary" id="nOk">${tr('作成（Ctrl/⌘ + Enter）')}</button></div>`,
+     <div class="modal-actions"><button class="btn ghost" id="nCancel">${tr('キャンセル')}</button><button class="btn" id="nLater" title="${esc(tr('すぐには始めず、ボードの列から外して「あとで」に置いておきます（思いついたことをためておけます）。戻す日時はこのあと選べます'))}">${icon('clock')}${tr('あとでに置く')}</button><button class="btn primary" id="nOk">${tr('作成（Ctrl/⌘ + Enter）')}</button></div>`,
     () => {
       if (!from) bindTaskModeTabs();
       bindMoreOpts($('nMore'), !!from);
@@ -5095,19 +5475,32 @@ function newTask(opts = {}) {
       drawSkill();
       $('nAgent').addEventListener('change', drawSkill);
       const att = attachField({ box: $('nAttach'), input: $('nPrompt'), drop: $('nPrompt').closest('.field'), initial: opts.attachments });
+      const assist = PromptAssistView.bind($('nPrompt'), { attach: att });
       bindEstimate();
       bindPromptLint({ box: $('nLint'), input: $('nPrompt'), titleInput: $('nTitle'), exclude: from ? from.id : null });
       bindVoiceInput({ slot: $('nVoice'), input: $('nPrompt') });
-      const submit = async () => {
+      const submit = async (later = false) => {
         const files = att.list();
-        const id = await runBusy(tr('タスクを作成しています…'), () => api.createCard({ title: $('nTitle').value, prompt: $('nPrompt').value, autoStart: $('nStart').checked, session: readSessionField('n'), skill: skillsOnFor(skillAgentOf($('nAgent').value)) ? skill : null, agent: $('nAgent').value, model: readModelField('n', $('nAgent').value), fromChat: from ? from.id : undefined, attachments: files.length ? files : undefined, readOnly: $('nReadOnly').checked || undefined, cycleIds: CycleView.readField('n') }));
-        if (id) {
-          closeModal();
-          opts.onCreated?.(id);
-          selectNew(id);
+        const id = await runBusy(tr('タスクを作成しています…'), () => api.createCard({ title: $('nTitle').value, prompt: assist.expand($('nPrompt').value), autoStart: !later && $('nStart').checked, session: readSessionField('n'), skill: skillsOnFor(skillAgentOf($('nAgent').value)) ? skill : null, agent: $('nAgent').value, model: readModelField('n', $('nAgent').value), fromChat: from ? from.id : undefined, attachments: files.length ? files : undefined, readOnly: $('nReadOnly').checked || undefined, planReview: ($('nPlanReview') && $('nPlanReview').checked) || undefined, cycleIds: CycleView.readField('n'), priority: $('nPriority').value }));
+        if (!id) return;
+        opts.onCreated?.(id);
+        if (later) {
+          // まず時刻を決めずに置いておき、続けて戻す日時を選んでもらう（閉じてもあとでに置いたまま）
+          if ((await run(() => api.setLater(id, null))) === undefined) {
+            closeModal();
+            return selectNew(id);
+          }
+          await refreshBoardFor([id]);
+          const c = card(id);
+          if (c) openLaterDialog(c, { justParked: true });
+          else closeModal();
+          return;
         }
+        closeModal();
+        selectNew(id);
       };
-      $('nOk').onclick = submit;
+      $('nOk').onclick = () => submit();
+      $('nLater').onclick = () => submit(true);
       $('nCancel').onclick = closeModal;
       $('nPrompt').addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit();
@@ -5415,6 +5808,128 @@ $('modalBox').addEventListener('click', (e) => {
   boardClick(e);
 });
 
+// ---------------- あとで ----------------
+// すぐには進めないタスクを、ボードの列から外して置いておく（renderer/later.js）。
+// 決めた日時になると、アプリ本体が列に戻して通知する。日時を決めなければ、手で戻すまで置いておく
+
+function laterWhenText(at) {
+  if (!at) return tr('戻す日時なし');
+  const d = new Date(at);
+  const now = new Date();
+  const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const time = d.toLocaleTimeString(I18n.locale(), { hour: '2-digit', minute: '2-digit' });
+  if (sameDay(d, now)) return tr('今日 {time} に戻す', { time });
+  if (sameDay(d, tomorrow)) return tr('明日 {time} に戻す', { time });
+  return tr('{when} に戻す', { when: d.toLocaleString(I18n.locale(), { month: 'short', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' }) });
+}
+
+function laterCards() {
+  return Later.parkedList(state.board.cards.filter((c) => !isChat(c)));
+}
+
+// 上の「あとで」ボタン: 置いている数を出す
+function renderLaterBtn() {
+  const btn = $('laterBtn');
+  if (!btn) return;
+  const n = laterCards().length;
+  btn.classList.toggle('hidden', !state.board.settings.repoPath);
+  $('laterCount').textContent = String(n);
+  $('laterCount').classList.toggle('hidden', !n);
+  btn.title = n ? tr('あとでに置いているタスクが {n} 件あります', { n }) : tr('すぐには進めないタスクを、ボードの列から外して置いておく場所です');
+  if (state.laterListOpen) drawLaterList();
+}
+
+function openLaterList() {
+  if (!state.board.settings.repoPath) return chooseRepo();
+  openModal('<div id="laterList"></div>');
+  state.laterListOpen = true;
+  drawLaterList();
+}
+
+function drawLaterList() {
+  const box = $('laterList');
+  if (!box) {
+    state.laterListOpen = false;
+    return;
+  }
+  const list = laterCards();
+  box.innerHTML = `<h2>${icon('clock')}${tr('あとで')}</h2>
+    <p class="muted small">${tr('すぐには進めないタスクを、ボードの列から外して置いています。戻す日時を決めたものは、その日時になると元の列に戻して通知します。日時を決めていないものは、手で戻すまでここに置いておきます。')}</p>
+    <div class="later-list">${list
+      .map(
+        (c) => `<div class="later-row" data-id="${esc(c.id)}">
+        <button type="button" class="later-title" data-later-open="${esc(c.id)}" title="${esc(tr('開く'))}">${esc(c.title)}</button>
+        <span class="later-when${c.later.at ? '' : ' muted'}">${icon('clock')}${esc(laterWhenText(c.later.at))}</span>
+        <span class="later-btns"><button type="button" class="btn small ghost" data-later-edit="${esc(c.id)}">${tr('日時を変える')}</button><button type="button" class="btn small" data-later-return="${esc(c.id)}">${tr('今すぐ戻す')}</button></span>
+      </div>`,
+      )
+      .join('') || `<div class="col-empty">${tr('あとでに置いているタスクはありません。タスクの詳細の「あとで」や、新しいタスクの「あとでに置く」から置けます')}</div>`}</div>
+    <div class="modal-actions"><button class="btn ghost" id="laterListClose">${tr('閉じる')}</button><button class="btn primary" id="laterListNew">${tr('＋ 思いついたことを置く')}</button></div>`;
+  $('laterListClose').onclick = closeModal;
+  $('laterListNew').onclick = () => newTask();
+}
+
+$('modalBox').addEventListener('click', (e) => {
+  if (!state.laterListOpen || !e.target.closest('.later-list')) return;
+  const open = e.target.closest('[data-later-open]');
+  if (open) {
+    closeModal();
+    return select(open.dataset.laterOpen);
+  }
+  const edit = e.target.closest('[data-later-edit]');
+  if (edit) {
+    const c = card(edit.dataset.laterEdit);
+    if (c) openLaterDialog(c, { back: openLaterList });
+    return;
+  }
+  const ret = e.target.closest('[data-later-return]');
+  if (ret) run(() => api.returnLater(ret.dataset.laterReturn), tr('ボードの列に戻しました'));
+});
+
+// 戻す日時を選ぶ。justParked: 新しいタスクを「あとでに置く」で作った直後（もう日時なしで置いてある）
+function openLaterDialog(c, { justParked = false, back = null } = {}) {
+  const now = Date.now();
+  const label = { hour: tr('1時間後'), tonight: tr('今夜 20:00'), tomorrow: tr('明日の朝 9:00'), monday: tr('来週の月曜 9:00') };
+  const presets = Later.presets(now);
+  const cur = c.later && c.later.at;
+  const fmt = (at) => new Date(at).toLocaleString(I18n.locale(), { month: 'short', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' });
+  const opt = (value, text, sub, checked) => `<label class="later-opt"><input type="radio" name="laterWhen" value="${esc(value)}"${checked ? ' checked' : ''} /> <span>${text}</span>${sub ? ` <small class="muted">${esc(sub)}</small>` : ''}</label>`;
+  const custom = cur || now + 24 * 3600 * 1000;
+  const firstChecked = !c.later || justParked;
+  openModal(
+    `<h2>${icon('clock')}${justParked ? tr('あとでに置きました') : tr('あとでに置く')}</h2>
+     <p class="muted small">${tr('「{title}」をボードの列から外して置いておきます。選んだ日時になったら元の列に戻して、通知で知らせます。', { title: esc(c.title) })}</p>
+     <div class="later-opts">
+       ${presets.map((p, i) => opt(p.key, label[p.key], fmt(p.at), firstChecked && i === 0)).join('')}
+       ${opt('custom', tr('日時を指定'), '', !firstChecked && !!cur)}
+       <input type="datetime-local" id="laterAt" value="${esc(Later.toInputValue(custom))}" />
+       ${opt('none', tr('日時を決めない（手で戻すまで置いておく）'), '', !firstChecked && !cur)}
+     </div>
+     <div class="modal-actions"><button class="btn ghost" id="laterCancel">${justParked ? tr('日時を決めずに閉じる') : tr('キャンセル')}</button><button class="btn primary" id="laterOk">${c.later ? tr('この日時にする') : tr('あとでに置く')}</button></div>`,
+    () => {
+      $('laterAt').addEventListener('focus', () => {
+        const r = document.querySelector('#modalBox input[name="laterWhen"][value="custom"]');
+        if (r) r.checked = true;
+      });
+      const done = () => (back ? back() : closeModal());
+      $('laterCancel').onclick = done;
+      $('laterOk').onclick = async () => {
+        const v = (document.querySelector('#modalBox input[name="laterWhen"]:checked') || {}).value;
+        const p = presets.find((x) => x.key === v);
+        const at = v === 'none' ? null : v === 'custom' ? Later.fromInputValue($('laterAt').value) : p ? p.at : null;
+        if (v === 'custom' && !Number.isFinite(at)) return toast(tr('戻す日時が読み取れません'));
+        const r = await run(() => api.setLater(c.id, at));
+        if (r === undefined) return;
+        toast(at ? tr('あとでに置きました（{when}）', { when: laterWhenText(at) }) : tr('あとでに置きました'), 'ok');
+        // 列から外れたので、詳細も閉じる（置き場から開いて変えたときは、置き場に戻る）
+        if (state.selected === c.id) closeDetail();
+        done();
+      };
+    },
+  );
+}
+
 // タスクに紐づかない会話を始める（worktree を作らず、リポジトリのフォルダでそのまま話す）
 function newChat() {
   if (!state.board.settings.repoPath) return chooseRepo();
@@ -5440,9 +5955,10 @@ function newChat() {
       drawSkill();
       $('cAgent').addEventListener('change', drawSkill);
       const att = attachField({ box: $('cAttach'), input: $('cMsg'), drop: $('cMsg').closest('.field') });
+      const assist = PromptAssistView.bind($('cMsg'), { attach: att });
       const submit = async () => {
         const files = att.list();
-        const id = await runBusy(tr('会話を始めています…'), () => api.createChat({ message: $('cMsg').value, title: $('cTitle').value, session: firstAgentOf($('cAgent').value) === 'claude' ? readSessionField('c') : { mode: 'new' }, skill: skillsOnFor(skillAgentOf($('cAgent').value)) ? skill : null, agent: $('cAgent').value, model: readModelField('c', $('cAgent').value), attachments: files.length ? files : undefined }));
+        const id = await runBusy(tr('会話を始めています…'), () => api.createChat({ message: assist.expand($('cMsg').value), title: $('cTitle').value, session: firstAgentOf($('cAgent').value) === 'claude' ? readSessionField('c') : { mode: 'new' }, skill: skillsOnFor(skillAgentOf($('cAgent').value)) ? skill : null, agent: $('cAgent').value, model: readModelField('c', $('cAgent').value), attachments: files.length ? files : undefined }));
         if (id) {
           closeModal();
           selectNew(id);
@@ -6747,6 +7263,26 @@ function bindAboutSection(box) {
   );
 }
 
+// 「試す」ボタン: 保存前の選択（演出の強さ・効果音）で出す
+function bindFxSettings() {
+  const box = $('sFxTry');
+  if (!box) return;
+  box.querySelectorAll('[data-fx-kind]').forEach((b) => {
+    b.onclick = () => {
+      const picked = $('sFxLevel').value;
+      Fx.celebrate(b.dataset.fxKind, b, { level: picked });
+      Fx.sound(Fx.SOUND_OF[b.dataset.fxKind], { enabled: $('sFxSound').checked });
+      $('sFxNote').textContent = picked === 'off' ? tr('演出の強さがオフなので、演出は出しません。') : Fx.reducedMotion() ? tr('OS で動きを減らす設定になっているので、演出は出しません。') : tr('保存する前の選択で、演出と音を試せます。');
+    };
+  });
+  box.querySelectorAll('[data-fx-sound]').forEach((b) => {
+    b.onclick = () => {
+      if (!$('sFxSound').checked) $('sFxNote').textContent = tr('効果音がオフなので鳴りません。「効果音を鳴らす」にチェックを付けると試せます。');
+      else Fx.sound(b.dataset.fxSound, { enabled: true });
+    };
+  });
+}
+
 function renderSettingsView() {
   const s = state.board.settings;
   const viewKey = currentSettingsKey();
@@ -6757,19 +7293,35 @@ function renderSettingsView() {
     [...new Set([...(s.baseBranch ? [s.baseBranch] : []), ...info.branches])]
       .map((b) => `<option ${b === s.baseBranch ? 'selected' : ''}>${esc(b)}</option>`)
       .join('');
+  // 演出の欄（演出の強さ・効果音・試すボタン）。保存は「保存」ボタンでほかの設定とまとめて行う
+  const fxLevels = [['lively', tr('にぎやか（紙吹雪）')], ['subtle', tr('控えめ（小さな光や弾み）')], ['off', tr('オフ')]];
+  const fxKinds = [['done', tr('完了')], ['merged', tr('マージ')], ['reviewPassed', tr('レビュー通過')], ['achievement', tr('実績')]];
+  const fxSounds = [['click', tr('クリック')], ['error', tr('エラー')]];
+  const fxHtml = `<label class="field"><span>${tr('演出の強さ')}</span>
+        <select id="sFxLevel">${fxLevels.map(([v, l]) => `<option value="${v}" ${Fx.cleanLevel(s.fxLevel) === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+        <small>${tr('タスクの完了やマージなどの節目に出すお祝いの演出です。OS で「視差効果を減らす」（動きを減らす）を選んでいると、ここの設定にかかわらずオフになります。')}</small></label>
+      <label class="check"><input type="checkbox" id="sFxSound" ${Fx.cleanSound(s.fxSound) ? 'checked' : ''} /> ${tr('効果音を鳴らす（外部の音声ファイルは使わず、その場で合成します）')}</label>
+      <div class="field"><span>${tr('試す')}</span>
+        <div class="fx-try" id="sFxTry">${fxKinds.map(([k, l]) => `<button class="btn small" type="button" data-fx-kind="${k}">${esc(l)}</button>`).join('')}${fxSounds.map(([n, l]) => `<button class="btn small ghost" type="button" data-fx-sound="${n}">${icon('bell')}${esc(l)}</button>`).join('')}</div>
+        <small id="sFxNote">${tr('保存する前の選択で、演出と音を試せます。')}</small></div>`;
   // 節の中身。並びと見出しは AppView.SETTINGS_NAV に合わせる
   const sections = {
     general: `<label class="field"><span>${tr('言語')}</span>
         <select id="sLanguage">${I18n.LANGUAGES.map((l) => `<option value="${l.code}" ${l.code === I18n.getLanguage() ? 'selected' : ''}>${esc(l.label)}</option>`).join('')}</select>
         <small>${tr('表示の言語です。選ぶとすぐに保存して、画面を読み直します。')}</small></label>
-      <label class="field">${tr('<span>同時に動かす数</span>')}<input id="sMax" type="number" min="1" max="10" value="${esc(s.maxParallel)}" /></label>
+      <label class="field">${tr('<span>同時に動かす数</span>')}<input id="sMax" type="number" min="1" max="10" value="${esc(s.maxParallel)}" /><small>${tr('上限に達しているときは、待っているタスクを優先度の高い順（同じなら待ち始めた順）に始めます。')}</small></label>
+      <label class="check"><input type="checkbox" id="sYieldToHigh" ${s.yieldToHigh ? 'checked' : ''} /> ${tr('優先度「高」のタスクが上限で待っているときは、優先度の低い実行中のタスクを一時停止して席を譲る（止めたタスクは、席が空いたら続きから自動で再開します）')}</label>
       <label class="field"><span>${tr('スプリントの表示')}</span>
         <select id="sCycleView">${[['top', tr('ボードの上にタブで並べて切り替える')], ['sidebar', tr('ボードの左のサイドバーで切り替える')], ['lanes', tr('切り替えずに、列の中をスプリントごとの段（スイムレーン）に分ける')]].map(([v, l]) => `<option value="${v}" ${CycleModel.cleanCycleView(s.cycleView) === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
         <small>${tr('スプリントは、期間とゴールを持つタスクのまとまりです（プロジェクトごと）。ボードの「＋ スプリント」から作れます。')}</small></label>
       <label class="field"><span>${tr('進捗のアニメーション')}</span>
         <select id="sProgressScene">${PROGRESS_SCENES.map(([v, l]) => `<option value="${v}" ${AgentSprite.cleanScene(s.progressScene) === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
         <small>${tr('ボードのカードと「進捗」タブで、エージェントが動くアニメーションです。「ランダム」にすると、タスクごとにどれかを選びます（同じタスクはいつも同じ）。')}</small></label>
+      ${fxHtml}
+      <label class="check"><input type="checkbox" id="sPlayOn" ${s.playOn !== false ? 'checked' : ''} /> ${tr('遊びの要素を表示する（ヘッダーの今日の完了数・連続日数、実績、ロボットのレベルと飾り）')}</label>
+      <div class="field"><span></span><div><button class="btn small" type="button" id="sPlayOpen">${tr('実績を見る')}</button></div><small>${tr('オフにしても、完了・マージの記録は続けます（この PC にだけ残します）。')}</small></div>
       <label class="check"><input type="checkbox" id="sPromptLint" ${s.promptLint !== false ? 'checked' : ''} /> ${tr('新しいタスクの指示を書いているあいだに、足りない点（完了の条件・対象のファイルなど）を指摘し、似た過去のタスクから書き足す案を出す')}</label>
+      <label class="check"><input type="checkbox" id="sPromptAssist" ${s.promptAssist !== false ? 'checked' : ''} /> ${tr('指示の欄で @ を打つとファイル名・関数名、# を打つとタスク・Issue を補完する。貼り付けたエラーのログ・スタックトレースは要点だけにして、全文を添付する')}</label>
       <div class="field voice-settings" id="sVoiceBox">
         <span>${tr('音声入力（この PC の Whisper）')}</span>
         <small class="muted" id="sVoiceState"></small>
@@ -6787,6 +7339,8 @@ function renderSettingsView() {
       <div id="sTrackers" class="tracker-list">${tr('連携先を確かめています…')}</div>`,
     cli: `<small class="muted s-note">${tr('エージェントや外のスクリプトから、タスクを作る・状態を見る・操作する（開始・承認・マージ・削除・Pipeline の起動など）ためのコマンド（wtk）と MCP サーバーです。')}</small>
       <div id="sCli" class="remote-box">${tr('状態を読み込み中…')}</div>`,
+    hooks: `<small class="muted s-note">${tr('タスクが完了したとき・マージしたとき・承認待ちになったときなどに、自分で書いたコマンドや Webhook を呼びます。社内のチャットへの投稿・デプロイの開始・ランプを光らせる、などに使えます。この PC だけの設定で、リポジトリの共有の設定・遠隔操作・スマホからは変えられません。')}</small>
+      <div id="sHooks">${tr('状態を読み込み中…')}</div>`,
     branch: `<label class="field">${tr('<span>ベースブランチ（worktree の作成元・マージ先）</span>')}
         <select id="sBase">${baseOptions({ branches: [], current: '' })}</select></label>
       <label class="field">${tr('<span>レビュー後の取り込み方</span>')}
@@ -6838,6 +7392,12 @@ function renderSettingsView() {
           </div>
           <div class="vc-pw-row"><small id="sVcPwState" class="muted"></small> <button class="btn small ghost" type="button" id="sVcPwClear" hidden>${tr('パスワードを消す')}</button></div>
           <small>${tr('アカウントとパスワードは、画面を撮る前のログインと、内蔵ブラウザでこのプロジェクトの開発サーバーを開いたときの自動ログインに使います。パスワードは OS の安全な保存先の鍵で暗号化して、この PC にだけ保存します（チームで共有するファイルには入れません）。')}</small>
+          <div class="row">
+            <label class="field">${tr('<span>「デザインと一致」とみなす違い（%以下）</span>')}<input id="sVcDesignMax" type="number" min="0.1" max="100" step="0.1" value="${esc(s.visualCompareDesignMax || 10)}" /></label>
+            <label class="field">${tr('<span>Figma のアクセストークン（全プロジェクト共通）</span>')}<input id="sFigmaToken" type="password" autocomplete="new-password" value="" /></label>
+          </div>
+          <div class="vc-pw-row"><small id="sFigmaState" class="muted"></small> <button class="btn small ghost" type="button" id="sFigmaClear" hidden>${tr('トークンを消す')}</button></div>
+          <small>${tr('指示にデザインの画像や Figma のリンクを付けたタスクでは、デザインと「できた画面」も並べて、違うところに色を付けます。違いがこの割合以下なら、完了の条件の「デザインと一致」を満たしたことにします。Figma のフレームを画像にするには、Figma の個人のアクセストークン（File content の読み取り）が要ります。トークンは OS の安全な保存先に暗号化して保存します。')}</small>
         </div>
       </div>
       <div class="field">
@@ -6881,6 +7441,8 @@ function renderSettingsView() {
       <label class="check"><input type="checkbox" id="sReviewAutoFix" ${s.reviewAutoFix === true ? 'checked' : ''} /> ${I18n.forHost(tr('PR にレビューコメントが付いたら、エージェントに直してもらって push し、コメントに返信して解決する（続けて 3 回まで）'), s.codeHost)}</label>
       <small class="muted s-note">${I18n.forHost(tr('切っていても、カードの「直してもらう」から頼めます。取り込むのは、解決していない行コメント・レビューの本文・会話欄のコメント（bot のものも含む）です。'), s.codeHost)}</small>
       <label class="check"><input type="checkbox" id="sSpecCheck" ${s.specCheck !== false ? 'checked' : ''} /> ${tr('新しいタスクの内容が詰まっていなければ、開発を始める前にエージェントと対話して仕様を詰める')}</label>
+      <label class="field">${tr('<span>実装の前に計画を見る（計画を挟む条件）</span>')}<select id="sPlanGate">${[['off', tr('挟まない')], ['always', tr('毎回挟む')], ['risky', tr('リスクが高そうなタスクだけ')], ['flagged', tr('カードで印を付けたタスクだけ')]].map(([v, l]) => `<option value="${v}"${(s.planGate || 'off') === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
+        <small>${tr('挟むタスクでは、コードを書き始める前にエージェントが「変えるファイル・やり方・確かめ方・完了の条件」の計画を出して止まります。OK・直す（指摘を書いて作り直してもらう、または計画を直接書き換える）・やめるを選ぶと進みます。「リスクが高そう」は、指示の文に認証・お金・データの削除・マイグレーション・秘密情報にかかわる言葉があるものです。「カードで印を付けた」は、新しいタスクの「計画を見てから実装する」に印を付けたものです。予約で自動で始めるタスク・ソースを変えないタスク・Pipeline・競争には挟みません。')}</small></label>
       <small class="muted s-note">${tr('仕様を詰めるときに、分けたほうがよい大きなタスクなら、エージェントがサブタスクに分けることを提案します（「サブタスクでやる」と答えたら分けます）。開始前のタスクには、進捗タブから手動でサブタスクを足せます（足したあとは「サブタスク」タブで見られます）。')}</small>
       <label class="check"><input type="checkbox" id="sAutoModel" ${s.autoModel === true ? 'checked' : ''} /> ${tr('タスクに合わせてモデルを選ぶ（小さな直しは安いモデル、設計を伴うものは強いモデル）')}</label>
       <small class="muted s-note">${tr('タスクを作るときにモデルを選ばなかったら、仕様の確認のときにエージェントに作業の種類（小さな直し・ふつう・設計を伴う）を答えてもらい、その種類に合うモデルに替えてから開発を始めます（仕様の確認がオンのときだけ）。完了したタスクの種類・モデル・差し戻しの数を .worktree-kanban/model-stats.json に記録し、安いほうのモデルで差し戻しが続いた種類は、1段上のモデルにします。モデルの段階は「エージェント」の設定で確かめられます。')}</small>
@@ -7004,6 +7566,8 @@ function renderSettingsView() {
   });
   $('settingsTabs').querySelectorAll('[data-scope]').forEach((b) => (b.onclick = () => showSettingsScope(b.dataset.scope)));
   bindAboutSection($('settings-about'));
+  bindFxSettings();
+  if ($('sPlayOpen')) $('sPlayOpen').onclick = openAchievements;
   // ボードの列とレーン（保存は「保存」ボタンとは別。変換の結果を確かめてから、その場で書く）
   ColumnsEditor.render($('sColumnsBox'), state.board.boardColumns);
 
@@ -7481,6 +8045,7 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
   };
   drawTrackers();
   drawCliSettings();
+  drawHooksSettings();
   refreshGh();
   bindUpdatePanel();
   // 言語は保存ボタンを待たず、選んだら手元の設定へ書いて画面を読み直す
@@ -7504,6 +8069,16 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
     $('sVcPwClear').hidden = !(st && st.hasPassword);
   };
   if (api.visualCompareLogin) api.visualCompareLogin().then(drawVcLogin).catch(() => drawVcLogin(null));
+  const drawFigma = (st) => {
+    if (!$('sFigmaState')) return;
+    $('sFigmaState').textContent = !st ? '' : st.hasToken ? tr('Figma のトークンは保存済みです（変えるときだけ入れてください）') : st.available ? tr('Figma のトークンはまだ保存していません') : tr('このマシンでは OS の安全な保存先を使えないので、トークンを保存できません（平文では保存しません）');
+    $('sFigmaClear').hidden = !(st && st.hasToken);
+  };
+  if (api.figmaState) api.figmaState().then(drawFigma).catch(() => drawFigma(null));
+  $('sFigmaClear').onclick = async () => {
+    const st = await run(() => api.setFigmaToken(''), tr('トークンを消しました'));
+    if (st) drawFigma(st);
+  };
   $('sVcPwClear').onclick = async () => {
     const st = await run(() => api.visualCompareSetPassword(''), tr('パスワードを消しました'));
     if (st) drawVcLogin(st);
@@ -7553,6 +8128,7 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         ...(String($('sPortStart').value) !== String(s.portStart || 20000) ? { portStart: $('sPortStart').value } : {}),
         ...(String($('sPortCount').value) !== String(s.portCount || 10) ? { portCount: $('sPortCount').value } : {}),
         ...($('sVisualCompare').checked !== (s.visualCompare === true) ? { visualCompare: $('sVisualCompare').checked } : {}),
+        ...(Number($('sVcDesignMax').value) !== Number(s.visualCompareDesignMax || 10) ? { visualCompareDesignMax: Number($('sVcDesignMax').value) } : {}),
         ...($('sAgentVerify').checked !== (s.agentVerify === true) ? { agentVerify: $('sAgentVerify').checked } : {}),
         ...Object.fromEntries(
           [
@@ -7570,6 +8146,9 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らないので、変えていなければエラーにしない）
         ...($('sCycleView').value !== CycleModel.cleanCycleView(s.cycleView) ? { cycleView: $('sCycleView').value } : {}),
         ...($('sProgressScene').value !== AgentSprite.cleanScene(s.progressScene) ? { progressScene: $('sProgressScene').value } : {}),
+        ...($('sFxLevel').value !== Fx.cleanLevel(s.fxLevel) ? { fxLevel: $('sFxLevel').value } : {}),
+        ...($('sFxSound').checked !== Fx.cleanSound(s.fxSound) ? { fxSound: $('sFxSound').checked } : {}),
+        ...($('sPlayOn').checked !== (s.playOn !== false) ? { playOn: $('sPlayOn').checked } : {}),
         ...($('sDigest').checked !== (s.digestEnabled === true) ? { digestEnabled: $('sDigest').checked } : {}),
         model: $('sModel').value.trim(),
         claudePath: $('sClaude').value.trim() || 'claude',
@@ -7597,8 +8176,12 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         suggestSkillsOnDone: $('sSuggestSkills').checked,
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
         ...($('sPromptLint').checked !== (s.promptLint !== false) ? { promptLint: $('sPromptLint').checked } : {}),
+        ...($('sPromptAssist').checked !== (s.promptAssist !== false) ? { promptAssist: $('sPromptAssist').checked } : {}),
+        ...($('sYieldToHigh').checked !== !!s.yieldToHigh ? { yieldToHigh: $('sYieldToHigh').checked } : {}),
         deleteSessionsOnMerge: $('sDeleteSessions').checked,
         specCheck: $('sSpecCheck').checked,
+        // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
+        ...($('sPlanGate').value !== (s.planGate || 'off') ? { planGate: $('sPlanGate').value } : {}),
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
         ...($('sLearnNotes').checked !== (s.learnNotes !== false) ? { learnNotes: $('sLearnNotes').checked } : {}),
         ...($('sRepoMap').checked !== (s.repoMap !== false) ? { repoMap: $('sRepoMap').checked } : {}),
@@ -7624,6 +8207,8 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
     // 画面の比較のパスワードは、入れたときだけ別に保存する（設定のファイルには入れない）
     const vcPw = $('sVcPassword') ? $('sVcPassword').value : '';
     if (r && vcPw) await run(() => api.visualCompareSetPassword(vcPw));
+    const figmaToken = $('sFigmaToken') ? $('sFigmaToken').value.trim() : '';
+    if (r && figmaToken) await run(() => api.setFigmaToken(figmaToken));
     // 音声入力の Whisper はこのマシンの設定なので、変えたときだけ別に保存する（遠隔操作中もホストには送らない）
     if (r && $('sWhisperPath') && $('sVoiceBox').dataset.loaded && api.setVoiceConfig) {
       const cfg = { whisperPath: $('sWhisperPath').value.trim(), whisperModel: $('sWhisperModel').value.trim() };
@@ -7632,6 +8217,8 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
     if (r) {
       // 画面に残るので、保存した値（サーバー側で整えた値も含む）で描き直す。ボードの更新を待たずに反映する
       Object.assign(state.board.settings, r);
+      Fx.configure(state.board.settings);
+      renderPlayInfo();
       renderSettingsView();
       toast(tr('保存しました'), 'ok');
       checkEnv();
@@ -7681,6 +8268,7 @@ function sharedKeyLabel(k) {
     allowedTools: tr('許可しておくツール'),
     defaultSkill: tr('最初から選んでおくスキル'),
     specCheck: tr('仕様の確認'),
+    planGate: tr('計画を挟む条件'),
     learnNotes: tr('学んだことのメモ'),
     adr: tr('設計の判断の記録（ADR）'),
     adrDir: tr('ADR の置き場所'),
@@ -7707,6 +8295,7 @@ function sharedKeyLabel(k) {
     visualComparePages: tr('画面の比較で撮るページ'),
     visualCompareLoginPath: tr('画面の比較のログインのページ'),
     visualCompareUsername: tr('画面の比較のアカウント'),
+    visualCompareDesignMax: tr('「デザインと一致」とみなす違い'),
     agentVerify: tr('エージェントによる動作確認'),
     budgetUsd: tr('タスクの金額の上限（USD）'),
     budgetMinutes: tr('タスクの時間の目安（分）'),
@@ -7744,6 +8333,7 @@ const SHARED_FIELD_IDS = {
   allowedTools: 'sAllowed',
   defaultSkill: 'sSkill',
   specCheck: 'sSpecCheck',
+  planGate: 'sPlanGate',
   learnNotes: 'sLearnNotes',
   adr: 'sAdr',
   adrDir: 'sAdrDir',
@@ -7767,6 +8357,7 @@ const SHARED_FIELD_IDS = {
   visualComparePages: 'sVcPages',
   visualCompareLoginPath: 'sVcLoginPath',
   visualCompareUsername: 'sVcUser',
+  visualCompareDesignMax: 'sVcDesignMax',
   agentVerify: 'sAgentVerify',
   budgetUsd: 'sBudgetUsd',
   budgetMinutes: 'sBudgetMinutes',
@@ -8048,6 +8639,140 @@ async function drawCliSettings(st) {
   if ($('cliRevokeAll')) $('cliRevokeAll').onclick = () => {
     if (!confirm(tr('ペアリングした PC を、すべて無効にしますか？'))) return;
     busy(tr('無効にしています…'), () => api.cliRevokeAll());
+  };
+}
+
+// ---------------- フック ----------------
+// 決まったとき（完了・マージ・承認待ち・レビュー待ち・失敗）に動く自分用のスクリプト・Webhook（main.js の hooks:*。本体は src/hooks.js）
+const HOOK_EXAMPLES = {
+  command: 'curl -s -X POST -H "Content-Type: application/json" -d "$WORKTREE_KANBAN_PAYLOAD" https://example.com/hook',
+  webhook: 'https://hooks.slack.com/services/…',
+};
+
+function hookCardHtml(h, events, repos) {
+  const id = esc(h.id || '');
+  const type = h.type === 'webhook' ? 'webhook' : 'command';
+  const repoList = [...new Set([...(h.repoPath ? [h.repoPath] : []), ...repos])];
+  return `<div class="tracker-card hook-card" data-hook="${id}">
+      <div class="tracker-head">
+        <label class="check"><input type="checkbox" data-hf="enabled" ${h.enabled !== false ? 'checked' : ''} /> ${tr('使う')}</label>
+        <input data-hf="name" class="hook-name" placeholder="${esc(tr('名前（例: 社内チャットに投稿）'))}" value="${esc(h.name || '')}" />
+      </div>
+      <label class="field"><span>${tr('動かすもの')}</span>
+        <select data-hf="type">
+          <option value="command" ${type === 'command' ? 'selected' : ''}>${tr('コマンド（シェルで動かす）')}</option>
+          <option value="webhook" ${type === 'webhook' ? 'selected' : ''}>${tr('Webhook（JSON を POST する）')}</option>
+        </select></label>
+      <label class="field hook-command ${type === 'command' ? '' : 'hidden'}"><span>${tr('コマンド')}</span>
+        <textarea data-hf="command" rows="3" spellcheck="false" placeholder="${esc(HOOK_EXAMPLES.command)}">${esc(h.command || '')}</textarea>
+        <small>${tr('プロジェクトのフォルダで動かします（60 秒で止めます）。タスクの情報は環境変数（WORKTREE_KANBAN_EVENT・WORKTREE_KANBAN_TASK_TITLE・WORKTREE_KANBAN_PR_URL など）と、JSON（WORKTREE_KANBAN_PAYLOAD と、そのファイル WORKTREE_KANBAN_PAYLOAD_FILE）で渡します。題名は外の人が書けることもあるので、"$WORKTREE_KANBAN_TASK_TITLE" のように引用符で囲んで使ってください。')}</small></label>
+      <label class="field hook-webhook ${type === 'webhook' ? '' : 'hidden'}"><span>${tr('Webhook の URL')}</span>
+        <input data-hf="url" spellcheck="false" autocomplete="off" placeholder="${esc(HOOK_EXAMPLES.webhook)}" value="${esc(h.url || '')}" />
+        <small>${tr('タスクの情報を JSON で POST します（10 秒で止めます）。text と content にも本文を入れるので、Slack・Discord の Incoming Webhook にもそのまま送れます。')}</small></label>
+      <div class="field"><span>${tr('呼ぶ場面')}</span>
+        <div class="hook-events">${events.map((e) => `<label class="check"><input type="checkbox" data-hev="${esc(e.id)}" ${(h.events || []).includes(e.id) ? 'checked' : ''} /> ${esc(e.label)}</label>`).join('')}</div></div>
+      <label class="field"><span>${tr('対象のプロジェクト')}</span>
+        <select data-hf="repoPath">
+          <option value="">${tr('すべてのプロジェクト')}</option>
+          ${repoList.map((r) => `<option value="${esc(r)}" ${r === h.repoPath ? 'selected' : ''}>${esc(r)}</option>`).join('')}
+        </select></label>
+      <div class="tracker-actions">
+        <button class="btn small" type="button" data-hact="test">${tr('試す')}</button>
+        <button class="btn small danger" type="button" data-hact="remove">${tr('削除')}</button>
+      </div>
+    </div>`;
+}
+
+// 画面の欄から、フック1つを読む
+function readHookCard(card) {
+  const v = (k) => card.querySelector(`[data-hf="${k}"]`);
+  const type = v('type').value;
+  return {
+    id: card.dataset.hook || undefined,
+    name: v('name').value.trim(),
+    enabled: v('enabled').checked,
+    type,
+    command: type === 'command' ? v('command').value : '',
+    url: type === 'webhook' ? v('url').value.trim() : '',
+    events: [...card.querySelectorAll('[data-hev]')].filter((el) => el.checked).map((el) => el.dataset.hev),
+    repoPath: v('repoPath').value,
+  };
+}
+
+function drawHooksHistory(st) {
+  const box = $('sHooksHistory');
+  if (!box) return;
+  const list = (st && st.history) || [];
+  const evLabel = (id) => ((st.events || []).find((e) => e.id === id) || {}).label || (id === 'test' ? tr('テスト') : id);
+  box.innerHTML = list.length
+    ? list
+        .slice(0, 20)
+        .map(
+          (r) => `<div class="hook-run ${r.ok ? 'ok' : 'ng'}">
+        <div>${r.ok ? icon('checkCircle') : icon('alert')}<b>${esc(r.name || r.hookId)}</b> <span class="muted small">${esc(new Date(r.at).toLocaleString(I18n.locale()))} ・ ${esc(evLabel(r.event))}${r.taskTitle ? ` ・ ${esc(r.taskTitle)}` : ''}</span></div>
+        <small>${esc(r.message || '')}</small>
+        ${r.output ? `<details><summary class="small">${tr('出力')}</summary><pre class="hook-output">${esc(r.output)}</pre></details>` : ''}
+      </div>`,
+        )
+        .join('')
+    : `<div class="muted small">${tr('まだありません')}</div>`;
+}
+
+async function drawHooksSettings(st) {
+  const box = $('sHooks');
+  if (!box) return;
+  if (!st) {
+    try {
+      st = await api.hooksStatus();
+    } catch (err) {
+      if ($('sHooks') === box) box.textContent = err.message || String(err);
+      return;
+    }
+  }
+  if ($('sHooks') !== box) return;
+  const s = state.board.settings || {};
+  const repos = [...new Set([...(s.repoTabs || []), ...(s.repoPath ? [s.repoPath] : [])])];
+  const events = st.events || [];
+  box.innerHTML = `
+    <div id="sHooksList">${st.hooks.map((h) => hookCardHtml(h, events, repos)).join('') || `<div class="muted small" id="sHooksEmpty">${tr('まだありません')}</div>`}</div>
+    <div class="row"><button class="btn small" type="button" id="sHooksAdd">${icon('plus')}${tr('フックを足す')}</button>
+      <button class="btn small primary" type="button" id="sHooksSave">${tr('フックを保存')}</button></div>
+    <div><b>${tr('最近の実行')}</b> <small class="muted">${tr('アプリを閉じると消えます。失敗したときは、タスクのログにも残します')}</small></div>
+    <div id="sHooksHistory"></div>`;
+  drawHooksHistory(st);
+  const bind = (card) => {
+    card.querySelector('[data-hf="type"]').onchange = (e) => {
+      card.querySelector('.hook-command').classList.toggle('hidden', e.target.value !== 'command');
+      card.querySelector('.hook-webhook').classList.toggle('hidden', e.target.value !== 'webhook');
+    };
+    card.querySelectorAll('[data-hact]').forEach((b) => {
+      b.onclick = async () => {
+        if (b.dataset.hact === 'remove') {
+          card.remove();
+          toast(tr('「フックを保存」を押すと消えます'), 'ok');
+          return;
+        }
+        const r = await runBusy(tr('フックを試しています…'), () => api.hooksTest(readHookCard(card)));
+        if (r) toast(`${r.ok ? tr('うまく動きました') : tr('失敗しました')}: ${r.message}`, r.ok ? 'ok' : undefined);
+      };
+    });
+  };
+  box.querySelectorAll('.hook-card').forEach(bind);
+  $('sHooksAdd').onclick = () => {
+    $('sHooksEmpty')?.remove();
+    const wrap = document.createElement('div');
+    wrap.innerHTML = hookCardHtml({ enabled: true, type: 'command', events: ['done'] }, events, repos);
+    const card = wrap.firstElementChild;
+    $('sHooksList').appendChild(card);
+    bind(card);
+    card.querySelector('[data-hf="name"]').focus();
+  };
+  $('sHooksSave').onclick = async () => {
+    const list = [...box.querySelectorAll('.hook-card')].map(readHookCard);
+    const r = await runBusy(tr('保存しています…'), () => api.hooksSave(list));
+    if (!r) return;
+    toast(tr('フックを保存しました'), 'ok');
+    drawHooksSettings(r);
   };
 }
 
@@ -8403,6 +9128,7 @@ async function repoSetupModal(mode, distros = []) {
 
 $('newBtn').onclick = () => newTask();
 $('chatBtn').onclick = openChats;
+$('laterBtn').onclick = openLaterList;
 $('detailBackdrop').addEventListener('mousedown', closeDetailOrBack);
 $('detail').addEventListener('animationend', (e) => {
   if (e.target !== e.currentTarget || e.animationName !== 'detail-slide-out') return;
@@ -8442,6 +9168,7 @@ SearchView.init({
   },
 });
 $('searchBtn').onclick = () => SearchView.open();
+$('inboxBtn').onclick = toggleInboxView;
 TerminalView.init({ api, icon, toast: (msg, isErr) => toast(msg, isErr ? 'error' : 'ok'), currentCard: () => (state.selected ? card(state.selected) : null) });
 
 // ---------------- gh（GitHub CLI）の案内 ----------------
@@ -8669,6 +9396,11 @@ api.onRemote((rs) => {
   }
 });
 
+// フックが動いた。設定画面を開いていれば「最近の実行」だけ描き直す（書きかけの欄は消さない）
+api.onHooks((st) => {
+  if ($('sHooksHistory')) drawHooksHistory(st);
+});
+
 // CLI・MCP の状態が変わった（ペアリングした・コードの期限が切れた など）。設定画面を開いていれば描き直す
 api.onCli((st) => {
   if ($('sCli') && !isBusy()) drawCliSettings(st);
@@ -8681,6 +9413,7 @@ api.onMobile((st) => {
 });
 
 api.onBoard((board) => {
+  const before = state.board;
   const prevMap = state.board && state.board.repoMap;
   const prevRepo = state.board?.settings?.repoPath;
   state.board = board;
@@ -8691,6 +9424,8 @@ api.onBoard((board) => {
     else if (board.repoMap.exists && !$('rmBox')) toast(tr('リポジトリの地図を作りました（右上の「…」→「リポジトリの地図」で見られます）'), 'ok');
   }
   renderBoard();
+  milestoneFx.push(before, board);
+  playFx.push(before, board);
   updateTrackerStatus(board);
   markSeenIfOpen();
   if (state.selected) {
@@ -8734,6 +9469,105 @@ api.onBoard((board) => {
     }
   }
 });
+// ---- 節目のお祝い（判定は renderer/milestones.js。ボードの前の状態と今の状態をくらべて、まとめて 1 回だけ出す） ----
+function celebrationToast(s) {
+  const msg =
+    s.kind === 'reviewPassed'
+      ? s.count > 1 ? tr('{n} 件のレビューを通過しました！', { n: s.count }) : tr('レビューを通過しました！')
+      : s.count > 1 ? tr('{n} 件をマージしました！', { n: s.count }) : tr('マージしました！');
+  // マージのボタンなどで、くわしいお知らせ（「main にマージしました」など）を出したばかりなら、それを残す
+  const recent = toast.shown && toast.shown.kind === 'ok' && Date.now() - toast.shown.at < 3000 && !$('toast').classList.contains('hidden');
+  if (!recent) toast(msg, 'ok');
+}
+const milestoneFx = Milestones.collector((s) => {
+  if (!s.celebrate) {
+    Fx.sound('error'); // 失敗は祝わず、控えめに音だけ
+    return;
+  }
+  const el = s.anchor ? document.querySelector(`#board .card[data-id="${CSS.escape(s.anchor)}"]`) : null;
+  Fx.celebrate(s.celebrate, el && el.getClientRects().length ? el : null);
+  Fx.sound(s.sound);
+  if (Fx.level() !== 'off') for (const id of s.cheer) AgentSprite.cheer(id);
+  if (s.kind !== 'done') celebrationToast(s);
+});
+// ---- 遊びの要素（記録はアプリ本体。数え方・実績・レベルは renderer/play.js） ----
+const playOn = () => (state.board && state.board.settings && state.board.settings.playOn) !== false;
+// ヘッダーの「今日 N 件完了」「連続 N 日」（炎のアイコン）とレベル。押すと実績の一覧を開く
+function renderPlayInfo() {
+  const el = $('playInfo');
+  if (!el) return;
+  const on = playOn() && !!state.board.play;
+  el.classList.toggle('hidden', !on);
+  const s = on ? Play.summary(state.board.play, Date.now()) : null;
+  AgentSprite.setLevel(s ? s.level.level : 0); // オフならロボットの飾りも外す
+  if (!s) return;
+  el.innerHTML = `<span class="play-today">${esc(tr('今日 {n} 件完了', { n: s.today }))}</span><span class="play-streak${s.streak ? '' : ' cold'}">${icon('flame')}${esc(tr('連続 {n} 日', { n: s.streak }))}</span><span class="play-lv">${esc(tr('Lv {n}', { n: s.level.level }))}</span>`;
+  el.title = tr('実績とロボットのレベルを見ます（実績 {got}/{all}・完了 {total} 件）', { got: s.unlocked, all: s.all, total: s.total });
+}
+// 実績の一覧（取っていないものはシルエット）
+function openAchievements() {
+  const play = state.board.play || Play.emptyPlay();
+  const s = Play.summary(play, Date.now());
+  const lv = s.level;
+  const next = lv.to == null ? tr('最高レベルです') : tr('次のレベルまで、あと {n} 件', { n: lv.to - s.total });
+  const items = Play.ACHIEVEMENTS.map((a) => {
+    const at = play.achievements && play.achievements[a.id];
+    const when = at && at > 1 ? new Date(at).toLocaleDateString(I18n.locale()) : '';
+    return `<li class="ach ${at ? 'got' : 'locked'}" title="${esc(at ? tr(a.desc) : tr('まだ取っていません: {desc}', { desc: tr(a.desc) }))}">
+      <span class="ach-icon" style="--ach:${a.color}" aria-hidden="true">${icon(a.icon)}</span>
+      <span class="ach-text"><b>${esc(at ? tr(a.title) : '？？？')}</b><small>${esc(tr(a.desc))}</small>${when ? `<small class="ach-when">${esc(when)}</small>` : ''}</span></li>`;
+  }).join('');
+  openModal(
+    `<h2>${tr('実績の一覧')}</h2>
+     <div class="play-head">
+       <div class="play-stat"><b>${s.today}</b><small>${tr('今日の完了')}</small></div>
+       <div class="play-stat"><b>${s.todayMerged}</b><small>${tr('今日のマージ')}</small></div>
+       <div class="play-stat"><b>${icon('flame')}${s.streak}</b><small>${tr('連続した日数')}</small></div>
+       <div class="play-stat"><b>${s.total}</b><small>${tr('完了の合計')}</small></div>
+     </div>
+     <div class="play-level"><span class="play-lv">${esc(tr('Lv {n}', { n: lv.level }))}</span><span class="play-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(lv.progress * 100)}"><i style="width:${Math.round(lv.progress * 100)}%"></i></span><small class="muted">${esc(next)}</small></div>
+     <p class="muted small">${tr('完了した数でロボットのレベルが上がり、レベルに応じて飾りが付きます。記録はこの PC にだけ残し、外には送りません。')}</p>
+     <ul class="ach-list">${items}</ul>
+     <p class="muted small">${tr('実績 {got}/{all}', { got: s.unlocked, all: s.all })}${playOn() ? '' : ` · ${tr('遊びの要素の表示はオフです（設定の「全般」で変えられます）')}`}</p>
+     <div class="modal-actions"><button class="btn primary" id="achClose">${tr('閉じる')}</button></div>`,
+    () => ($('achClose').onclick = closeModal),
+  );
+}
+// 実績を取った・レベルが上がったときのお祝い。節目のお祝い（完了・マージ）のあとに、1 つずつ出す
+const playFx = (() => {
+  const queue = [];
+  let timer = null;
+  const show = (item) => {
+    Fx.celebrate('achievement', $('playInfo') && $('playInfo').getClientRects().length ? $('playInfo') : null);
+    Fx.sound('achievement');
+    toast(item.msg, 'ok');
+  };
+  const next = (wait) => {
+    if (timer || !queue.length) return;
+    timer = setTimeout(() => {
+      timer = null;
+      const item = queue.shift();
+      if (playOn()) show(item);
+      next(3200);
+    }, wait);
+  };
+  return {
+    push(before, board) {
+      const a = before && before.play;
+      const b = board && board.play;
+      if (!a || !b || !playOn()) return;
+      for (const id of Play.newlyUnlocked(a, b)) {
+        const def = Play.ACHIEVEMENTS.find((x) => x.id === id);
+        queue.push({ msg: tr('実績「{title}」を取りました！', { title: tr(def.title) }) });
+      }
+      const la = Play.levelOf(a.totals && a.totals.done).level;
+      const lb = Play.levelOf(b.totals && b.totals.done).level;
+      if (lb > la) queue.push({ msg: tr('ロボットがレベル {n} に上がりました！', { n: lb }) });
+      next(1500);
+    },
+  };
+})();
+$('playInfo')?.addEventListener('click', openAchievements);
 // Markdown の中のリンク（ログ・チャット・モーダル）はデフォルトブラウザで開く。開いてよい URL かは main.js が確かめる
 document.addEventListener('click', (e) => {
   const a = e.target.closest?.('.md-link');
@@ -9033,6 +9867,10 @@ api.appInfo().then(
 })();
 
 AppView.bindNavMenu({ button: $('navBtn'), menu: $('navMenu'), doc: document, onSelect: setView });
+// タイムラインは「いま」が進むので、開いているあいだは 1分ごとに描き直す（ボードが変わったときは renderBoard から描き直す）
+setInterval(() => {
+  if (state.view === 'timeline' && !document.hidden) renderTimelineView();
+}, 60 * 1000);
 // 上部のバーの「その他」（スマホ・セッション）。項目の動きはそれぞれの onclick で、ここでは選んだら閉じるだけ
 AppView.bindNavMenu({ button: $('moreBtn'), menu: $('moreMenu'), doc: document, item: '.nav-item', onSelect: () => {} });
 applyView();
@@ -9040,6 +9878,7 @@ applyView();
 document.addEventListener('DOMContentLoaded', () => {
   if (state.view === 'scheduler') renderSchedulerView();
   if (state.view === 'away') renderAwayView();
+  if (state.view === 'timeline') renderTimelineView();
 });
 
 (async () => {

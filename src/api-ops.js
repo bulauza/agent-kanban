@@ -3,6 +3,7 @@
 // ここではリポジトリを指定して、画面のタブを切り替えずに読む・作るものを用意する
 const { tr } = require('../renderer/i18n');
 const { cleanRepoTabs, repoTabSummary } = require('./store');
+const Priority = require('./priority');
 
 const pipelinesOf = (rs) => (rs && Array.isArray(rs.relayFlows) ? rs.relayFlows : []);
 
@@ -21,6 +22,7 @@ function taskSummary(c) {
     repoPath: c.repoPath || '',
     branch: c.branch || '',
     subtaskOf: c.subtaskOf || null,
+    priority: c.priority || 'normal',
     pendingPermissions: (c.permissions || []).length,
     pendingQuestions: (c.questions || []).length,
     awaitingReply: !!c.awaitingReply,
@@ -39,7 +41,7 @@ function taskDetail(c) {
     worktreePath: c.worktreePath || '',
     baseBranch: c.baseBranch || '',
     // 画面の比較（変更の前と後）の結果。レビューの判断に使えるよう、ページごとの違いの割合を出す
-    visualCompare: c.visualCompare ? { state: c.visualCompare.state, error: c.visualCompare.error || '', pages: (c.visualCompare.pages || []).map((p) => ({ path: p.path, changed: !!p.changed, ratio: p.ratio || 0, error: p.error || '' })) } : null,
+    visualCompare: c.visualCompare ? { state: c.visualCompare.state, error: c.visualCompare.error || '', pages: (c.visualCompare.pages || []).map((p) => ({ path: p.path, changed: !!p.changed, ratio: p.ratio || 0, error: p.error || '' })), designs: (c.visualCompare.designs || []).map((d) => ({ name: d.name, page: d.page, ratio: d.ratio || 0, error: d.error || '' })) } : null,
     // エージェント自身による画面での動作確認（録画の結果）。GIF の中身は入れない
     agentVerify: c.agentVerify ? { active: !!c.agentVerify.active, runs: (c.agentVerify.runs || []).map((r) => ({ id: r.id, result: r.result, summary: r.summary || '', steps: (r.steps || []).map((x) => ({ action: x.action, detail: x.detail || '', ok: !!x.ok, error: x.error || '' })), frames: r.frames || 0, endedAt: r.endedAt || 0 })) } : null,
     // 差分の「危ないところ」（renderer/diff-risk.js）。自動レビューの指摘の重みづけに使えるよう、理由とファイルごとの度合いを出す
@@ -99,10 +101,12 @@ function createApiOps({ store, agents, addRepo }) {
       return taskDetail(c);
     },
 
-    // { repo, title, prompt, agent, model, skill, pipeline, readOnly, permissionMode, start, attachments }
+    // { repo, title, prompt, agent, model, skill, pipeline, readOnly, permissionMode, start, attachments, priority }
     // permissionMode: このタスクだけの権限モード（default / acceptEdits / plan / bypassPermissions）。省くとプロジェクトの設定
-    async create({ repo, title, prompt, agent, model, skill, pipeline, readOnly, permissionMode, start, attachments } = {}) {
+    // priority: 優先度（high / normal / low）。省くと normal
+    async create({ repo, title, prompt, agent, model, skill, pipeline, readOnly, permissionMode, start, attachments, priority } = {}) {
       if (!String(prompt || '').trim()) throw new Error(tr('指示を入力してください'));
+      if (priority && !Priority.LEVELS.includes(String(priority).toLowerCase())) throw new Error(tr('知らない優先度です: {priority}（high / normal / low のどれか）', { priority }));
       let repoPath = resolveRepo(repo);
       // まだ開いていないリポジトリなら、タブに足す（画面で見られるように）
       if (repo && addRepo && !repoList().some((t) => t.path === repoPath)) repoPath = await addRepo(repoPath);
@@ -111,7 +115,7 @@ function createApiOps({ store, agents, addRepo }) {
         const p = findPipeline(repoPath, pipeline);
         mode = `relay:${p.id}`;
       }
-      const cards = agents.createTask({ title, prompt, agent: mode, model, skill, readOnly: !!readOnly, permissionMode, attachments, repoPath });
+      const cards = agents.createTask({ title, prompt, agent: mode, model, skill, readOnly: !!readOnly, permissionMode, attachments, repoPath, priority });
       if (start) for (const c of cards) agents.start(c.id);
       return { ids: cards.map((c) => c.id), tasks: cards.map((c) => taskSummary(store.card(c.id) || c)) };
     },

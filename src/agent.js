@@ -31,21 +31,28 @@ const PrMessage = require('./pr-message');
 const CommitMessage = require('./commit-message');
 const Learnings = require('./learnings');
 const Adr = require('./adr');
+const Improve = require('./improve');
+const PlanGate = require('./plan-gate');
 const RepoMap = require('./repo-map');
 const ModelRouting = require('./model-routing');
 const DoneChecklist = require('./done-checklist');
+const DesignRef = require('./design-ref');
 const Checkpoints = require('./checkpoints');
+const HumanEdits = require('./human-edits');
 const { SCRIPT_KINDS, SCRIPT_SETTINGS, PORT_START, PORT_END, PORT_COUNT, portsFree, cleanScript, appendOutput, startScript } = require('./worktree-scripts');
 const { SHARED_REL } = require('./shared-settings');
 const MergeQueue = require('./merge-queue');
 const Overlap = require('./overlap');
 const WorktreeCleanup = require('./worktree-cleanup');
 const TestResults = require('./test-results');
+const HumanTasks = require('./human-tasks');
 const I18n = require('../renderer/i18n');
 const BoardColumns = require('../renderer/board-columns');
 const AgentSprite = require('../renderer/agent-sprite');
 const ProgressEta = require('../renderer/progress-eta');
 const Budget = require('../renderer/budget');
+const Priority = require('./priority');
+const Later = require('../renderer/later');
 const DiffParse = require('../renderer/diff-parse');
 const DiffQuestion = require('../renderer/diff-question');
 const DiffRisk = require('../renderer/diff-risk');
@@ -431,6 +438,9 @@ function inSpecCheck(c) {
 }
 const RESUME_PROMPT ='前回の作業は、アプリの終了で途中で中断されました。worktree の今の状態（git status / git diff など）を確かめて、中断したところから作業を続けてください。';
 const CHAT_RESUME_PROMPT = '前回の返事は、アプリの終了で途中で中断されました。中断したところから続けてください。';
+// 優先度の高いタスクに席を譲って一時停止したタスクを、席が空いて再開するとき
+const YIELD_RESUME_PROMPT = '優先度の高いタスクに席を譲るため、作業を一時停止していました。worktree の今の状態（git status / git diff など）を確かめて、止まったところから作業を続けてください。';
+const FOLDER_YIELD_RESUME_PROMPT = '優先度の高いタスクに席を譲るため、作業を一時停止していました。フォルダの今の状態を確かめて、止まったところから作業を続けてください。';
 const FOLDER_RESUME_PROMPT = '前回の作業は、アプリの終了で途中で中断されました。フォルダの今の状態を確かめて、中断したところから作業を続けてください。';
 
 // モデルを選んだ理由（画面に出す）
@@ -965,6 +975,7 @@ class AgentManager extends EventEmitter {
     this.opts = opts;
     this.trackers = (opts && opts.trackers) || new trackers.Trackers({ store });
     this.procs = new Map(); // cardId -> child process
+    this.humanMarks = new Map(); // cardId -> worktree の中身を記録している途中の Promise（human-edits.js）
     this.scriptRuns = new Map(); // cardId -> 最後に動かしたスクリプト（セットアップ・片付け・実行）
     this.shellRuns = new Map(); // cardId -> チャットの「!」で動かしているコマンド
     this.pending = new Map(); // permission request id -> { cardId, toolName, input, resolve }
@@ -981,7 +992,11 @@ class AgentManager extends EventEmitter {
     }
     this.recoverInterrupted();
     // タスクの時間の目安（動いた時間の合計）を超えたら知らせる
-    this.budgetTimer = setInterval(() => this.checkBudgetTimes(), BUDGET_CHECK_MS);
+    // あとでに置いたタスクも、同じ間隔で時刻を確かめて列に戻す
+    this.budgetTimer = setInterval(() => {
+      this.checkBudgetTimes();
+      this.wakeLater();
+    }, BUDGET_CHECK_MS);
     if (this.budgetTimer.unref) this.budgetTimer.unref();
     // タスクに合わせてモデルを選ぶ: 設定で定期チェックがオンなら、エージェントごとのモデルの段階を判定し直す
     this.tierTimer = setInterval(() => this.checkModelTiers().catch(() => {}), MODEL_TIER_CHECK_MS);
@@ -989,6 +1004,8 @@ class AgentManager extends EventEmitter {
     // 前回の終了で止まっていたサブタスクの続き（終わっていたサブタスクのマージなど）
     setImmediate(() => {
       for (const c of this.store.cards) if (c.subtasks && c.subtasks.phase === 'run') this.advanceSubtasks(c.id);
+      // アプリを閉じているあいだに時刻が来ていた「あとで」を戻す
+      this.wakeLater();
       // 前回の終了で止まっていたマージキューの続き
       if (!(opts && opts.noMergeQueueResume)) this.resumeMergeQueues().catch(() => {});
     });
@@ -1007,6 +1024,10 @@ class AgentManager extends EventEmitter {
       c.questions = [];
       c.bgWaiting = false;
       c.bgTasks = [];
+      // 席を譲る途中・譲って待っていたところで終わった: 下で「中断」として扱う
+      delete c.yielding;
+      delete c.paused;
+      delete c.startNow;
       if (c.conflict) c.conflict.resolving = false;
       // 完了したタスクについての会話が途中だった: タスクは「完了」のまま（もう一度送れば続きを話せる）
       if (c.afterDone && (c.status === 'queued' || c.status === 'running')) {
@@ -1027,6 +1048,8 @@ class AgentManager extends EventEmitter {
         c.interrupted = { at: now, kind: 'running', prompt: c.sessionId ? resumePrompt : c.lastPromptSent || this.firstPrompt(c), attachments: c.sessionId ? undefined : (c.lastPromptSent ? c.lastAttachmentsSent : c.attachments) || undefined };
         c.status = 'failed';
         c.error = quitInterruptMessage();
+        // 実行の途中で落ちた: エージェントがどこまで変えたか分からないので、人の直しとして伝えない
+        c.humanBase = null;
       }
       c.pendingPrompt = null;
       c.pendingAttachments = null;
@@ -1116,7 +1139,7 @@ class AgentManager extends EventEmitter {
       .filter((c) => !repoPath || c.repoPath === repoPath)
       .map((c) => {
         // checkpoints と、戻すときに一時的に持つ元の指示は渡さない（指示文が入っている）。画面は rewind だけを見る
-        const { logs, finalDiff, checkpoints, rewindPrompt, rewindHandoff, ...rest } = c;
+        const { logs, finalDiff, checkpoints, rewindPrompt, rewindHandoff, humanEditsHeld, ...rest } = c;
         // 答えを待っている途中でアプリを閉じた質問は、止まったことにする
         if (rest.diffQuestions && rest.diffQuestions.some((q) => q.state === 'running' && !this.asking?.has(q.id))) {
           rest.diffQuestions = rest.diffQuestions.map((q) => (q.state === 'running' && !this.asking?.has(q.id) ? { ...q, state: 'error', error: tr('アプリを閉じたので、途中で止まりました') } : q));
@@ -1183,6 +1206,8 @@ class AgentManager extends EventEmitter {
     if (c.subtasks && c.subtasks.phase === 'run') return 'inProgress';
     // 仕様の確認中は、まだ開発を始めていないのでレビューにはしない（In progress のまま）
     if (c.status === 'review' && c.specState === 'pending') return null;
+    // 計画の確認中・計画の段階でやめたときも、まだ実装していないのでレビューにはしない
+    if (c.status === 'review' && c.planGate && (c.planGate.state === 'pending' || c.planGate.state === 'cancelled')) return null;
     if (c.status === 'review' || c.status === 'failed') return 'inReview';
     // PR を作って片付けただけのときは、まだ取り込まれていないので In review のまま（PR のマージを見つけたら Done にする）
     if (c.status === 'done') return (c.mergedInto && c.mergedInto.length) || c.prMergedAt || c.manualDone ? 'done' : 'inReview';
@@ -1399,7 +1424,15 @@ class AgentManager extends EventEmitter {
   // 前に完了したタスクに似た作業があれば（同じような作業が続いていれば）、スキルにしませんか？の通知も出す
   completed(c) {
     const body = (c.mergedInto || []).length ? tr('{targets} に取り込みました', { targets: c.mergedInto.join(', ') }) : c.prUrl ? this.prText(c, tr('PR を作って片付けました: {url}'), { url: c.prUrl }) : tr('タスクを完了にしました');
-    this.notify(c, 'done', tr('完了: {title}', { title: c.title }), body);
+    const n = this.notify(c, 'done', tr('完了: {title}', { title: c.title }), body);
+    // 利用者のフック（src/hooks.js）。完了は通知の種類だけでは見分けにくいので、ここから直接知らせる
+    this.emit('hook', 'done', c, { title: n.title, message: n.body });
+    // マージしても、人の作業が済んでいなければ本番では動かない。済んでいない分を知らせる
+    const left = HumanTasks.pendingOf(c);
+    if (left.length) {
+      this.log(c, 'system', tr('まだ済んでいない人の作業が {n} 件あります。済んだら「情報」タブのチェックリストにチェックを付けてください', { n: left.length }));
+      this.notify(c, 'human', tr('人の作業が残っています: {title}', { title: c.title }), left.map((x) => `・${x.text}`).join('\n'));
+    }
     this.proposeLearnings(c, 'done');
     this.recordModelOutcome(c);
     if (this.store.settings.suggestSkillsOnDone === false || !c.sessionId || c.skillSuggestNotified) return;
@@ -1436,6 +1469,90 @@ class AgentManager extends EventEmitter {
       .filter((x) => !related(x));
   }
 
+  // ---------- 人がやることのリスト（c.humanTasks） ----------
+
+  // リストに足す（同じ作業はまとめる）。足したものを返す
+  addHumanTasks(c, items, source) {
+    const { list, added } = HumanTasks.mergeHumanTasks(c.humanTasks, items, source);
+    const changed = added.length || JSON.stringify(list) !== JSON.stringify(c.humanTasks || []);
+    if (!changed) return [];
+    c.humanTasks = list;
+    if (added.length && source !== 'user') this.log(c, 'system', tr('人の手が必要な作業を {n} 件見つけました。「情報」タブのチェックリストで確かめてください: {items}', { n: added.length, items: added.map((x) => x.text).join(' / ') }));
+    this.store.save();
+    this.changed(c);
+    return added;
+  }
+
+  // 差分から、人の手が必要そうな作業を見つけて足す（新しく読むようになった環境変数・新しいマイグレーション）
+  async scanHumanTasks(c) {
+    if (!c || isChat(c) || isNoGit(c) || !c.worktreePath || !c.baseCommit || !fs.existsSync(c.worktreePath)) return [];
+    const diff = await git.diff(c.worktreePath, c.baseCommit);
+    if (!this.store.card(c.id)) return [];
+    const found = HumanTasks.scanDiff(diff);
+    // ベースのコミットですでに使っている名前は、前から設定してあるはずなので除く
+    const envs = [];
+    for (const e of found.envs.slice(0, HumanTasks.MAX_ITEMS)) {
+      if (!(await this.grepHit(c.worktreePath, c.baseCommit, e.name))) envs.push(e);
+    }
+    const files = (list) => list.slice(0, HumanTasks.MAX_FILES).join('\n') + (list.length > HumanTasks.MAX_FILES ? `\n${tr('ほか {n} 件', { n: list.length - HumanTasks.MAX_FILES })}` : '');
+    const items = envs.map((e) => ({ key: `env:${e.name}`, text: tr('本番の環境変数 {name} を設定する', { name: e.name }), detail: tr('差分で新しく使うようになりました:\n{files}', { files: files(e.files) }) }));
+    if (found.migrations.length) items.push({ key: 'migrate', text: tr('マイグレーションを本番で流す'), detail: tr('新しいマイグレーションのファイル:\n{files}', { files: files(found.migrations) }) });
+    if (!items.length || !this.store.card(c.id)) return [];
+    return this.addHumanTasks(c, items, 'diff');
+  }
+
+  // commit の中に word があるか（git grep の終了コード: 0 = ある / 1 = ない）
+  grepHit(dir, commit, word) {
+    return new Promise((resolve) => {
+      git.git(dir, ['grep', '-l', '-w', '-F', '-e', word, commit, '--'], { allowExitCodes: [1] }).then(
+        (out) => resolve(!!String(out || '').trim()),
+        () => resolve(false),
+      );
+    });
+  }
+
+  /**
+   * チェックを付ける・外す
+   * @param {string} id カード
+   * @param {string} taskId 項目
+   */
+  setHumanTaskDone(id, taskId, done) {
+    const c = this.must(id);
+    const x = (c.humanTasks || []).find((t) => t.id === taskId);
+    if (!x) throw new Error(tr('人の作業が見つかりません'));
+    x.done = !!done;
+    if (x.done) x.doneAt = Date.now();
+    else delete x.doneAt;
+    this.store.save();
+    this.changed(c);
+    return x;
+  }
+
+  // 人が自分で足す
+  addHumanTask(id, text, detail) {
+    const c = this.must(id);
+    const t = HumanTasks.cleanLine(text, HumanTasks.MAX_TEXT);
+    if (!t) throw new Error(tr('作業の内容を書いてください'));
+    const added = this.addHumanTasks(c, [{ text: t, detail }], 'user');
+    if (!added.length) throw new Error(tr('同じ作業がもうリストにあります'));
+    return added[0];
+  }
+
+  removeHumanTask(id, taskId) {
+    const c = this.must(id);
+    const before = (c.humanTasks || []).length;
+    c.humanTasks = (c.humanTasks || []).filter((t) => t.id !== taskId);
+    if (c.humanTasks.length === before) throw new Error(tr('人の作業が見つかりません'));
+    this.store.save();
+    this.changed(c);
+    return true;
+  }
+
+  // まだ済んでいない人の作業（カードをまたいで。留守のあいだのまとめなどで使う）
+  pendingHumanTasks(opts) {
+    return HumanTasks.pendingHumanTasks(this.store.cards, opts || {});
+  }
+
   // ---------- タスクに合わせてモデルを選ぶ（src/model-routing.js） ----------
 
   // 仕様の確認の指示に、作業の種類を答えてもらう指示を添える（モデルを自動で選ぶタスクで、まだ種類が決まっていないときだけ）
@@ -1467,7 +1584,8 @@ class AgentManager extends EventEmitter {
   }
 
   // 作業の種類に合うモデルに替えて、開発を始めてもらう
-  async startAfterKind(c) {
+  // prompt: 開発を始めてもらう指示の代わり（計画を OK したときの指示）
+  async startAfterKind(c, { prompt } = {}) {
     const am = c.autoModel;
     const agent = agentOf(c);
     let tiers = null;
@@ -1495,7 +1613,9 @@ class AgentManager extends EventEmitter {
       Object.assign(am, { state: 'skipped', agent, tier: pick.tier, at: Date.now() });
       this.log(c, 'system', tr('作業の種類: {kind}。{agent} のモデルの段階が分からないので、今のモデルのまま進めます', { kind: tr(ModelRouting.KIND_LABEL[am.kind]), agent: agentShort(agent) }));
     }
-    this.enqueue(c, handoff + ModelRouting.startPrompt({ kind: am.kind, model }), null, { progressFollow: true });
+    // 計画を見てから実装させるタスクで、まだ計画が出ていなければ、替えたモデルに計画を出してもらう
+    const start = prompt || (PlanGate.isPlanning(c) ? PlanGate.withFollowNote(ModelRouting.startPrompt({ kind: am.kind, model })) : ModelRouting.startPrompt({ kind: am.kind, model }));
+    this.enqueue(c, handoff + start, null, { progressFollow: true });
   }
 
   // 差し戻し（レビュー待ちからの追加の指示）を数える。差し戻しでモデルを替えたら、それも覚える
@@ -1836,6 +1956,77 @@ class AgentManager extends EventEmitter {
     await this.settleAdr(c.id, { approve: o.approve !== false && o.action !== 'dismiss', title: o.title, body: o.body });
   }
 
+  // ---------- 改善タスクの提案 ----------
+
+  // 提案をまとめてもらうエージェント（Pipeline・競争は1回の質問には使えないので、カスタムエージェントは元の CLI、ほかは最初から選んでおくエージェント）
+  improveAgentOf(ref, model, repoPath) {
+    const s = this.store.settings;
+    if (providers.isAgent(ref) && providers.isEnabled(s, ref)) return { agent: ref, model: cleanModel(model) || '' };
+    if (providers.isCustomRef(ref)) {
+      const ca = providers.findCustomAgent(this.customAgents(repoPath), ref);
+      if (ca && providers.isEnabled(s, ca.agent)) return { agent: ca.agent, model: ca.model || '' };
+    }
+    return { agent: providers.defaultAgentOf(s), model: '' };
+  }
+
+  /**
+   * リポジトリを見て、改善の候補を「提案」のカードにする（開始はしない。人が「タスクにする」を押してから）
+   * @param {string} repoPath
+   * @param {{ sources?: string[], max?: number, prompt?: string, agent?: string, model?: string, scheduleId?: string, scheduleTitle?: string }} opts
+   *   agent / model: 提案から作るタスクのエージェント（提案をまとめるのも、使えればこのエージェント）
+   * @returns {Promise<object[]>} 作ったカード
+   */
+  async proposeImprovements(repoPath, { sources, max, prompt = '', agent, model, scheduleId, scheduleTitle } = {}) {
+    const repo = this.targetRepo(repoPath);
+    if (!repo) throw new Error(tr('先にリポジトリを選んでください'));
+    const opt = Improve.cleanSuggest({ sources, max });
+    const sig = await Improve.collectSignals(repo, { sources: opt.sources, flaky: this.store.flakyChecks(repo) });
+    const existing = this.store.cards.filter((c) => c.repoPath === repo && !isChat(c)).map((c) => c.title);
+    const dismissed = this.store.dismissedProposals(repo);
+    const who = this.improveAgentOf(agent, model, repo);
+    const text = await this.askOnce(who.agent, repo, Improve.buildImprovePrompt(sig, { max: opt.max, existing, dismissed, extra: prompt }), who.model, Improve.ASK_TIMEOUT_MS);
+    const list = Improve.parseImprovements(text, opt.max);
+    if (!list) throw new Error(tr('{agentShort} の返事から提案を読み取れませんでした', { agentShort: agentShort(who.agent) }));
+    // 待っているあいだに増えたタスク・見送った提案も外す
+    const fresh = Improve.freshProposals(list, {
+      existing: this.store.cards.filter((c) => c.repoPath === repo && !isChat(c)).map((c) => c.title),
+      dismissed: this.store.dismissedProposals(repo),
+    });
+    const at = Date.now();
+    const cards = [];
+    for (const x of fresh) {
+      const [c] = this.createTask({ title: x.title, prompt: x.prompt, agent, model, repoPath: repo, scheduleId, scheduleTitle });
+      if (!c) continue;
+      c.proposal = { source: x.source, reason: x.reason, by: who.agent, at, state: 'pending' };
+      this.changed(c);
+      cards.push(c);
+    }
+    if (cards.length) {
+      this.store.save();
+      this.notify(cards[0], 'proposal', tr('改善の提案が {n} 件あります', { n: cards.length }), cards.map((c) => `・${c.title}`).join('\n'));
+    }
+    return cards;
+  }
+
+  /** 提案を「タスクにする」（Todo のタスクになり、開始できるようになる。AI の提案だったしるしは残す） */
+  acceptProposal(id) {
+    const c = this.must(id);
+    if (!Improve.isPendingProposal(c)) throw new Error(tr('このカードは、まだ選んでいない提案ではありません'));
+    c.proposal.state = 'accepted';
+    c.proposal.acceptedAt = Date.now();
+    this.store.save();
+    this.changed(c);
+    return c.id;
+  }
+
+  /** 提案を見送る（カードを消し、同じ提案はもう出さない） */
+  async dismissProposal(id) {
+    const c = this.must(id);
+    if (!Improve.isPendingProposal(c)) throw new Error(tr('このカードは、まだ選んでいない提案ではありません'));
+    this.store.dismissProposal(c.repoPath, c.title);
+    await this.discard(id);
+  }
+
   // ---------- リポジトリの地図（.worktree-kanban/map.md） ----------
 
   // 地図を使うか（プロジェクトの設定でオン・git のリポジトリ）
@@ -1976,10 +2167,10 @@ class AgentManager extends EventEmitter {
     return cards;
   }
 
-  createTaskCards({ title, prompt, issue, session, skill, agent, model, fromChat, attachments: files, readOnly, repoPath, skipSpecCheck, scheduleId, scheduleTitle, slack }) {
+  createTaskCards({ title, prompt, issue, session, skill, agent, model, fromChat, attachments: files, readOnly, repoPath, skipSpecCheck, scheduleId, scheduleTitle, slack, planReview, priority }) {
     const s = this.store.settings;
     const repo = this.targetRepo(repoPath);
-    const extra = { repoPath: repo, skipSpecCheck, scheduleId, scheduleTitle, slack };
+    const extra = { repoPath: repo, skipSpecCheck, scheduleId, scheduleTitle, slack, planReview, priority };
     // 添付は先に確かめておく（カードごとに保存する）
     const parsed = attachments.parseAttachments(files);
     // 指定がなければ、そのプロジェクトで最初から選んでおくエージェント（カスタムエージェントのこともある）
@@ -2032,7 +2223,7 @@ class AgentManager extends EventEmitter {
 
   // 競争: 同じタスクを、設定のエージェントそれぞれのカードにする（使わない設定のエージェントは外す）
   // competeId: そのプロジェクトの競争の ID（空なら一覧の先頭）
-  createCompetition({ title, prompt, issue, session, skill, fromChat, parsed, competeId, repoPath, skipSpecCheck, scheduleId, scheduleTitle, slack }) {
+  createCompetition({ title, prompt, issue, session, skill, fromChat, parsed, competeId, repoPath, skipSpecCheck, scheduleId, scheduleTitle, slack, priority }) {
     const s = this.store.settings;
     const repo = this.targetRepo(repoPath);
     if (isNoGitRepo(s, repo)) throw new Error(tr('git で管理していないフォルダでは、競争は使えません（候補ごとに別の作業場所を作れないため）。ほかのエージェントを選んでください'));
@@ -2043,7 +2234,7 @@ class AgentManager extends EventEmitter {
     const group = crypto.randomBytes(4).toString('hex');
     const base = (title && title.trim()) || truncate(String(prompt || '').trim().split('\n')[0], 40);
     return list.map((x, index) =>
-      this.createCard({ title: `${base} [${whoShort(x.agent, x.persona)}]`, prompt, issue, session, skill, agent: x.agent, model: x.model, persona: x.persona, compete: { group, index, total: list.length, title: base, set: { id: set.id, name: set.name } }, fromChat, parsed, repoPath: repo, skipSpecCheck, scheduleId, scheduleTitle: scheduleTitle || base, slack }),
+      this.createCard({ title: `${base} [${whoShort(x.agent, x.persona)}]`, prompt, issue, session, skill, agent: x.agent, model: x.model, persona: x.persona, compete: { group, index, total: list.length, title: base, set: { id: set.id, name: set.name } }, fromChat, parsed, repoPath: repo, skipSpecCheck, scheduleId, scheduleTitle: scheduleTitle || base, slack, priority }),
     );
   }
 
@@ -2097,7 +2288,7 @@ class AgentManager extends EventEmitter {
     return a && providers.isEnabled(s, a) ? a : providers.defaultAgentOf(s);
   }
 
-  createCard({ title, prompt, issue, session, skill, agent, model, persona, relay, compete, fromChat, parsed, readOnly, repoPath, skipSpecCheck, scheduleId, scheduleTitle, slack }) {
+  createCard({ title, prompt, issue, session, skill, agent, model, persona, relay, compete, fromChat, parsed, readOnly, repoPath, skipSpecCheck, scheduleId, scheduleTitle, slack, planReview, priority }) {
     const s = this.store.settings;
     const repo = this.targetRepo(repoPath);
     if (!repo) throw new Error(tr('先にリポジトリを選んでください'));
@@ -2122,6 +2313,8 @@ class AgentManager extends EventEmitter {
       card.scheduleTitle = String(scheduleTitle || '').trim() || card.title;
     }
     if (slack) card.slack = slack;
+    // 優先度は「中」のときは持たない（前からのカードと同じ）
+    if (Priority.clean(priority) !== Priority.DEFAULT) card.priority = Priority.clean(priority);
     if (noGit) card.noGit = true;
     // ソースを変更しないタスク: git なしのフォルダと同じく、worktree・ブランチ・コミット・マージを使わず、
     // リポジトリのフォルダでそのまま動かす。終わったら確かめて「完了にする」で完了にする
@@ -2150,6 +2343,13 @@ class AgentManager extends EventEmitter {
     card.skill = cleanSkill(skill);
     // 内容が詰まっていなければ、開発を始める前にエージェントと対話して仕様を詰める
     if (!skipSpecCheck && this.store.repoSettings(repo).specCheck !== false) card.specState = 'checking';
+    // 計画を見てから実装させる（プロジェクトの設定 planGate で、挟むタスクを決める）。
+    // 人が見ないで動くもの（予約で自動で始めるもの）・ソースを変えないもの・Pipeline・競争には挟まない
+    if (!skipSpecCheck && !readOnly && !relay && !compete) {
+      const text = [card.title, card.prompt, issue && issue.title, issue && issue.body].filter(Boolean).join('\n');
+      const g = PlanGate.decide({ mode: this.store.repoSettings(repo).planGate, flagged: !!planReview, text });
+      if (g) card.planGate = { state: 'planning', reason: g.reason, risk: g.risk, round: 0 };
+    }
     // タスクに合わせてモデルを選ぶ（設定がオンで、モデルを選ばなかったとき）: 仕様の確認で作業の種類を答えてもらう
     if (card.specState === 'checking' && !card.model && !relay && !compete && !readOnly && this.store.repoSettings(repo).autoModel === true) card.autoModel = { state: 'judging' };
     this.saveCardAttachments(card, parsed);
@@ -2189,18 +2389,32 @@ class AgentManager extends EventEmitter {
     return promptWithSkill(agent, name, prompt, info);
   }
 
+  // デザインの説明を添える（src/design-ref.js）。画面の比較が ON なら、あとでアプリが比べることも伝える
+  withDesign(c, body) {
+    const rs = this.store.repoSettings(c.repoPath);
+    const pages = require('./visual-compare').parsePages(rs.visualComparePages);
+    const designs = DesignRef.designsOf(c, pages);
+    if (!designs.length) return body;
+    const compare = rs.visualCompare === true && !!String(rs.runScript || '').trim();
+    return DesignRef.withDesignNote(body, designs, { compare, toAgentPath: wsl.parseWslPath(c.repoPath || '') ? (p) => wsl.toLinux(p) : undefined });
+  }
+
   // 最初の指示（スキル・Pipelineの担当の説明を付けたもの）
   firstPrompt(c) {
     // 仕様の確認中は、開発を始める前に内容が足りているかを判断してもらう指示を付ける
     let body = this.withAttachments(c, withChatContext(c.chatContext, c.prompt), c.attachments);
+    // デザイン（指示に付けた画像・Figma のリンク）があれば、それに合わせて作ってもらう
+    if (!isChat(c)) body = this.withDesign(c, body);
     // サブタスクが決まっていれば順番を決めてもらい、決まっていなければ、分けたほうがよいときに提案してもらう
     if (c.subtasks && c.subtasks.phase === 'plan') body = Subtasks.withPlanNote(c.subtasks.items, body);
     // 提案は、開発を始める前の相談（仕様の確認）の一部として頼む
-    else if (inSpecCheck(c) && this.canHaveSubtasks(c) && !c.subtasks) body = Subtasks.withProposeNote(body);
+    else if (inSpecCheck(c) && this.canHaveSubtasks(c) && !c.subtasks && !PlanGate.isPlanning(c)) body = Subtasks.withProposeNote(body);
     // 指示にエージェントの名前が出てくれば、その作業を指定のエージェントに委託してもらう（「ここは codex-astra でやって」）
     if (this.canHaveSubtasks(c) && !c.readOnly && (!c.subtasks || c.subtasks.phase === 'done')) body = this.withDelegate(c, c.prompt, body);
     if (c.readOnly) body = withReadOnlyNote(body);
     if (!isChat(c)) body = withProgressNote(body, this.requireTodos(c));
+    // 人の手が必要な作業（本番の環境変数・マイグレーション・管理画面の設定など）を書き出してもらう
+    if (!isChat(c)) body = HumanTasks.withHumanTasksNote(body);
     // 完了の条件のチェックリスト（始めるときに書き出し、終わるときに満たした／未確認と根拠を付けてもらう）
     if (!isChat(c)) body = DoneChecklist.withChecklistNote(body);
     // このリポジトリで学んだこと（.worktree-kanban/notes.md）を添える
@@ -2212,7 +2426,10 @@ class AgentManager extends EventEmitter {
     }
     // このリポジトリの地図（.worktree-kanban/map.md）を、作業の前提としていちばん前に添える（ADR の一覧より前）
     if (!isChat(c) && !isNoGit(c) && this.usesRepoMap(c.repoPath)) body = RepoMap.withMap(body, RepoMap.readMap(c.repoPath));
-    const p = this.skillPrompt(c, c.skill, providers.withPersona(c.persona, inSpecCheck(c) ? this.withKindCheck(c, withSpecCheck(body)) : body));
+    let core = inSpecCheck(c) ? this.withKindCheck(c, withSpecCheck(body)) : body;
+    // 計画を見てから実装させるタスク: 実装の前に計画を出して止まってもらう
+    if (PlanGate.isPlanning(c)) core = PlanGate.withPlanNote(core, this.planContext(c));
+    const p = this.skillPrompt(c, c.skill, providers.withPersona(c.persona, core));
     return c.relay && !isChat(c) ? buildRelayFirstPrompt(c, p) : p;
   }
 
@@ -2428,8 +2645,10 @@ class AgentManager extends EventEmitter {
           continue;
         }
         const label = k.relay.branchOf.label;
+        await this.holdHumanEdits(p);
         try {
           await git.merge(p.worktreePath, k.branch, `Merge parallel branch: ${label} (${k.branch})`, p.branch);
+          await this.markWorktree(p);
         } catch (err) {
           if (!err.conflictFiles) throw err;
           // 解消の画面（エージェントに頼む・自分で直す）は、マージ先と同じものを使う。解消したら markResolved から続ける
@@ -2698,6 +2917,106 @@ class AgentManager extends EventEmitter {
     this.send(id, tr('サブタスクに分けずに、このタスクのまま開発を進めてください（もうサブタスクの提案はしないでください）。'), null, null, { noPropose: true });
   }
 
+  // ---------- 計画を見てから実装させる ----------
+
+  // 計画を作るときの材料: 30（完了の条件のチェックリスト）と 46（リポジトリの地図）があれば渡す
+  planContext(c) {
+    // 地図を最初の指示に添える設定なら、もう添えてあるので、計画の指示ではそれを使うように言うだけにする
+    const mapped = !isNoGit(c) && this.usesRepoMap(c.repoPath) && !!RepoMap.readMap(c.repoPath);
+    return { checklist: c.doneChecklist || null, repoMap: mapped || isNoGit(c) ? '' : PlanGate.readRepoMap(c.repoPath), mapIncluded: mapped };
+  }
+
+  // 実行が終わったとき: 計画を頼んでいたら、返事に計画の印があるかを見る
+  // @returns {'proposed'|null} proposed: 計画が出たので、人の返事を待つ
+  takePlan(c) {
+    const g = c.planGate;
+    const marked = !!c.lastPlanMarked;
+    const text = c.lastPlanText || c.lastText || '';
+    c.lastPlanMarked = false;
+    c.lastPlanText = '';
+    if (!g || g.state !== 'planning') return null;
+    if (c.specState === 'pending') return null; // 仕様の確認で質問している: 答えてもらってから
+    if (marked) {
+      g.state = 'pending';
+      g.text = PlanGate.cleanPlanText(text);
+      g.round = (g.round || 0) + 1;
+      g.at = Date.now();
+      delete g.feedback;
+      return 'proposed';
+    }
+    if (c.awaitingReply) return null; // 質問で止まった: 答えてもらってから、もう一度計画を頼む
+    // 計画を出さずに作業を進めてしまった
+    g.state = 'skipped';
+    this.log(c, 'system', tr('{who} が計画を出さずに作業を進めました。差分を確かめてください', { who: agentShort(agentOf(c)) }));
+    return null;
+  }
+
+  // 計画への指摘で作り直してもらう（send から呼ぶ。ログ・指示の組み立ては send がする）
+  markPlanRevising(c, feedback) {
+    const g = c.planGate;
+    g.state = 'planning';
+    if (feedback) g.feedback = truncate(String(feedback), 2000);
+  }
+
+  assertPlanPending(c) {
+    if (!PlanGate.isPlanPending(c)) throw new Error(tr('確かめる計画はありません'));
+    if (!['review', 'failed'].includes(c.status)) throw new Error(tr('実行中は選べません'));
+    this.assertNotRewinding(c);
+  }
+
+  /**
+   * 計画に「OK」と答えて、実装に進ませる
+   * @param {{ text?: string }} p text: 人が書き換えた計画（省けば、出た計画のまま）
+   */
+  approvePlan(id, { text } = {}) {
+    const c = this.must(id);
+    this.assertPlanPending(c);
+    const g = c.planGate;
+    const next = typeof text === 'string' ? PlanGate.cleanPlanText(text) : '';
+    if (typeof text === 'string' && !next) throw new Error(tr('計画が空です'));
+    const edited = !!next && next !== PlanGate.cleanPlanText(g.text);
+    g.state = 'approved';
+    g.approvedAt = Date.now();
+    g.edited = edited;
+    if (edited) g.approvedText = next;
+    else delete g.approvedText;
+    this.log(c, 'user', edited ? tr('計画を書き換えて OK しました。書き換えた計画で実装を進めてもらいます') : tr('計画を OK しました。この計画で実装を進めてもらいます'));
+    const prompt = PlanGate.buildApprovePrompt(edited ? next : g.text, { edited });
+    // タスクに合わせてモデルを選ぶ: 計画のときに分かった作業の種類に合うモデルに替えてから実装してもらう
+    const am = c.autoModel;
+    if (am && am.state === 'judging' && am.kind) {
+      am.state = 'choosing';
+      c.awaitingReply = false;
+      this.changed(c);
+      this.startAfterKind(c, { prompt }).catch((err) => {
+        this.log(c, 'error', err.message);
+        this.pump();
+      });
+      return;
+    }
+    this.enqueue(c, prompt, null, { progressFollow: true });
+  }
+
+  // 計画に「直す」と答える: 指摘を書いて、計画を作り直してもらう
+  revisePlan(id, feedback) {
+    const c = this.must(id);
+    this.assertPlanPending(c);
+    if (!feedback || !String(feedback).trim()) throw new Error(tr('直してほしい点を書いてください'));
+    this.send(id, String(feedback).trim(), null, null, { noPropose: true });
+  }
+
+  // 計画に「やめる」と答える: 実装はしない（カードはレビュー待ちのまま残る。消すか、追加指示で別の進め方を頼める）
+  cancelPlan(id) {
+    const c = this.must(id);
+    this.assertPlanPending(c);
+    c.planGate.state = 'cancelled';
+    c.planGate.cancelledAt = Date.now();
+    c.awaitingReply = false;
+    this.log(c, 'user', tr('計画の段階でやめました'));
+    this.log(c, 'system', tr('実装はしていません。いらなければタスクを削除してください。別の進め方を頼むときは、下の欄から追加指示を送ってください'));
+    this.changed(c);
+  }
+
   // サブタスクを親のブランチに取り込める状態か（manual: ユーザーが確かめて取り込むときは、失敗で終わったものも取り込める）
   subtaskReady(k, { manual = false } = {}) {
     if (!k || !k.worktreePath || !k.branch) return false;
@@ -2817,9 +3136,11 @@ class AgentManager extends EventEmitter {
       if ((st.merge === 'review' || item.manual) && !approved) continue;
       if (!this.subtaskReady(k, { manual: approved })) continue;
       if (await git.mergeInProgress(p.worktreePath)) return;
+      await this.holdHumanEdits(p);
       await git.commitAll(p.worktreePath, this.commitMessageFor(p));
       try {
         await git.merge(p.worktreePath, k.branch, `Merge subtask: ${item.title} (${k.branch})`, p.branch);
+        await this.markWorktree(p);
       } catch (err) {
         if (!err.conflictFiles) throw err;
         // ほかのサブタスクの変更とぶつかった: 親のエージェントに解消してもらう（解消したら markResolved から続ける）
@@ -3518,6 +3839,7 @@ class AgentManager extends EventEmitter {
   start(id) {
     const c = this.must(id);
     if (c.status !== 'todo') throw new Error(tr('このタスクはもう開始しています'));
+    if (Improve.isPendingProposal(c)) throw new Error(tr('AI の提案です。「タスクにする」を押してから開始してください'));
     this.log(c, 'user', c.prompt, userLogExtra(c.skill, c.attachments, c.attachmentsParsed));
     delete c.attachmentsParsed;
     if (inSpecCheck(c) && this.store.repoSettings(c.repoPath).specCheck === false) c.specState = null; // 作ったあとで設定を切った
@@ -3571,7 +3893,10 @@ class AgentManager extends EventEmitter {
     if (c.subtasks && c.subtasks.phase === 'run') throw new Error(c.conflict ? tr('サブタスクのマージでのコンフリクトを、上の「コンフリクト」の欄から解消してください') : tr('サブタスクが終わるのを待っています。直したいときは、サブタスクに追加指示を送ってください'));
     // エージェント・モデルを替える（替えられないときはここでエラーにして、何も変えない）
     const next = this.planSwitch(c, nextAgent, nextModel);
-    const answering = !!c.subtaskProposal || !!c.awaitingReply; // 提案・質問への答え（このときはもう一度提案してもらわない）
+    const answering = !!c.subtaskProposal || !!c.awaitingReply || PlanGate.isPlanPending(c); // 提案・質問・計画への答え（このときはもう一度提案してもらわない）
+    // 計画の確認中に文章で答えた: 計画への指摘として、計画を作り直してもらう
+    const revising = PlanGate.isPlanPending(c);
+    if (revising) this.markPlanRevising(c, message);
     if (c.subtaskProposal) c.subtaskProposal = null; // 提案に文章で答えた: 提案は閉じて、エージェントに任せる
     skill = cleanSkill(skill);
     const parsed = attachments.parseAttachments(files);
@@ -3583,8 +3908,11 @@ class AgentManager extends EventEmitter {
     // 仕様の確認中の答えには、続けて判断してもらうための一言を添える
     const notes = this.takeShellNotes(c);
     // 同じカードで続けて会話するときも、大きな指示ならサブタスクに分けて進められるようにする（前の回のサブタスクが終わっていれば、新しい回として足す）
-    const propose = !noPropose && !answering && !inSpecCheck(c) && this.canFollowWithSubtasks(c);
-    const body = this.withAttachments(c, handoff + notes + (inSpecCheck(c) ? this.withKindCheck(c, `${message.trim()}\n\n${SPEC_FOLLOW_NOTE}`) : message.trim()), atts);
+    const propose = !noPropose && !answering && !inSpecCheck(c) && !PlanGate.isPlanning(c) && this.canFollowWithSubtasks(c);
+    let text = inSpecCheck(c) ? this.withKindCheck(c, `${message.trim()}\n\n${SPEC_FOLLOW_NOTE}`) : message.trim();
+    if (revising) text = PlanGate.withReviseNote(text);
+    else if (PlanGate.isPlanning(c)) text = PlanGate.withFollowNote(text);
+    const body = this.withAttachments(c, handoff + notes + text, atts);
     // 追加指示で続けるときも、もう一度レビュー待ちになるまでの進み具合を報告してもらう（カード・進捗タブの「あと約○分」）
     // 追加の指示でエージェントを指定されたら（「ここは codex-astra でやって」）、その作業を委託してもらう
     const delegate = !noPropose && !isChat(c) && this.canFollowWithSubtasks(c) && Subtasks.mentionedAgents(message, this.delegateChoices(c.repoPath)).length > 0;
@@ -3813,6 +4141,11 @@ class AgentManager extends EventEmitter {
     if (opts && opts.delegateFollow) c.delegateFollow = true;
     else delete c.delegateFollow;
     c.pendingAttachments = atts && atts.length ? atts : null;
+    if (c.later) {
+      // あとでに置いていたタスクを動かした: 列に戻す
+      c.later = null;
+      this.log(c, 'system', tr('開始したので、あとでから戻しました'));
+    }
     c.interrupted = null;
     c.overlapHold = null; // 重なりで待たせていても、指示を送ったら動かす
     c.awaitingReply = false;
@@ -3822,6 +4155,8 @@ class AgentManager extends EventEmitter {
     c.specQuestions = null;
     c.lastSubtaskPlan = null;
     c.lastSubtasksMarked = false;
+    c.lastPlanMarked = false;
+    c.lastPlanText = '';
     c.pendingPrompt = prompt;
     delete c.progressReport; // 前の実行の進み具合（100% など）を、順番待ちのあいだも出さない
     c.status = 'queued';
@@ -3837,7 +4172,8 @@ class AgentManager extends EventEmitter {
     const max = Math.max(1, Number(this.store.settings.maxParallel) || 1);
     // 会話（チャット）は軽いので、同時実行数に数えずすぐに動かす（タスクが詰まっていても返事が来るように）
     let running = this.store.cards.filter((c) => c.status === 'running' && !isChat(c)).length;
-    const queued = this.store.cards.filter((c) => c.status === 'queued').sort((a, b) => a.queuedAt - b.queuedAt);
+    // 優先度の高いものから始める（同じなら待ち始めた順）。「今すぐ始める」で席を譲ってもらったタスクは、いちばん先
+    const queued = this.store.cards.filter((c) => c.status === 'queued').sort((a, b) => (b.startNow ? 1 : 0) - (a.startNow ? 1 : 0) || Priority.compareQueue(a, b, (x) => this.priorityOf(x)));
     for (const c of queued) {
       // 予算（金額）の上限に届いたタスクは起動しない（Pipeline の次の工程・CI の自動修正なども、確認してから）
       if (this.holdForBudget(c)) continue;
@@ -3847,11 +4183,105 @@ class AgentManager extends EventEmitter {
       }
       c.status = 'running';
       c.startedAt = Date.now();
+      delete c.paused; // 席を譲って待っていた: また動き出した
+      delete c.startNow;
       delete c.progressReport; // 進み具合の報告は実行ごと（前の実行の 100% を残さない）
       // Pipeline: 今の工程を最初に始めた時刻（追加指示で続けたときは変えない）
       if (c.relay && !isChat(c) && !c.relay.stepStartedAt) c.relay.stepStartedAt = c.startedAt;
       this.changed(c);
       this.launch(c).catch((err) => this.fail(c, err.message));
+    }
+    // 設定: 優先度「高」のタスクが上限で待っていたら、優先度の低いタスクに席を譲ってもらう
+    if (this.store.settings.yieldToHigh) this.yieldForWaiting(max);
+  }
+
+  // ---------- 優先度と、席を譲る（一時停止） ----------
+
+  // カードの優先度。サブタスク・Pipeline の並列の枝は、自分に付いていなければ親の優先度に従う
+  priorityOf(c) {
+    if (c && c.priority) return Priority.clean(c.priority);
+    const parent = (c && c.subtaskOf && this.store.card(c.subtaskOf.parent)) || (c && c.relay && c.relay.branchOf && this.store.card(c.relay.branchOf.parent));
+    return parent && parent !== c && parent.priority ? Priority.clean(parent.priority) : Priority.DEFAULT;
+  }
+
+  setPriority(id, priority) {
+    const c = this.must(id);
+    const p = Priority.clean(priority);
+    if (p === Priority.DEFAULT) delete c.priority;
+    else c.priority = p;
+    this.changed(c);
+    this.pump(); // 待っている順番を並べ直す
+    return p;
+  }
+
+  // 席を譲れる実行中のタスク（エージェントが動いているもの。会話・完了後の会話・コンフリクトの解消中・譲っている途中は外す）
+  yieldableRuns() {
+    return this.store.cards.filter((c) => c.status === 'running' && !isChat(c) && !c.afterDone && !c.yielding && !c.stopRequested && !c.conflict && this.procs.has(c.id));
+  }
+
+  // 上限で待っている優先度「高」のタスクの数だけ、優先度の低いタスクに席を譲ってもらう（譲っている途中の分は数えない）
+  yieldForWaiting(max) {
+    const running = this.store.cards.filter((c) => c.status === 'running' && !isChat(c)).length;
+    if (running < max) return;
+    const waiting = this.store.cards
+      .filter((c) => c.status === 'queued' && !isChat(c) && this.priorityOf(c) === 'high')
+      .sort((a, b) => Priority.compareQueue(a, b, (x) => this.priorityOf(x)));
+    let freeing = this.store.cards.filter((c) => c.yielding).length;
+    for (const w of waiting) {
+      if (freeing > 0) {
+        freeing--;
+        continue;
+      }
+      const v = Priority.pickYield(this.yieldableRuns(), this.priorityOf(w), (x) => this.priorityOf(x));
+      if (!v) break;
+      this.yieldRun(v, w);
+    }
+  }
+
+  // 待機中のタスクを、優先度の低い実行中のタスクに席を譲ってもらって、すぐに始める
+  startNow(id) {
+    const c = this.must(id);
+    if (c.status !== 'queued') throw new Error(tr('順番を待っているタスクではありません'));
+    const max = Math.max(1, Number(this.store.settings.maxParallel) || 1);
+    const running = this.store.cards.filter((x) => x.status === 'running' && !isChat(x)).length;
+    if (running < max || isChat(c)) return this.pump();
+    const v = Priority.pickYield(this.yieldableRuns(), this.priorityOf(c), (x) => this.priorityOf(x));
+    if (!v) throw new Error(tr('席を譲れる、優先度の低い実行中のタスクがありません'));
+    // 譲ってもらった席は、ほかの待機中より先にこのタスクが使う
+    c.startNow = true;
+    this.yieldRun(v, c);
+  }
+
+  // 実行中のタスクを一時停止する。作業をコミットしてから順番待ちに戻し（finish → requeueYielded）、席が空いたら続きから動かす
+  yieldRun(v, to) {
+    const child = this.procs.get(v.id);
+    if (!child) return;
+    v.yielding = { for: to.id, title: to.title, at: Date.now(), queuedAt: v.queuedAt || Date.now() };
+    this.log(v, 'system', tr('優先度の高いタスク「{title}」に席を譲るため、一時停止します。席が空いたら、続きから自動で再開します', { title: to.title }));
+    this.log(to, 'system', tr('優先度の低いタスク「{title}」に一時停止してもらい、席が空いたら始めます', { title: v.title }));
+    this.changed(v);
+    v.stopRequested = true;
+    this.denyAllPending(v.id, tr('優先度の高いタスクに席を譲るため、一時停止しました'));
+    killTree(child);
+  }
+
+  // 席を譲って止まったタスクを、順番待ちに戻す（同じ会話の続きから。会話が始まる前なら同じ指示で）
+  requeueYielded(c) {
+    const y = c.yielding;
+    delete c.yielding;
+    c.stopRequested = false;
+    this.addRunTime(c);
+    c.finishedAt = Date.now();
+    const resume = isNoGit(c) ? FOLDER_YIELD_RESUME_PROMPT : YIELD_RESUME_PROMPT;
+    const prompt = c.sessionId ? resume : c.lastPromptSent || this.firstPrompt(c);
+    const atts = c.sessionId ? null : c.lastAttachmentsSent || null;
+    c.paused = { at: Date.now(), for: y.for, title: y.title };
+    this.log(c, 'system', tr('一時停止しました。席が空いたら、続きから自動で再開します'));
+    this.enqueue(c, prompt, atts, { progressFollow: true });
+    // 同じ優先度のタスクの中では、もとの順番のまま（あとから入ったタスクに抜かされない）
+    if (c.status === 'queued') {
+      c.queuedAt = y.queuedAt;
+      this.changed(c);
     }
   }
 
@@ -3987,6 +4417,49 @@ class AgentManager extends EventEmitter {
     return this.publicBudget(c);
   }
 
+  // ---------- あとで（列から外して置いておき、決めた時刻に戻す） ----------
+
+  /**
+   * タスクをあとでに置く。もう置いているときは、戻す時刻だけ変える
+   * @param {number|null} at 戻す時刻（ミリ秒）。null なら、手で戻すまで置いておく
+   */
+  setLater(id, at, now = Date.now()) {
+    const c = this.must(id);
+    this.assertNotRewinding(c);
+    const err = Later.parkError(c);
+    if (err) throw new Error(err);
+    const t = Later.cleanAt(at, now);
+    if (t.error) throw new Error(t.error);
+    const was = c.later;
+    c.later = { at: t.at, since: (was && was.since) || now };
+    const when = t.at ? new Date(t.at).toLocaleString(I18n.locale(), { dateStyle: 'medium', timeStyle: 'short' }) : '';
+    this.log(c, 'system', was
+      ? (when ? tr('あとでから戻す日時を {when} にしました', { when }) : tr('あとでから戻す日時を決めずに置いておきます'))
+      : (when ? tr('あとでに置きました（{when} に列へ戻します）', { when }) : tr('あとでに置きました（戻す日時は決めていません）')));
+    this.changed(c);
+    return c.later;
+  }
+
+  // あとでから、今すぐ列に戻す
+  returnLater(id) {
+    const c = this.must(id);
+    if (!c.later) return;
+    c.later = null;
+    this.log(c, 'system', tr('あとでから戻しました'));
+    this.changed(c);
+  }
+
+  // 戻す時刻が来たタスクを列に戻して知らせる
+  wakeLater(now = Date.now()) {
+    for (const c of Later.due(this.store.cards, now)) {
+      c.later = null;
+      const body = tr('決めた時刻になったので、ボードの列に戻しました。');
+      this.log(c, 'system', body);
+      this.notify(c, 'later', tr('あとでにしていたタスクを戻しました: {title}', { title: c.title }), body);
+      this.changed(c);
+    }
+  }
+
   // 止めた表示だけ消す（続けない）。上限に届いたままなら、次に動かそうとしたときにまた止める
   dismissBudgetHold(id) {
     const c = this.must(id);
@@ -4012,6 +4485,9 @@ class AgentManager extends EventEmitter {
 
   stop(id) {
     const c = this.must(id);
+    delete c.yielding; // 自分で止めた: 席を譲ったあとに順番待ちへ戻さない
+    delete c.paused;
+    delete c.startNow;
     if (c.status === 'queued') {
       if (c.afterDone) {
         c.afterDone = false;
@@ -4792,7 +5268,7 @@ class AgentManager extends EventEmitter {
     // recorded があるときは、引き継ぎ文を付けた送信文ではなく、戻した時点の指示を記録する
     const prompt = recorded ? recorded.prompt : (c.pendingPrompt || '');
     const handoffRun = !!(recorded && recorded.handoff);
-    if (prompt === RESUME_PROMPT || prompt === CHAT_RESUME_PROMPT || prompt === FOLDER_RESUME_PROMPT) return;
+    if ([RESUME_PROMPT, CHAT_RESUME_PROMPT, FOLDER_RESUME_PROMPT, YIELD_RESUME_PROMPT, FOLDER_YIELD_RESUME_PROMPT].includes(prompt)) return;
     if (!Checkpoints.shouldRecord(c)) return;
     let commit = null;
     if (!isChat(c) && !isNoGit(c) && c.worktreePath) {
@@ -4817,6 +5293,7 @@ class AgentManager extends EventEmitter {
       model: c.model || null,
       persona: c.persona,
       specState: c.specState,
+      planGate: c.planGate ? { ...c.planGate } : null,
       relay: Checkpoints.relaySnapshot(c.relay),
       stepStart: Checkpoints.stepStart(c),
     });
@@ -4883,6 +5360,71 @@ class AgentManager extends EventEmitter {
     if (applied) this.changed(c);
   }
 
+  // ---------- 人の直し（human-edits.js） ----------
+
+  canTrackHumanEdits(c) {
+    return !!c && !isChat(c) && !isNoGit(c) && !!c.worktreePath && fs.existsSync(c.worktreePath);
+  }
+
+  /**
+   * worktree の今の中身を「エージェント・アプリが作った状態」として記録する。このあとの変更は人の直しとみなす。
+   * マージ・rebase の途中なら記録しない（終わったときにもう一度呼ぶ）。同じカードの記録は順に行う
+   */
+  markWorktree(c) {
+    if (!this.canTrackHumanEdits(c)) return Promise.resolve();
+    const wt = c.worktreePath;
+    const p = (this.humanMarks.get(c.id) || Promise.resolve())
+      .then(async () => {
+        if (await git.operationInProgress(wt)) return;
+        c.humanBase = await HumanEdits.snapshot(wt);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (this.humanMarks.get(c.id) === p) this.humanMarks.delete(c.id);
+      });
+    this.humanMarks.set(c.id, p);
+    return p;
+  }
+
+  // アプリが worktree を変える（ベースの取り込み・サブタスクのマージなど）前に、それまでの人の直しを取っておく
+  async holdHumanEdits(c) {
+    if (!this.canTrackHumanEdits(c)) return;
+    await this.humanMarks.get(c.id);
+    if (!c.humanBase) return;
+    try {
+      if (await git.operationInProgress(c.worktreePath)) return;
+      const { edits, now } = await HumanEdits.diffSince(c.worktreePath, c.humanBase);
+      if (edits) c.humanEditsHeld = HumanEdits.mergeHeld(c.humanEditsHeld, edits);
+      c.humanBase = now;
+    } catch {
+      /* 比べられなかった: 人の直しは伝えない */
+    }
+  }
+
+  /**
+   * エージェントを動かす前に、前回の実行のあとの人の直しを、指示の前に付ける文にして取り出す（なければ ''）。
+   * コンフリクトの解消で動かすときは、取り込んだ変更と区別できないので伝えない（取っておいた分は、次の指示で伝える）
+   */
+  async takeHumanEdits(c) {
+    if (!this.canTrackHumanEdits(c) || c.conflict) return '';
+    await this.humanMarks.get(c.id);
+    let edits = c.humanEditsHeld || null;
+    try {
+      if (c.humanBase && !(await git.operationInProgress(c.worktreePath))) {
+        const r = await HumanEdits.diffSince(c.worktreePath, c.humanBase);
+        edits = HumanEdits.mergeHeld(edits, r.edits);
+        c.humanBase = r.now;
+      }
+    } catch {
+      /* 比べられなかった: 取っておいた分だけ伝える */
+    }
+    c.humanEditsHeld = null;
+    if (!edits || !edits.files.length) return '';
+    const names = edits.files.map((f) => f.path);
+    this.log(c, 'system', tr('人が worktree で直したところをエージェントに伝えます（{n} 件のファイル: {files}）', { n: names.length, files: names.slice(0, 10).join(', ') + (names.length > 10 ? ' …' : '') }));
+    return HumanEdits.noteText(edits);
+  }
+
   // ファイルを戻す。失敗したら例外（カードはまだ変えない）
   async restoreFiles(c, cp) {
     if (!cp.commit) throw new Error(tr('戻す時点のコミットがありません'));
@@ -4893,6 +5435,9 @@ class AgentManager extends EventEmitter {
     const op = await git.operationInProgress(wt);
     if (op) throw new Error(tr('git の操作（{op}）が途中なので戻せません', { op }));
     await git.resetHardClean(wt, cp.commit);
+    // 戻した時点からやり直す: それまでの人の直しも戻したので、伝えない
+    c.humanEditsHeld = null;
+    await this.markWorktree(c);
   }
 
   // 会話の戻し方。ファイルを切り詰めるのは、条件がすべて揃った Claude の会話だけ
@@ -4917,6 +5462,8 @@ class AgentManager extends EventEmitter {
     else delete c.persona;
     if (cp.specState) c.specState = cp.specState;
     else delete c.specState;
+    if (cp.planGate) c.planGate = { ...cp.planGate };
+    else if (cp.planGate === null) delete c.planGate;
     delete c.todos;
     delete c.progressReport;
     delete c.subtaskProposal;
@@ -4983,6 +5530,9 @@ class AgentManager extends EventEmitter {
       c.delegating = true;
       followed = Subtasks.withDelegateNote(followed, this.delegateChoices(c.repoPath), { follow: true });
     }
+    // 前回の実行のあとに人が worktree を直していたら、そのことを指示の前に添える（ログ・チェックポイントには残さない）
+    const humanNote = !chat && !afterDone && !inFolder && followed ? await this.takeHumanEdits(c) : '';
+    if (humanNote) followed = humanNote + followed;
     // 追加指示では、完了の条件のチェックリストも付け直してもらう
     if (progressFollow) followed = DoneChecklist.withChecklistFollowNote(followed, c.doneChecklist);
     let toAgent = progressFollow ? withProgressFollowNote(followed, this.requireTodos(c)) : followed;
@@ -5152,12 +5702,20 @@ class AgentManager extends EventEmitter {
           this.log(c, 'error',tr('コミットに失敗しました: {message}', { message: err.message }));
         }
         if (!this.store.card(c.id)) return;
+        // ここまでがエージェントの作業。このあと worktree が変わったら、人の直しとして次の指示で伝える
+        await this.markWorktree(c);
+        if (!this.store.card(c.id)) return;
       }
       if (this.shuttingDown) {
         // アプリの終了で止めた: 「実行中」のまま保存し、次の起動で「中断」として再開できるようにする
         c.stopRequested = false;
         this.changed(c);
         return;
+      }
+      // 優先度の高いタスクに席を譲って止めた: レビューに回さず、順番待ちに戻す
+      if (c.yielding) {
+        if (!spawnError) return this.requeueYielded(c);
+        delete c.yielding;
       }
       let relayNext = false;
       let relayTo;
@@ -5176,6 +5734,8 @@ class AgentManager extends EventEmitter {
       } else if (code === 0 && !run.resultError) {
         c.status = 'review';
         c.error = null;
+        // 差分から、人の手が必要そうな作業（新しい環境変数・マイグレーション）を見つけてチェックリストに足す（裏で動かす）
+        if (!chat && !isNoGit(c)) this.scanHumanTasks(c).catch(() => {});
         // 仕様の確認: 返事に印があれば「仕様の確認」のまま答えを待つ。なければ仕様は詰まったとみなす
         if (inSpecCheck(c)) {
           if (!c.lastSpecUnclear && c.specState === 'pending') this.log(c, 'system',tr('仕様が詰まったので、開発を進めました'));
@@ -5183,11 +5743,18 @@ class AgentManager extends EventEmitter {
         }
         if (c.specState !== 'pending') c.specQuestions = null;
         // タスクに合わせてモデルを選ぶ: 仕様が詰まって作業の種類が分かったら、合うモデルに替えて開発を始めてもらう
-        autoGo = this.takeAutoModelKind(c);
+        // 計画が出たときは計画を先にする（作業の種類だけを覚えておき、計画を OK したときに合うモデルに替える）
+        const planFirst = PlanGate.isPlanning(c) && !!c.lastPlanMarked && c.specState !== 'pending';
+        if (planFirst && c.autoModel && c.autoModel.state === 'judging' && c.lastKind) c.autoModel.kind = c.lastKind;
+        autoGo = planFirst ? false : this.takeAutoModelKind(c);
         // 会話は返事が来たらいつでも続きを話せるので、「回答待ち」にはしない
         c.awaitingReply = !chat && !autoGo && (c.specState === 'pending' || endsWithQuestion(c.lastText));
+        // 計画を見てから実装させる: 計画が出たら、人の OK・直す・やめるを待つ
+        // （モデルを替えて続けるときは、替えたモデルに計画を出してもらうので、ここでは待たない）
+        const planStep = autoGo ? null : this.takePlan(c);
+        if (planStep === 'proposed') c.awaitingReply = true;
         // サブタスク: 順番が決まったら動かし始める / 分けたほうがよいという提案ならユーザーに聞く
-        const subPlan = this.takeSubtaskPlan(c);
+        const subPlan = planStep === 'proposed' ? null : this.takeSubtaskPlan(c);
         if (subPlan === 'started') c.awaitingReply = false;
         if (subPlan === 'proposed') c.awaitingReply = true;
         // Pipelineの途中なら、レビューに回さずに次の工程へ引き継ぐ（質問で止まったとき・仕様の確認中は、答えてもらってから）
@@ -5208,6 +5775,10 @@ class AgentManager extends EventEmitter {
           this.notify(c, 'review', tr('分岐の行き先がありません: {title}', { title: c.title }), plan.stop);
         } else if (c.relay && c.relay.waiting) {
           /* 合流のコンフリクトを解消した: 残りの枝のマージと次の工程へ（tryJoin） */
+        } else if (planStep === 'proposed') {
+          this.log(c, 'question', tr('{agentShort} が、実装の前の計画を出しました。上の「計画の確認」で、この計画で実装するか（OK）・直すか・やめるかを選んでください', { agentShort: agentShort(agent) }));
+          this.emit('awaiting', c);
+          this.notify(c, 'awaiting', tr('計画の確認: {title}', { title: c.title }), c.lastText || tr('実装の前の計画を出しました'));
         } else if (subPlan === 'proposed') {
           this.log(c, 'question',tr('{agentShort} が、サブタスクに分けて進めることを提案しています。上の「サブタスクの提案」で、サブタスクでやるか、分けずに進めるかを選んでください', { agentShort: agentShort(agent) }));
           this.emit('awaiting', c);
@@ -5420,7 +5991,7 @@ class AgentManager extends EventEmitter {
           this.log(c, 'error', tr('エラーで終了しました: {resultError}', { resultError: run.resultError }));
         } else {
           // 仕様の確認の印・質問フォーム用のブロックは、カードの一言には出さない
-          const said = typeof ev.result === 'string' ? FixTask.extractFixTask(Subtasks.stripSubtasks(extractSpecQuestions(stripSpecMarker(ProgressEta.extractProgress(ev.result).text)).text)).text.trim() : '';
+          const said = typeof ev.result === 'string' ? FixTask.extractFixTask(Subtasks.stripSubtasks(extractSpecQuestions(stripSpecMarker(PlanGate.stripPlanMarker(ProgressEta.extractProgress(ev.result).text))).text)).text.trim() : '';
           if (said) c.lastMessage = truncate(said, 200);
           this.log(c, 'result', tr('完了しました（{secs}秒 / ${amount}）', { secs, amount: cost.toFixed(3) }));
         }
@@ -5746,6 +6317,10 @@ class AgentManager extends EventEmitter {
     const fix = FixTask.extractFixTask(raw);
     if (fix.proposal && c.afterDone) c.fixTaskProposal = { ...fix.proposal, at: Date.now() };
     raw = fix.text;
+    // 人の手が必要な作業（```human-tasks のブロック）を取り出して、カードのチェックリストに足す（画面には出さない）
+    const human = HumanTasks.extractHumanTasks(raw);
+    if (human.items.length && !isChat(c)) this.addHumanTasks(c, human.items, 'agent');
+    raw = human.text;
     // 完了の条件のチェックリスト（```done-checklist のブロック）を取り出して覚えておく（画面には出さない）
     const dc = DoneChecklist.extractChecklist(raw);
     if (dc.items && !c.afterDone && !isChat(c)) this.takeDoneChecklist(c, dc.items);
@@ -5755,6 +6330,13 @@ class AgentManager extends EventEmitter {
     if (sub.items && (sub.marked || c.lastSubtasksMarked)) c.lastSubtaskPlan = sub.items;
     if (sub.marked) c.lastSubtasksMarked = true;
     raw = sub.text;
+    // 計画の印（1行目の [[PLAN]]）: 覚えておいて、画面には出さない。計画の文は、印を除いた返事
+    const pl = PlanGate.extractPlan(raw);
+    if (pl.marked) {
+      c.lastPlanMarked = true;
+      c.lastPlanText = pl.text;
+    }
+    raw = pl.text;
     // 作業の種類の印（[[KIND:…]]）を取り出して覚えておく（画面には出さない）
     const kind = ModelRouting.extractKind(raw);
     if (kind.kind) c.lastKind = kind.kind;
@@ -6326,6 +6908,7 @@ class AgentManager extends EventEmitter {
       }
       c.mergedInto = [...new Set([...(c.mergedInto || []), target])];
       c.lastMergeTarget = target;
+      this.emit('hook', 'merged', c, { title: tr('マージしました: {title}', { title: c.title }), message: tr('{target} にマージしました', { target }), target });
       setImmediate(() => this.checkBaseSync().catch(() => {})); // ほかのレビュー待ちのタスクの「◯ コミット遅れ」を出し直す
       setImmediate(() => this.overlapPeerMerged(c, target)); // このタスクのマージを待っていたタスクを続ける
       c.conflict = null;
@@ -6625,6 +7208,7 @@ class AgentManager extends EventEmitter {
       c.lastMergeTarget = base;
     }
     this.log(c, 'system', base ? this.prText(c, tr('PR がマージされました（{base}）: {url}'), { base, url }) : this.prText(c, tr('PR がマージされました: {url}'), { url }));
+    this.emit('hook', 'merged', c, { title: this.prText(c, tr('PR がマージされました: {title}'), { title: c.title }), message: url || '', target: base || '' });
 
     if (c.status !== 'done' && c.worktreePath) {
       if (this.merging?.has(c.id)) {
@@ -7250,6 +7834,7 @@ class AgentManager extends EventEmitter {
       await this.refreshBaseSync(c);
       return { upToDate: true };
     }
+    await this.holdHumanEdits(c);
     await git.commitAll(wt, this.commitMessageFor(c));
     if (mode === 'merge') {
       c.conflict = { target: base, files: [], catchUp: true, at: Date.now() };
@@ -7272,6 +7857,7 @@ class AgentManager extends EventEmitter {
 
   // 追いつけたあと: 見込みを確かめ直す
   async afterCatchUp(c) {
+    await this.markWorktree(c);
     c.baseSync = null;
     this.changed(c);
     await this.refreshBaseSync(c).catch(() => {});
@@ -7367,6 +7953,7 @@ class AgentManager extends EventEmitter {
     if (await git.mergeInProgress(wt)) {
       files = await git.conflictFiles(wt);
     } else {
+      await this.holdHumanEdits(c);
       await git.commitAll(wt, this.commitMessageFor(c));
       let ref = target;
       if (c.conflict.pr) {
@@ -7522,6 +8109,7 @@ class AgentManager extends EventEmitter {
     if (c.worktreePath && (await git.mergeInProgress(c.worktreePath))) await git.abortMerge(c.worktreePath);
     if (c.worktreePath && (await git.rebaseInProgress(c.worktreePath))) await git.abortRebase(c.worktreePath);
     if (c.conflict) c.conflict = { ...c.conflict, manual: false, resolving: false, unresolved: undefined };
+    await this.markWorktree(c);
     this.log(c, 'system',tr('取り込みを中止しました'));
     this.changed(c);
   }
@@ -7534,6 +8122,8 @@ class AgentManager extends EventEmitter {
   }
 
   markResolved(c, msg) {
+    // 取り込んだ変更は人の直しではないので、ここからを新しい基準にする
+    this.markWorktree(c);
     // サブタスクのマージでのコンフリクト: そのサブタスクはマージできたので、残りのサブタスクへ進む
     if (c.conflict.subtask && c.subtasks) {
       const kid = this.store.card(c.conflict.subtask);

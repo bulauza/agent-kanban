@@ -8,7 +8,7 @@ The list of sections is on the left, and all sections run down the right side. P
 
 | Group | Sections |
 | --- | --- |
-| (no heading) | [General](#general), [App updates](#app-updates), [Integrations](#integrations), [CLI and MCP](#cli-and-mcp) |
+| (no heading) | [General](#general), [App updates](#app-updates), [Integrations](#integrations), [CLI and MCP](#cli-and-mcp), [Hooks](#hooks) |
 | This project | [Branches and landing](#branches-and-landing), [Issue sync](#issue-sync), [Permissions](#permissions), [Task defaults](#task-defaults), [Share with team](#share-with-team) |
 | Agent | [Agents to use](#agents-to-use), [Custom agents](#custom-agents), [Orchestration](#orchestration) |
 | This app | [About](#about) |
@@ -29,7 +29,8 @@ Projects that were in use before this version keep their existing settings (incl
 
 | Item | Description |
 | --- | --- |
-| How many run at once | 1 to 10 |
+| How many run at once | 1 to 10. When the limit is reached, waiting tasks start in priority order (see [Priority and run order](usage.md#priority-and-run-order)) |
+| Give way to high-priority tasks | When a High task is waiting at the limit, a running lower-priority task is paused and resumes automatically later (off by default) |
 | Point out what’s missing while writing instructions | While you write a new task’s instructions, the box below the field points out a missing completion condition, target files, and so on, and suggests lines to add from similar past tasks (on by default) |
 | Voice input (Whisper on this PC) | The Whisper command and model used to transcribe what you record with the microphone button in "New task". If empty, common places are searched. This setting is per machine |
 | Offer to make a skill when similar work keeps coming up | When a task finishes, if similar work keeps appearing among earlier finished tasks, a notification asks you (the bell at the top right) |
@@ -48,6 +49,61 @@ Enter the address and token for GitLab, Linear, Jira, and Slack. These are the s
 
 Turns on the API that the `wtk` command and its MCP server use (on by default), installs `wtk`, shows the MCP settings to copy for agents, shows pairing codes for other computers, and lists paired computers so you can revoke them. These are the same for every project and are saved on the spot. See [cli.md](cli.md) for details.
 
+## Hooks
+
+Run your own command or webhook when something happens (a task is completed, merged, starts waiting for approval, and so on). Use it to build integrations the app doesn't offer, such as posting to your team chat, starting a deploy, or lighting up a lamp.
+
+- **"Add hook"** adds one: set a name, what to run (a command or a webhook), when to run it, and the project, then click **"Save hooks"** (this section saves on its own, separately from the "Save" button below)
+- **"Try"** runs it once with test data (`event` is `test`), even before saving
+- **"Recent runs"** shows the results (success, failure, output). Failures are also written to the task's log
+- Hooks are the same for every project and belong to this PC only. They are not written to the shared repository settings (`.worktree-kanban/settings.json`), and remote control, the phone, and the CLI can neither see nor change them. They also run in headless mode
+
+| When to run | When |
+| --- | --- |
+| When a task is completed | The task enters Done (merged, PR created and cleaned up, or "Mark done") |
+| When merged (including PR merges) | The app merges directly (also with "keep working"), or finds that the task's PR was merged |
+| When waiting for approval, an answer, or a check | Tool approval, a question, a spec check, a subtask proposal, a conflict, or the budget limit |
+| When ready for review | The work finished and waits for review, CI passed, a PR review comment arrived, and so on |
+| When something fails | The task failed, CI failed, or a scheduled run failed |
+
+A **command** runs in the project folder in a shell (cmd.exe on Windows, WSL's bash for WSL projects) and is stopped after 60 seconds. Details are passed in these environment variables:
+
+| Variable | Contents |
+| --- | --- |
+| `WORKTREE_KANBAN_EVENT` | `done`, `merged`, `awaiting`, `review`, `failed` (`test` when tried) |
+| `WORKTREE_KANBAN_TITLE`, `WORKTREE_KANBAN_MESSAGE` | The notification's title and body |
+| `WORKTREE_KANBAN_TASK_ID`, `WORKTREE_KANBAN_TASK_TITLE`, `WORKTREE_KANBAN_TASK_STATUS` | The task's ID, title, and status |
+| `WORKTREE_KANBAN_BRANCH`, `WORKTREE_KANBAN_BASE_BRANCH`, `WORKTREE_KANBAN_WORKTREE` | Branch, base branch, and worktree folder |
+| `WORKTREE_KANBAN_PR_URL`, `WORKTREE_KANBAN_ISSUE_URL` | PR and Issue URLs |
+| `WORKTREE_KANBAN_TARGET` | The branch merged into (when merged) |
+| `WORKTREE_KANBAN_ROOT`, `WORKTREE_KANBAN_PROJECT` | The project folder and name |
+| `WORKTREE_KANBAN_PAYLOAD`, `WORKTREE_KANBAN_PAYLOAD_FILE` | The JSON below, and a temporary file containing it (deleted afterwards) |
+
+Task titles can be written by outsiders (for example, from Issues), so always quote them, like `"$WORKTREE_KANBAN_TASK_TITLE"`.
+
+```sh
+# Example: show a macOS notification when a task is done
+osascript -e "display notification \"$WORKTREE_KANBAN_TASK_TITLE\" with title \"Done\""
+# Example: start a deploy when merged into main
+[ "$WORKTREE_KANBAN_TARGET" = main ] && ./scripts/deploy.sh
+```
+
+A **webhook** receives this JSON as a POST (`Content-Type: application/json`, with the event in `X-Worktree-Kanban-Event`). It is stopped after 10 seconds and redirects (3xx) are not followed. The message is also put in `text` and `content`, so it works as-is with Slack and Discord incoming webhooks. Webhook URLs often contain tokens, so errors and "Recent runs" never show the URL.
+
+```json
+{
+  "event": "merged",
+  "at": "2026-12-17T09:00:00.000Z",
+  "title": "Merged: Fix the login screen",
+  "message": "Merged into main",
+  "text": "Merged: Fix the login screen\nMerged into main",
+  "content": "(same as text)",
+  "project": { "path": "/Users/me/app", "name": "app" },
+  "task": { "id": "…", "title": "Fix the login screen", "status": "done", "branch": "agent/…", "baseBranch": "main", "worktreePath": "", "prUrl": "", "issueUrl": "", "mergedInto": ["main"], "agent": "claude" },
+  "target": "main"
+}
+```
+
 ## Branches and landing
 
 | Item | Description |
@@ -62,6 +118,7 @@ Turns on the API that the `wtk` command and its MCP server use (on by default), 
 | Setup, teardown, and run scripts | Scripts run right after a worktree is created, just before it is removed, and from the button in the detail panel ([Usage](usage.md)) |
 | First port to search for tasks, Ports assigned to each task | The development server ports given to each task. By default, 10 at a time from 20000 |
 | Compare screens before and after the change | Off by default. When on, each time a task becomes ready for review, the app runs the run script for both the base branch (in a dedicated worktree inside the app's data folder) and the task's worktree on separate ports, captures the "Pages to capture" (one path per line), and shows Before, After and Differences (in red) side by side in the **Screens** tab of the detail panel. A summary is also written to the task's log. The run script must start the dev server on `PORT` (`WORKTREE_KANBAN_PORT`). With a login page, account and password, the app logs in before capturing, and the built-in browser logs in automatically on this project's dev servers. The password is encrypted with the OS secure storage key, kept only on this PC, and never written to the shared file |
+| Max difference for "Matches the design" / Figma access token | Shown when screen comparison is on. For tasks whose instructions include a design image or a Figma link, the design is also compared with the built screen, and the done criterion "Matches the design" is met when the difference is at or below this percentage (10% by default). Rendering Figma frames needs a Figma personal access token (File content read). The token is shared by all projects, encrypted with the OS secure storage key and kept only on this PC |
 | Let the agent check its changes in the built-in browser and keep a recording on the card | Off by default. When on, Claude Code tasks get tools to open the task's dev server in the same Chromium as the built-in browser (hidden, in a session that is not saved) and use it — the app's MCP tools `browser_open`, `browser_snapshot`, `browser_click`, `browser_type`, `browser_press`, `browser_scroll`, `browser_wait` and `browser_finish`, allowed without approval — and are asked to actually click and type through any change that affects the screen before handing it in for review. The actions are recorded as a GIF and kept in the **Verify** tab of the detail panel with the verdict, the agent's summary and the steps (the last 5 per task; removed with the task). A summary is also written to the task's log and returned by the CLI / MCP task details. Only the dev servers on this task's ports can be opened; if none is running, the run script starts it (it must listen on `PORT`). Text typed into password fields is not kept in the steps |
 
 "After merging, push to origin", chosen in the merge dialog, is also remembered per project.
@@ -91,6 +148,7 @@ See [usage.md](usage.md#update-issue-status-automatically) and [integrations.md]
 | Pin down the spec | If a new task is not specific enough, the agent asks questions to pin down the spec before development starts (on by default) |
 | Architecture decision records (ADR) | When a task is ready for review, the agent drafts what was chosen and why the alternatives were not. Approved drafts are written as numbered files in the ADR folder and committed to the task branch, and new tasks get a list of the ADRs with their first instruction (on by default) |
 | ADR folder | The folder in the repository where ADRs are written (`docs/adr` by default) |
+| Review a plan before implementing | Choose which tasks first get a plan from the agent (files to change, approach, how to verify, done-when) that you approve, revise, or cancel before any code is written: "Never" (default), "Every task", "Only tasks that look high-risk" (the instructions mention authentication, money, data deletion, migrations, or secrets), or "Only tasks marked on the card" ("Review the plan before implementing" checked in New task) |
 | Repository map | When a repository is opened for the first time, the agent writes a map of its layout, main modules, how to run it, and how to test it to `.worktree-kanban/map.md`, and it is passed to new tasks (on by default) |
 | Choose the model to fit the task | If you do not choose a model when creating a task, the agent states the kind of work (small fix, regular, needs design) during the spec check, and development starts after switching to the model of the matching tier (cheap, standard, strong). The kind, model and number of send-backs of completed tasks are recorded in `.worktree-kanban/model-stats.json`; kinds that keep getting sent back with a cheaper model (2 of the last 3) move up one tier. Works only when the spec check is on (off by default) |
 | Notes on what was learned | When a task is completed or sent back, the agent suggests pitfalls of this repository. Approved ones are added to `.worktree-kanban/notes.md` and passed to the next tasks (on by default) |

@@ -27,6 +27,10 @@
     if (kind === 'monthly') return tr('毎月');
     return kind;
   }
+  // 改善の提案で見る手がかりの名前
+  function suggestSourceLabel(k) {
+    return { todo: tr('TODO / FIXME のコメント'), lint: tr('lint の警告'), deps: tr('古い依存（npm）'), flaky: tr('不安定なテスト'), coverage: tr('カバレッジの低い所') }[k] || k;
+  }
   function runLabel(status) {
     if (status === 'ok') return tr('実行');
     if (status === 'skipped' || status === 'missed') return tr('見送り');
@@ -167,6 +171,8 @@
   function cardHtml(s) {
     const tags = [];
     if (s.issues) tags.push(`<span class="sched-tag">${tr('Issue の監視')}</span>`);
+    if (s.suggest) tags.push(`<span class="sched-tag">${tr('改善の提案')}</span>`);
+    if (s.waitingIdle) tags.push(`<span class="sched-tag">${tr('作業が終わるのを待っています')}</span>`);
     if (s.digest) tags.push(`<span class="sched-tag">${tr('日・週のまとめ')}</span>`);
     if (!s.enabled) tags.push(`<span class="sched-tag off">${tr('停止中')}</span>`);
     if (s.lastStatus === 'failed') tags.push(`<span class="sched-tag err">${icon('alert')}${tr('前回は失敗')}</span>`);
@@ -293,12 +299,15 @@
         ${s.issues ? row(tr('対象の Issue'), esc(issueTargetText(s.issues))) : ''}
         ${s.issues ? row(tr('カードの扱い'), esc(s.issues.autoStart ? tr('自動で開始する') : tr('Todo に置くだけ'))) : ''}
         ${s.issues ? row(tr('最終確認'), esc(fmtDateTime(s.issues.lastCheckedAt) || tr('未確認'))) : ''}
+        ${s.suggest ? row(tr('見る手がかり'), esc(s.suggest.sources.map(suggestSourceLabel).join(tr('・')))) : ''}
+        ${s.suggest ? row(tr('1回の提案'), esc(tr('{n} 件まで。「提案」の列に置き、選んだものだけをタスクにします', { n: s.suggest.max }))) : ''}
+        ${s.waitingIdle ? row(tr('状態'), esc(tr('時刻になりました。動いているタスクが終わったら、リポジトリを見て提案します'))) : ''}
         ${row(tr('エージェント'), esc(agentName(s.agent)) + (s.model ? ` <span class="muted">/ ${esc(s.model)}</span>` : ''))}
         ${row(tr('スキル'), s.skill ? `<code>/${esc(s.skill)}</code>` : tr('なし'))}
         ${row(tr('動かし方'), [s.readOnly ? tr('ソースを変更しない') : '', s.catchUp && !s.issues ? tr('起動後に1回だけ追いつく') : ''].filter(Boolean).map(esc).join(tr('・')) || tr('通常'))}
       </dl>
       ${s.lastStatus === 'failed' && s.lastError ? `<p class="sched-error">${icon('alert')}${esc(s.lastError)}</p>` : ''}
-      ${s.issues && !s.prompt ? '' : `<h3 class="sched-h3">${s.issues ? tr('追加の指示') : tr('指示内容')}</h3>
+      ${(s.issues || s.suggest) && !s.prompt ? '' : `<h3 class="sched-h3">${s.issues || s.suggest ? tr('追加の指示') : tr('指示内容')}</h3>
       <pre class="sched-prompt">${esc(s.prompt)}</pre>`}
       <h3 class="sched-h3">${tr('実行履歴')}</h3>
       ${(s.runs || []).length ? `<ul class="sched-runs">${s.runs.map(runRowHtml).join('')}</ul>` : `<p class="muted small">${tr('まだ実行していません')}</p>`}
@@ -308,7 +317,9 @@
         <button class="btn ghost" data-sched-do="close">${tr('閉じる')}</button>
         <button class="btn ghost" data-sched-do="edit">${tr('編集')}</button>
         ${toggle}
-        ${s.issues
+        ${s.suggest
+          ? `<button class="btn primary" data-sched-do="suggest" title="${esc(tr('次回を待たずに、今すぐリポジトリを見て提案してもらいます（動いているタスクがあっても待ちません）'))}">${tr('今すぐ提案してもらう')}</button>`
+          : s.issues
           ? `<button class="btn primary" data-sched-do="check" title="${esc(tr('新しい Issue があるかを、次回を待たずに確かめます'))}">${tr('今すぐ確認')}</button>`
           : `<button class="btn ghost" data-sched-do="task" title="${esc(tr('カンバンにタスクを作ります。開始はしません'))}">${tr('タスクだけ作成')}</button>
         <button class="btn primary" data-sched-do="run" title="${esc(tr('カンバンにタスクを作って、すぐに開始します'))}">${tr('今すぐ実行')}</button>`}
@@ -353,6 +364,11 @@
       await runBusy(tr('Issue を確認しています…'), async () => {
         const ids = await api.runSchedule({ id: s.id });
         toast(ids.length ? tr('新しい Issue のタスクを {n} 件作りました', { n: ids.length }) : tr('新しい Issue はありません'));
+      });
+    } else if (act === 'suggest') {
+      await runBusy(tr('リポジトリを見て、改善の候補を探しています…（数分かかることがあります）'), async () => {
+        const ids = await api.runSchedule({ id: s.id });
+        toast(ids.length ? tr('改善の提案を {n} 件、「提案」の列に出しました', { n: ids.length }) : tr('新しい提案はありませんでした'));
       });
     } else if (act === 'task') await runBusy(tr('タスクを作成しています…'), () => api.runSchedule({ id: s.id, start: false }), tr('カンバンにタスクを作成しました'));
     else if (act === 'toggle') await runBusy(tr('保存しています…'), () => api.updateSchedule({ id: s.id, enabled: !s.enabled }), s.enabled ? tr('停止しました') : tr('再開しました'));
@@ -413,6 +429,17 @@
     </div>`;
   }
 
+  // 改善の提案の入力欄
+  function suggestFieldsHtml(g) {
+    const on = new Set(g.sources);
+    const boxes = ScheduleModel.SUGGEST_SOURCES.map((k) => `<label class="check"><input type="checkbox" id="schedSug_${k}" ${on.has(k) ? 'checked' : ''} /> ${esc(suggestSourceLabel(k))}</label>`).join('');
+    return `<div id="schedSuggestBox">
+      <div class="field"><span>${tr('見る手がかり')}</span><div class="sched-sources">${boxes}</div></div>
+      <label class="field"><span>${tr('1回に出す提案の上限（1〜{max}）', { max: ScheduleModel.SUGGEST_MAX_LIMIT })}</span><input type="number" id="schedSugMax" min="1" max="${ScheduleModel.SUGGEST_MAX_LIMIT}" value="${esc(g.max)}" /></label>
+      <p class="field-note">${tr('時刻になったら、このリポジトリで動いているタスクが終わるのを待って（空いている時間に）、選んだエージェントがリポジトリを見て改善の候補を「提案」の列に並べます。ファイルは変えません。提案は勝手に始めず、「タスクにする」を押したものだけが Todo のタスクになります。lint は package.json の lint のスクリプトを動かします（ファイルを書き換えるものは動かしません）。')}</p>
+    </div>`;
+  }
+
   // 日・週のまとめの入力欄
   function digestFieldsHtml(d) {
     const opt = (v, cur, label) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${label}</option>`;
@@ -443,7 +470,7 @@
   function openEditor({ fromCard, schedule } = {}) {
     if (!state.board.settings.repoPath) return chooseRepo();
     const base = defaultRule();
-    const draft = schedule || (fromCard ? draftFromCard(fromCard) : { issues: null, title: '', prompt: '', skill: state.board.settings.defaultSkill || null, agent: undefined, model: '', readOnly: false });
+    const draft = schedule || (fromCard ? draftFromCard(fromCard) : { issues: null, suggest: null, title: '', prompt: '', skill: state.board.settings.defaultSkill || null, agent: undefined, model: '', readOnly: false });
     // まとめは設定でオンのときだけ選べる（オフのあとで、もう登録してあるまとめを編集するときは選んだままにする）
     const digestOk = !!state.board.settings.digestEnabled || !!draft.digest;
     const rule = { ...base, ...(schedule ? schedule.rule : {}) };
@@ -452,11 +479,13 @@
       `<h2>${icon('calendar')}${schedule ? tr('スケジュールを編集') : tr('新しいスケジュール')}</h2>
        ${fromCard ? `<p class="muted small">${tr('タスク「{title}」の内容をコピーして登録します。元のタスクはそのまま残ります。', { title: esc(fromCard.title) })}${files ? tr('添付ファイル（{n} 件）はコピーしません。', { n: files }) : ''}</p>` : ''}
        <label class="field"><span>${tr('種類')}</span><select id="schedType">
-         <option value="" ${draft.issues ? '' : 'selected'}>${tr('タスクを実行する')}</option>
+         <option value="" ${draft.issues || draft.suggest || draft.digest ? '' : 'selected'}>${tr('タスクを実行する')}</option>
          <option value="issues" ${draft.issues ? 'selected' : ''}>${tr('Issue の監視（新しい Issue ごとにカードを作る）')}</option>
+         <option value="suggest" ${draft.suggest ? 'selected' : ''}>${tr('改善の提案（リポジトリを見て、改善の候補を「提案」の列に並べる）')}</option>
          ${digestOk ? `<option value="digest" ${draft.digest ? 'selected' : ''}>${tr('日・週のまとめを書く（カードは作らずに投稿する）')}</option>` : ''}
        </select></label>
        ${issueFieldsHtml(draft.issues || { labels: [], author: '', autoStart: false })}
+       ${suggestFieldsHtml(draft.suggest || { sources: ScheduleModel.SUGGEST_SOURCES, max: ScheduleModel.SUGGEST_MAX_DEFAULT })}
        ${digestOk ? digestFieldsHtml(draft.digest || { period: 'day', scope: 'repo', targets: ['slack'] }) : ''}
        <label class="field"><span id="schedTitleLabel"></span><input id="schedTitle" value="${esc(draft.title)}" /></label>
        <div id="schedTaskBox">
@@ -484,25 +513,37 @@
         $('schedKind').onchange = showRuleFields;
         showRuleFields();
         const watching = () => $('schedType').value === 'issues';
+        const suggesting = () => $('schedType').value === 'suggest';
         const digesting = () => $('schedType').value === 'digest';
         const showType = () => {
           const on = watching();
+          const sug = suggesting();
           const dg = digesting();
           $('schedIssueBox').classList.toggle('hidden', !on);
+          $('schedSuggestBox').classList.toggle('hidden', !sug);
           if ($('schedDigestBox')) $('schedDigestBox').classList.toggle('hidden', !dg);
           $('schedTaskBox').classList.toggle('hidden', dg); // まとめはエージェントを動かさない
-          $('schedReadOnlyBox').classList.toggle('hidden', dg);
           $('schedCatchUpBox').classList.toggle('hidden', on); // 監視は遅れても必ず確認する
+          $('schedReadOnlyBox').classList.toggle('hidden', dg || sug); // 提案はファイルを変えない。作ったタスクはふつうのタスク
           $('schedAutoWarn').classList.toggle('hidden', !on || !$('schedAutoStart').value);
-          $('schedTitleLabel').textContent = on || dg ? tr('スケジュール名（省略できます）') : tr('タスク名（省略すると指示の1行目）');
-          $('schedPromptLabel').textContent = on ? tr('追加の指示（省略できます。Issue の内容に加えてエージェントに伝えます）') : tr('エージェントへの指示');
-          $('schedPrompt').placeholder = on ? '' : tr('毎回エージェントに頼むことを具体的に書いてください。');
+          $('schedTitleLabel').textContent = on || sug || dg ? tr('スケジュール名（省略できます）') : tr('タスク名（省略すると指示の1行目）');
+          $('schedPromptLabel').textContent = on
+            ? tr('追加の指示（省略できます。Issue の内容に加えてエージェントに伝えます）')
+            : sug
+              ? tr('追加の指示（省略できます。特に見てほしい所・避けたいことなど）')
+              : tr('エージェントへの指示');
+          $('schedPrompt').placeholder = on || sug ? '' : tr('毎回エージェントに頼むことを具体的に書いてください。');
         };
         $('schedType').onchange = () => {
           showType();
           // 新しく作るときは、監視に向いた間隔を最初から選んでおく
           if (watching() && !schedule) {
             $('schedKind').value = 'interval';
+            showRuleFields();
+          }
+          // 改善の提案は、1日1回くらいが向いている
+          if (suggesting() && !schedule && $('schedKind').value === 'interval') {
+            $('schedKind').value = 'daily';
             showRuleFields();
           }
         };
@@ -512,7 +553,9 @@
         const submit = async () => {
           const dg = digesting();
           const prompt = dg ? '' : $('schedPrompt').value.trim();
-          if (!prompt && !watching() && !dg) return toast(tr('エージェントへの指示を入れてください'));
+          if (!prompt && !watching() && !dg && !suggesting()) return toast(tr('エージェントへの指示を入れてください'));
+          const sources = ScheduleModel.SUGGEST_SOURCES.filter((k) => $(`schedSug_${k}`) && $(`schedSug_${k}`).checked);
+          if (suggesting() && !sources.length) return toast(tr('見る手がかりを1つ以上選んでください'));
           const { rule: nextRule, error } = readRule(schedule && schedule.rule ? schedule.rule.at : undefined);
           if (error) return toast(error);
           const digest = dg
@@ -520,7 +563,7 @@
             : null;
           if (digest && !digest.targets.length) return toast(tr('まとめの投稿先を1つ以上選んでください'));
           const agent = sel.value;
-          const readOnly = !dg && $('schedReadOnly').checked;
+          const readOnly = !dg && !suggesting() && $('schedReadOnly').checked;
           const roErr = readOnlyError(agent, readOnly);
           if (roErr) return toast(roErr);
           const data = {
@@ -533,6 +576,7 @@
             catchUp: $('schedCatchUp').checked,
             rule: nextRule,
             issues: watching() ? { labels: $('schedLabels').value, author: $('schedAuthor').value, autoStart: !!$('schedAutoStart').value } : null,
+            suggest: suggesting() ? { sources, max: Number($('schedSugMax').value) } : null,
             digest,
           };
           let done = false;

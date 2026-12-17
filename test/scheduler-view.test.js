@@ -80,6 +80,9 @@ function setup({ schedules = [], settings = { repoPath: '/repo' }, cards = [], a
       INTERVAL_MIN: 1,
       INTERVAL_MAX: 1440,
       ISSUE_BATCH: 10,
+      SUGGEST_SOURCES: ['todo', 'lint', 'deps', 'flaky', 'coverage'],
+      SUGGEST_MAX_DEFAULT: 5,
+      SUGGEST_MAX_LIMIT: 10,
     },
     RELAY_PREFIX: 'relay:',
     CUSTOM_PREFIX: 'custom:',
@@ -303,7 +306,7 @@ test('作成: 入力した内容で登録する', async () => {
   el('schedWd1').checked = true;
   el('schedWd5').checked = true;
   await el('schedOk').onclick();
-  assert.deepStrictEqual(plain(calls), [['create', { title: '週次', prompt: '集計して', skill: null, agent: 'claude', model: '', readOnly: false, catchUp: false, rule: { kind: 'weekly', hour: 8, minute: 30, weekdays: [1, 5] }, issues: null, digest: null, enabled: true }]]);
+  assert.deepStrictEqual(plain(calls), [['create', { title: '週次', prompt: '集計して', skill: null, agent: 'claude', model: '', readOnly: false, catchUp: false, rule: { kind: 'weekly', hour: 8, minute: 30, weekdays: [1, 5] }, issues: null, suggest: null, digest: null, enabled: true }]]);
   assert.strictEqual(toasts[0][0], 'ok');
   assert.strictEqual(doc.modalOpen, false);
 });
@@ -521,7 +524,7 @@ test('編集: 今の内容を出して保存し、詳細に戻る', async () => 
   assert.strictEqual(el('schedCatchUp').checked, true);
   el('schedTitle').value = '月次2';
   await el('schedOk').onclick();
-  assert.deepStrictEqual(plain(calls), [['update', { id: 's1', title: '月次2', prompt: '依存を更新', skill: 'release', agent: 'codex', model: 'gpt-5', readOnly: false, catchUp: true, rule: { kind: 'monthly', hour: 23, minute: 59, day: 31 }, issues: null, digest: null }]]);
+  assert.deepStrictEqual(plain(calls), [['update', { id: 's1', title: '月次2', prompt: '依存を更新', skill: 'release', agent: 'codex', model: 'gpt-5', readOnly: false, catchUp: true, rule: { kind: 'monthly', hour: 23, minute: 59, day: 31 }, issues: null, suggest: null, digest: null }]]);
   assert.ok(el('schedDetail'), '保存後は詳細に戻る');
   assert.strictEqual(doc.modalOpen, true);
 });

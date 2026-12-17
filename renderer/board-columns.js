@@ -36,6 +36,7 @@
     manualDone: { type: 'bool' },
     hasSubtasks: { type: 'bool' },
     reviewComments: { type: 'bool' },
+    proposal: { type: 'bool' }, // AI が出した改善の提案で、まだ「タスクにする」を押していない
     pr: { type: 'list', values: ['none', 'open', 'merged', 'closed'] },
     ci: { type: 'list', values: ['none', 'pending', 'success', 'failure'] },
     agents: { type: 'list', values: AGENT_IDS },
@@ -162,6 +163,32 @@
   const isChat = (c) => !!c && c.kind === 'chat';
   const isActive = (c) => !!c && (c.status === 'running' || c.status === 'queued');
   const subtasksRunning = (c) => !!(c && c.subtasks && c.subtasks.phase === 'run');
+  // AI が出した改善の提案で、まだ人が選んでいない（Todo の段階に置くが、開始はできない）
+  const isProposal = (c) => !!(c && c.proposal && c.proposal.state === 'pending');
+  const PROPOSAL_COL = 'proposals';
+  const isProposalCol = (col) => !!(col && col.when && col.when.proposal === true);
+
+  /**
+   * 提案のカードがあるのに、提案の列（条件が proposal: true の列）がないときは、Todo の段階の列として左端に「提案」の列を足す
+   * （提案がなければ列は出さない。列の設定のファイルには書かない）
+   */
+  function withProposals(cfg, cards) {
+    const cols = (cfg && cfg.columns) || [];
+    if (!(cards || []).some(isProposal) || cols.some(isProposalCol)) return cfg;
+    const taken = new Set(cols.map((c) => c.id));
+    let id = PROPOSAL_COL;
+    for (let n = 2; taken.has(id); n++) id = `${PROPOSAL_COL}${n}`;
+    const col = {
+      id,
+      name: tr('提案'),
+      description: tr('AI が出した改善の提案。「タスクにする」を押したものだけが Todo のタスクになります'),
+      stage: 'todo',
+      when: { proposal: true },
+      next: [],
+      lanes: [{ id: 'main', name: '', description: '', when: {} }],
+    };
+    return { ...cfg, columns: [col, ...cols] };
+  }
 
   // カードの段階（サブタスクを動かしている親は「実行中」）
   function stageOf(c) {
@@ -188,6 +215,7 @@
       manualDone: c.status === 'done' && !!c.manualDone && !(c.mergedInto || []).length && pr !== 'merged',
       hasSubtasks: !!(c.subtasks && Array.isArray(c.subtasks.items) && c.subtasks.items.length),
       reviewComments: !!(c.prReview && Array.isArray(c.prReview.items) && c.prReview.items.length),
+      proposal: isProposal(c),
       pr,
       ci,
       agent: String(c.agent || 'claude'),
@@ -213,7 +241,7 @@
   function signatureOf(c) {
     if (!c) return '';
     const f = factsOf(c);
-    return [stageOf(c), f.failed, f.needsYou, f.merged, f.manualDone, f.hasSubtasks, f.reviewComments, f.pr, f.ci].join('|');
+    return [stageOf(c), f.failed, f.needsYou, f.merged, f.manualDone, f.hasSubtasks, f.reviewComments, f.pr, f.ci, f.proposal].join('|');
   }
 
   /**
@@ -232,7 +260,8 @@
       const col = same.find((x) => x.id === p.col);
       if (col) return { col: col.id, lane: laneIn(col, p.lane).id, manual: true };
     }
-    const col = same.find((x) => matches(x.when, f)) || same[0];
+    // 提案は提案の列へ。どの列にも合わないときは、提案の列ではない最初の列へ
+    const col = (f.proposal && same.find((x) => isProposalCol(x) && matches(x.when, f))) || same.find((x) => matches(x.when, f)) || same.find((x) => !isProposalCol(x)) || same[0];
     return { col: col.id, lane: laneIn(col, null).id, manual: false };
   }
 
@@ -248,7 +277,7 @@
 
   // 手で動かせるカードか
   function canDrag(c) {
-    return !!c && !isChat(c) && !c.afterDone && ['todo', 'review', 'failed', 'done'].includes(c.status);
+    return !!c && !isChat(c) && !c.afterDone && !isProposal(c) && ['todo', 'review', 'failed', 'done'].includes(c.status);
   }
 
   /**
@@ -282,6 +311,7 @@
     if ('manualDone' in when) parts.push(yes('manualDone', tr('マージせずに完了にした'), tr('マージせずに完了にしたものではない')));
     if ('hasSubtasks' in when) parts.push(yes('hasSubtasks', tr('サブタスクがある'), tr('サブタスクがない')));
     if ('reviewComments' in when) parts.push(yes('reviewComments', tr('PR にレビューコメントがある'), tr('PR にレビューコメントがない')));
+    if ('proposal' in when) parts.push(yes('proposal', tr('AI の改善の提案（まだ選んでいない）'), tr('AI の改善の提案ではない')));
     if (when.pr) parts.push(when.pr.map((x) => L.pr[x]).join(tr(' または ')));
     if (when.ci) parts.push(when.ci.map((x) => L.ci[x]).join(tr(' または ')));
     if (when.agents) parts.push(tr('エージェント: {list}', { list: when.agents.join(', ') }));
@@ -289,5 +319,5 @@
     return parts.length ? parts.join(tr('、かつ ')) : tr('条件なし（この段階のカードはすべて）');
   }
 
-  return { FILE_VERSION, STAGES, STAGE_STATUSES, FACTS, MAX_COLUMNS, MAX_LANES, NAME_MAX, DESC_MAX, ID_RE, stageLabel, defaultConfig, cleanWhen, cleanConfig, validateConfig, descriptionKey, stageOf, factsOf, matches, signatureOf, placeOf, canChangeStage, canDrag, canPlace, describeWhen };
+  return { FILE_VERSION, STAGES, STAGE_STATUSES, FACTS, MAX_COLUMNS, MAX_LANES, NAME_MAX, DESC_MAX, ID_RE, stageLabel, defaultConfig, withProposals, isProposal, cleanWhen, cleanConfig, validateConfig, descriptionKey, stageOf, factsOf, matches, signatureOf, placeOf, canChangeStage, canDrag, canPlace, describeWhen };
 });

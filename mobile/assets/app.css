@@ -1433,6 +1433,7 @@ select:focus {
 .away .k-waiting { --c: var(--warn); }
 .away .k-ci,
 .away .k-failed { --c: var(--danger); }
+.away .k-human { --c: var(--warn); }
 .away .k-done { --c: var(--ok); }
 .away .k-running { --c: var(--accent); }
 .away-headline { margin: 4px 0 2px; font-size: 16px; font-weight: 700; line-height: 1.4; }

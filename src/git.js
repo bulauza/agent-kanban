@@ -10,10 +10,12 @@ function mergeOperationName() {
   return I18n.getLanguage() === 'ja' ? 'マージ' : tr('文中の操作名（マージ）');
 }
 
-function git(cwd, args, { allowExitCodes = [], network = false, timeout } = {}) {
+// extraEnv: git に足す環境変数（GIT_INDEX_FILE など。WSL のときは WSL の中へ渡す）
+function git(cwd, args, { allowExitCodes = [], network = false, timeout, env: extraEnv } = {}) {
   return new Promise((resolve, reject) => {
     // ネットワークを使うときは、パスワード入力を待って止まらないようにする（認証はキーチェーンや SSH の設定を使う）
-    const env = network ? { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' } : process.env;
+    const netEnv = network ? { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' } : {};
+    const env = network || extraEnv ? { ...process.env, ...netEnv, ...(extraEnv || {}) } : process.env;
     // WSL のフォルダなら、git は WSL の中で動かす（パスは Linux の形にして渡す）
     let file = 'git';
     let argv = args;
@@ -21,7 +23,7 @@ function git(cwd, args, { allowExitCodes = [], network = false, timeout } = {}) 
     const w = wsl.parseWslPath(cwd);
     if (w) {
       const c = wsl.command(w.distro, w.linux, 'git', args.map((a) => (wsl.isWslPath(a) ? wsl.toLinux(a) : a)), {
-        env: network ? { GIT_TERMINAL_PROMPT: '0' } : {},
+        env: { ...(network ? { GIT_TERMINAL_PROMPT: '0' } : {}), ...(extraEnv || {}) },
       });
       file = c.file;
       argv = c.args;

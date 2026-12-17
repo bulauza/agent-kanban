@@ -85,7 +85,10 @@ const { tr } = I18n;
 const { AgentManager } = require('./src/agent');
 const { PermissionServer } = require('./src/permission-server');
 const git = require('./src/git');
+const { PromptRefs } = require('./src/prompt-refs');
+const promptRefs = new PromptRefs({ git: git.git, listIssues: (repoPath) => require('./src/github').listIssues(repoPath) });
 const wsl = require('./src/wsl');
+const editors = require('./src/editors');
 const { fixPath, resolveCommand } = require('./src/env');
 const providers = require('./src/providers');
 const { cleanScript } = require('./src/worktree-scripts');
@@ -103,6 +106,7 @@ const { Scheduler } = require('./src/scheduler');
 const trackersRegistry = require('./src/trackers');
 const { SecretStore } = require('./src/secrets');
 const { SlackBridge } = require('./src/slack');
+const { HookRunner } = require('./src/hooks');
 const { NotionPoster } = require('./src/notion');
 const { DigestRunner } = require('./src/digest');
 const { MobileServer } = require('./src/mobile-server');
@@ -152,6 +156,7 @@ let store;
 let agents;
 let trackers; // 課題管理・チャットサービスとの連携（src/trackers）
 let slack; // Slack への通知と、Slack からの開始（src/slack.js）
+let hooks; // 決まったときに動く自分用のスクリプト・Webhook（src/hooks.js）
 let digest = null; // 日・週のまとめ（src/digest.js）。画面とスケジューラから使う
 let permServer;
 let remoteHost = null;
@@ -278,10 +283,12 @@ function send(channel, payload) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
 }
 
+// 承認と質問の受信箱は、タブを開いていないものも含めて全部のリポジトリから集める（src/inbox.js）
+const Inbox = require('./src/inbox');
 function boardState() {
   const { cleanRepoTabs, repoTabSummary } = require('./src/store');
   const repoTabs = repoTabSummary(cleanRepoTabs(store.settings.repoTabs, store.settings.repoPath), store.cards, store.settings);
-  return { settings: store.settings, repoTabs, issueProviders: trackersRegistry.issueProviderMeta(), trackerStatus: trackers.statusMap(), cards: agents.publicCards(store.settings.repoPath), totalCostUsd: store.totalCost(store.settings.repoPath), notifications: agents.listNotifications(store.settings.repoPath), schedules: store.schedulesOf(store.settings.repoPath), cycles: store.cyclesOf(store.settings.repoPath), boardColumns: boardColumnsState(store.settings.repoPath), repoMap: agents.repoMapStatus(store.settings.repoPath) };
+  return { settings: store.settings, repoTabs, issueProviders: trackersRegistry.issueProviderMeta(), trackerStatus: trackers.statusMap(), cards: agents.publicCards(store.settings.repoPath), totalCostUsd: store.totalCost(store.settings.repoPath), notifications: agents.listNotifications(store.settings.repoPath), schedules: store.schedulesOf(store.settings.repoPath).map((x) => (scheduler && scheduler.isWaitingIdle(x.id) ? { ...x, waitingIdle: true } : x)), cycles: store.cyclesOf(store.settings.repoPath), play: store.play, boardColumns: boardColumnsState(store.settings.repoPath), repoMap: agents.repoMapStatus(store.settings.repoPath), inbox: Inbox.collect(store.cards) };
 }
 
 // 留守のあいだのまとめ。タブで開いているリポジトリのカードを、優先順にまとめる
@@ -391,10 +398,17 @@ async function confirmSharedScript({ repoPath, kind, script }) {
   return response === 0;
 }
 
+let playSnaps = null; // 遊びの要素: カードの前の写し（Play.step）
 function notifyBoard() {
   if (boardTimer) return;
   boardTimer = setTimeout(() => {
     boardTimer = null;
+    // 遊びの要素の記録（完了・マージの数と実績）。ボードの変化はここに集まるので、送る前に前の写しとくらべる
+    try {
+      playSnaps = store.observePlay(playSnaps).snaps;
+    } catch {
+      /* 記録できなくても、ボードは送る */
+    }
     // このマシンにつないでいる操作側へは、いつもこのマシンだけのボードを送る
     // （このマシンが別のホストにつないでいても、そのホストのタブやカードは混ぜない）
     const own = withRemoteSession(boardState());
@@ -968,6 +982,7 @@ app.whenReady().then(async () => {
         return { width, height, data: img.toBitmap() };
       },
       encode: ({ width, height, data }) => nativeImage.createFromBitmap(data, { width, height }).toPNG(),
+      resize: (png, width) => nativeImage.createFromBuffer(png).resize({ width, quality: 'best' }).toPNG(),
     });
     let vcTimer = null;
     agents.on('changed', () => {
@@ -1081,6 +1096,16 @@ app.whenReady().then(async () => {
       dn.show();
     }
     if (win && !win.isFocused()) win.flashFrame(true);
+  });
+
+  // フック: 完了・マージ・承認待ちなどで、利用者のスクリプトや Webhook を呼ぶ（常駐モードでも動く）
+  hooks = new HookRunner({
+    store,
+    agents,
+    onResult: (r) => {
+      if (HEADLESS) console.log(`[hook] ${r.ok ? 'ok' : 'NG'} ${r.name || r.hookId} (${r.event}) ${r.message}`);
+      send('hooks:changed', hooks.status());
+    },
   });
 
   slack = new SlackBridge({ trackers, agents, store });
@@ -1262,6 +1287,13 @@ app.whenReady().then(async () => {
     notifyApi();
     return apiStatus();
   });
+  // フック（設定の「フック」）。この PC の中だけの設定なので、遠隔操作・API・スマホからは使えない（remote.js の isLocalChannel）
+  handle('hooks:status', () => hooks.status());
+  handle('hooks:save', (list) => {
+    hooks.setHooks(list);
+    return hooks.status();
+  });
+  handle('hooks:test', (hook) => hooks.test(hook || {}));
   handle('cli:install', () => {
     cliShim.installShim(cliShimPlan());
     return apiStatus();
@@ -1691,7 +1723,7 @@ app.whenReady().then(async () => {
     return { branches, current, hasOrigin };
   });
   handle('settings:update', (patch) => {
-    const allowed = ['portStart', 'portCount', 'baseBranch', 'permissionMode', 'allowedTools', 'model', 'claudePath', 'maxParallel', 'defaultSkill', 'integration', 'issueProvider', 'issueComments', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'suggestSkillsOnDone', 'promptLint', 'deleteSessionsOnMerge', 'specCheck', 'autoModel', 'modelTierCheck', 'modelTierCheckDays', 'learnNotes', 'adr', 'adrDir', 'repoMap', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'setupScript', 'teardownScript', 'runScript', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'agentVerify', 'defaultAgent', 'codexPath', 'codexModel', 'antigravityPath', 'antigravityModel', 'geminiPath', 'geminiModel', 'cursorPath', 'cursorModel', 'opencodePath', 'opencodeModel', 'copilotPath', 'copilotModel', 'ampPath', 'ampModel', 'piPath', 'piModel', 'droidPath', 'droidModel', 'relaySteps', 'relayFlow', 'relayFlows', 'relayFlowId', 'competeAgents', 'competeCustomAgents', 'competes', 'customAgents', 'orchestration', 'enabledAgents', 'skillsOffAgents', 'budgetUsd', 'budgetMinutes', 'digestEnabled', 'weeklyResetDay', 'weeklyResetTime', 'cycleView', 'progressScene'];
+    const allowed = ['portStart', 'portCount', 'baseBranch', 'permissionMode', 'allowedTools', 'model', 'claudePath', 'maxParallel', 'defaultSkill', 'integration', 'issueProvider', 'issueComments', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'suggestSkillsOnDone', 'promptLint', 'promptAssist', 'deleteSessionsOnMerge', 'specCheck', 'planGate', 'autoModel', 'modelTierCheck', 'modelTierCheckDays', 'learnNotes', 'repoMap', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'setupScript', 'teardownScript', 'runScript', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'visualCompareDesignMax', 'agentVerify', 'adr', 'adrDir', 'defaultAgent', 'codexPath', 'codexModel', 'antigravityPath', 'antigravityModel', 'geminiPath', 'geminiModel', 'cursorPath', 'cursorModel', 'opencodePath', 'opencodeModel', 'copilotPath', 'copilotModel', 'ampPath', 'ampModel', 'piPath', 'piModel', 'droidPath', 'droidModel', 'relaySteps', 'relayFlow', 'relayFlows', 'relayFlowId', 'competeAgents', 'competeCustomAgents', 'competes', 'customAgents', 'orchestration', 'enabledAgents', 'skillsOffAgents', 'budgetUsd', 'budgetMinutes', 'yieldToHigh', 'digestEnabled', 'weeklyResetDay', 'fxLevel', 'fxSound', 'playOn', 'weeklyResetTime', 'cycleView', 'progressScene'];
     if (patch && 'budgetUsd' in patch) patch = { ...patch, budgetUsd: Budget.cleanUsd(patch.budgetUsd) };
     if (patch && 'budgetMinutes' in patch) patch = { ...patch, budgetMinutes: Budget.cleanMinutes(patch.budgetMinutes) };
     if (patch && 'branchNamingRule' in patch) patch = { ...patch, branchNamingRule: String(patch.branchNamingRule || '').trim() };
@@ -1703,8 +1735,10 @@ app.whenReady().then(async () => {
     if (patch && 'skillsOffAgents' in patch) patch = { ...patch, skillsOffAgents: (Array.isArray(patch.skillsOffAgents) ? patch.skillsOffAgents : []).filter((a, i, all) => require('./src/providers').isAgent(a) && all.indexOf(a) === i) };
     if (patch && 'suggestSkillsOnDone' in patch) patch = { ...patch, suggestSkillsOnDone: !!patch.suggestSkillsOnDone };
     if (patch && 'promptLint' in patch) patch = { ...patch, promptLint: !!patch.promptLint };
+    if (patch && 'promptAssist' in patch) patch = { ...patch, promptAssist: !!patch.promptAssist };
     if (patch && 'deleteSessionsOnMerge' in patch) patch = { ...patch, deleteSessionsOnMerge: !!patch.deleteSessionsOnMerge };
     if (patch && 'specCheck' in patch) patch = { ...patch, specCheck: !!patch.specCheck };
+    if (patch && 'planGate' in patch) patch = { ...patch, planGate: require('./src/plan-gate').cleanMode(patch.planGate) };
     if (patch && 'learnNotes' in patch) patch = { ...patch, learnNotes: !!patch.learnNotes };
     if (patch && 'adr' in patch) patch = { ...patch, adr: !!patch.adr };
     if (patch && 'adrDir' in patch) patch = { ...patch, adrDir: require('./src/adr').cleanAdrDir(patch.adrDir) };
@@ -1716,6 +1750,7 @@ app.whenReady().then(async () => {
     if (patch && 'ciAutoFix' in patch) patch = { ...patch, ciAutoFix: !!patch.ciAutoFix };
     if (patch && 'reviewAutoFix' in patch) patch = { ...patch, reviewAutoFix: !!patch.reviewAutoFix };
     if (patch && 'visualCompare' in patch) patch = { ...patch, visualCompare: !!patch.visualCompare };
+    if (patch && 'visualCompareDesignMax' in patch) patch = { ...patch, visualCompareDesignMax: require('./src/design-ref').cleanMaxPercent(patch.visualCompareDesignMax) };
     if (patch && 'agentVerify' in patch) patch = { ...patch, agentVerify: !!patch.agentVerify };
     for (const [k, max] of [['visualComparePages', 2000], ['visualCompareLoginPath', 500], ['visualCompareUsername', 500]]) if (patch && k in patch) patch = { ...patch, [k]: require('./src/store').cleanVisualText(patch[k], max) };
     if (patch && 'sprintBranch' in patch) patch = { ...patch, sprintBranch: !!patch.sprintBranch };
@@ -1754,6 +1789,9 @@ app.whenReady().then(async () => {
     else if (patch && 'customAgents' in patch) patch = { ...patch, competes: providers.cleanCompetes(store.settings.competes, patch.customAgents) };
     if (patch && 'cycleView' in patch) patch = { ...patch, cycleView: require('./renderer/cycle-model').cleanCycleView(patch.cycleView) };
     if (patch && 'progressScene' in patch) patch = { ...patch, progressScene: require('./renderer/agent-sprite').cleanScene(patch.progressScene) };
+    if (patch && 'fxLevel' in patch) patch = { ...patch, fxLevel: require('./renderer/fx').cleanLevel(patch.fxLevel) };
+    if (patch && 'fxSound' in patch) patch = { ...patch, fxSound: require('./renderer/fx').cleanSound(patch.fxSound) };
+    if (patch && 'playOn' in patch) patch = { ...patch, playOn: patch.playOn !== false };
     if (patch && 'statusFieldName' in patch) patch = { ...patch, statusFieldName: String(patch.statusFieldName || '').trim() };
     if (patch && 'statusMapping' in patch) {
       const m = patch.statusMapping || {};
@@ -1765,6 +1803,7 @@ app.whenReady().then(async () => {
     // 最初から選んでおくものは、使うエージェントとこのプロジェクトのカスタムエージェント・Pipeline・競争の中から（消えた・使わない設定にしたら、使うものの先頭にする）
     store.settings.defaultAgent = providers.defaultTaskRefOf(store.settings);
     store.settings.maxParallel = Math.min(10, Math.max(1, parseInt(store.settings.maxParallel, 10) || 1));
+    store.settings.yieldToHigh = store.settings.yieldToHigh === true;
     // リポジトリの共有ファイルの値から変えた項目は、この PC の上書きにする
     if (store.settings.repoPath) store.noteSharedOverrides(store.settings.repoPath, before, store.repoSettings(store.settings.repoPath));
     store.save();
@@ -1813,9 +1852,11 @@ app.whenReady().then(async () => {
   // model: このタスク・会話で使うモデル（空なら設定のエージェントごとの既定）
   // readOnly: ソースを変更しないタスク（SQL を作るだけなど。worktree を作らず、ファイルを書き換えるツールを止める）
   // cycleIds: 入れるサイクル（サイクルを選んでいるときに作ったタスクは、そのサイクルに入る）
+  // planReview: 実装の前に計画を見る（プロジェクトの設定「計画を挟む条件」が「カードで印を付けたものだけ」のとき）
   const cycleApi = require('./src/cycles').createCycleApi({ store, onChange: notifyBoard });
-  handle('card:create', ({ title, prompt, autoStart, session, skill, agent, model, fromChat, attachments, readOnly, cycleIds }) => {
-    const cards = agents.createTask({ title, prompt, session, skill, agent, model, fromChat, attachments, readOnly: !!readOnly });
+  // priority: 優先度（high / normal / low）
+  handle('card:create', ({ title, prompt, autoStart, session, skill, agent, model, fromChat, attachments, readOnly, cycleIds, planReview, priority }) => {
+    const cards = agents.createTask({ title, prompt, session, skill, agent, model, fromChat, attachments, readOnly: !!readOnly, planReview: !!planReview, priority });
     cycleApi.assignNew(cards.map((c) => c.id), cycleIds);
     if (autoStart) for (const c of cards) agents.start(c.id);
     return cards[0].id;
@@ -1922,11 +1963,25 @@ app.whenReady().then(async () => {
   handle('card:resume', (id) => agents.resume(id));
   handle('card:resumeAll', () => agents.resumeAll(store.settings.repoPath));
   handle('card:dismissInterrupted', (id) => agents.dismissInterrupted(id));
+  // 優先度を変える・優先度の低いタスクに席を譲ってもらって今すぐ始める
+  handle('card:setPriority', ({ id, priority }) => agents.setPriority(id, priority));
+  handle('card:startNow', (id) => agents.startNow(id));
   handle('card:setBudget', ({ id, usd, minutes }) => agents.setBudget(id, { usd, minutes }));
   handle('card:continueBudget', ({ id, usd }) => agents.continueOverBudget(id, { usd }));
   handle('card:dismissBudget', (id) => agents.dismissBudgetHold(id));
+  handle('card:setLater', ({ id, at }) => agents.setLater(id, at));
+  handle('card:returnLater', (id) => agents.returnLater(id));
   handle('card:markSeen', (id) => agents.markSeen(id));
   handle('card:stop', (id) => agents.stop(id));
+  // 指示の入力の補助: @ でファイル・関数、# で Issue の候補を出す（タスクの候補は画面が盤面から出す）。
+  // cardId があれば、そのタスクの worktree から探す
+  handle('prompt:refs', ({ kind, query, cardId, limit } = {}) => {
+    const c = cardId ? store.card(cardId) : null;
+    const repoPath = (c && c.repoPath) || store.settings.repoPath;
+    const root = (c && c.worktreePath && fs.existsSync(c.worktreePath) && c.worktreePath) || repoPath;
+    if (kind === 'issues' && (store.settings.issueProvider || 'github') !== 'github') return [];
+    return promptRefs.lookup({ kind, query, root, repoPath, limit });
+  });
   handle('card:send', ({ id, message, skill, attachments, agent, model }) => agents.send(id, message, skill, attachments, { agent, model }));
   handle('card:rewind', ({ id, checkpointId }) => agents.rewind(id, checkpointId));
   handle('compete:adopt', (id) => agents.adoptCompetitor(id));
@@ -1934,10 +1989,18 @@ app.whenReady().then(async () => {
   handle('subtasks:set', ({ id, items, merge }) => agents.setSubtasks(id, { items, merge }));
   handle('subtasks:accept', ({ id, items, merge, createIssues }) => agents.acceptSubtasks(id, { items, merge, createIssues: !!createIssues }));
   handle('subtasks:decline', (id) => agents.declineSubtasks(id));
+  // 計画を見てから実装させる: OK（text: 書き換えた計画）・直す（指摘）・やめる
+  handle('plan:approve', ({ id, text }) => agents.approvePlan(id, { text: typeof text === 'string' ? text : undefined }));
+  handle('plan:revise', ({ id, feedback }) => agents.revisePlan(id, feedback));
+  handle('plan:cancel', (id) => agents.cancelPlan(id));
   // 「学んだこと」の提案を承認して .worktree-kanban/notes.md に足す（approve: false なら見送る）
   // 設計の判断の記録（ADR）の下書きを承認して worktree に書いてコミットする / 残さない
   handle('adr:settle', ({ id, approve, title, body } = {}) => agents.settleAdr(id, { approve: approve !== false, title: typeof title === 'string' ? title : undefined, body: typeof body === 'string' ? body : undefined }));
 
+  handle('humanTasks:set', ({ id, taskId, done }) => agents.setHumanTaskDone(id, taskId, done !== false));
+  handle('humanTasks:add', ({ id, text, detail }) => agents.addHumanTask(id, text, detail));
+  handle('humanTasks:remove', ({ id, taskId }) => agents.removeHumanTask(id, taskId));
+  handle('humanTasks:pending', (opts) => agents.pendingHumanTasks(opts && typeof opts === 'object' ? { repoPath: opts.repoPath, mergedOnly: !!opts.mergedOnly } : {}));
   // リポジトリの地図（.worktree-kanban/map.md）: 見る・作る（作り直す）・直して保存する。今開いているリポジトリのもの
   handle('repoMap:get', () => agents.repoMapGet(store.settings.repoPath));
   handle('repoMap:generate', () => {
@@ -2007,6 +2070,9 @@ app.whenReady().then(async () => {
   });
   handle('compete:compare', (id) => agents.compareCompetitors(id).id);
   handle('card:suggestSkills', ({ id }) => agents.suggestSkills(id));
+  // 改善タスクの提案: 「タスクにする」（Todo のタスクにする）・「見送る」（カードを消し、同じ提案はもう出さない）
+  handle('proposal:accept', (id) => agents.acceptProposal(id));
+  handle('proposal:dismiss', (id) => agents.dismissProposal(id));
   handle('notifications:read', ({ ids } = {}) => agents.readNotifications(store.settings.repoPath, ids));
   handle('notifications:clear', ({ ids } = {}) => agents.clearNotifications(store.settings.repoPath, ids));
   handle('notifications:act', ({ id }) => agents.actNotification(id));
@@ -2088,6 +2154,11 @@ app.whenReady().then(async () => {
   // 動作確認の録画（GIF は data URL）
   handle('card:agentVerifyResult', (id) => agentVerify.images(id));
   handle('visualCompare:setPassword', ({ password } = {}) => visualCompare.setPassword(store.settings.repoPath, String(password || '').slice(0, 1000)));
+  // デザインとの比較: カードのデザインの一覧・比べるか／比べるページ・Figma のアクセストークン（画面には有無だけを返す）
+  handle('card:designs', (id) => visualCompare.designs(id));
+  handle('card:designSettings', ({ id, patch } = {}) => visualCompare.setDesignSettings(id, patch));
+  handle('visualCompare:figma', () => visualCompare.figmaState());
+  handle('visualCompare:setFigmaToken', ({ token } = {}) => visualCompare.setFigmaToken(String(token || '').slice(0, 500)));
   handle('card:runScript', ({ id, kind }) => agents.startScriptNow(id, kind));
   handle('card:stopScript', (id) => agents.stopScriptNow(id));
   handle('card:merge', async ({ id, target, createNew, keep, push, adr }) => {
@@ -2170,6 +2241,33 @@ app.whenReady().then(async () => {
     if (!dir) throw new Error(tr('worktree がありません'));
     const err = await shell.openPath(dir);
     if (err) throw new Error(err);
+  });
+
+  // エディタ（VS Code・Cursor・JetBrains）で worktree を開く。使えるものは、そのつど探す（入れた・消したがすぐ反映されるように）
+  const findEditors = () => editors.detectEditors({ which: resolveCommand });
+  handle('editor:list', () => findEditors().map((e) => ({ id: e.id, label: e.label, family: e.family })));
+  handle('card:openEditor', async ({ id, editor } = {}) => {
+    const c = agents.must(id);
+    const dir = c.noGit ? c.repoPath : c.worktreePath;
+    if (!dir) throw new Error(tr('worktree がありません'));
+    const found = findEditors().find((e) => e.id === editor);
+    if (!found) throw new Error(tr('{name} が見つかりません。インストールして、コマンド（code・cursor・idea など）を PATH に入れてください', { name: (editors.editorById(editor) || { label: String(editor || '') }).label }));
+    const cmd = editors.openCommand(found, dir, { parseWslPath: wsl.parseWslPath });
+    await new Promise((resolve, reject) => {
+      let child;
+      try {
+        child = require('child_process').spawn(cmd.file, cmd.args, { detached: true, stdio: 'ignore', windowsHide: true, shell: !!cmd.shell });
+      } catch (err) {
+        reject(err);
+        return;
+      }
+      child.once('error', reject);
+      child.once('spawn', () => {
+        child.unref();
+        resolve();
+      });
+    });
+    return { editor: found.id };
   });
 
   // 前回ホストを有効にしていたら、起動時に待ち受けを再開する

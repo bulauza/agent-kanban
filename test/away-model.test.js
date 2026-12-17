@@ -38,7 +38,7 @@ const cards = () => [
 test('前に見てからのことを、優先順（あなた待ち → CI → エラー → 完了 → 動いている）にまとめる', () => {
   const s = AwayModel.summarize(cards(), { since: SINCE, now: NOW });
   assert.deepStrictEqual(s.groups.map((g) => g.key), ['waiting', 'ci', 'failed', 'done', 'running']);
-  assert.deepStrictEqual(s.counts, { waiting: 4, ci: 1, failed: 1, done: 2, running: 1 });
+  assert.deepStrictEqual(s.counts, { waiting: 4, ci: 1, failed: 1, human: 0, done: 2, running: 1 });
   // 質問 → 新しいレビュー（新しい順）→ 前からのレビュー（新しく起きたものが先、質問・許可はレビューより先）
   // CI がまだ終わっていないものは、CI では止まっていない（レビュー待ち）
   assert.deepStrictEqual(s.groups[0].items.map((x) => x.id), ['q', 'rv', 'ciPending', 'rvOld']);
@@ -61,7 +61,7 @@ test('一行のまとめ', () => {
 
 test('リポジトリを絞れる。前に見た時刻が分からなければ 24 時間を見る', () => {
   const s = AwayModel.summarize(cards(), { since: SINCE, now: NOW, repos: ['/b'] });
-  assert.deepStrictEqual(s.counts, { waiting: 1, ci: 1, failed: 0, done: 1, running: 0 }); // /b: CI 待ち・CI・マージ
+  assert.deepStrictEqual(s.counts, { waiting: 1, ci: 1, failed: 0, human: 0, done: 1, running: 0 }); // /b: CI 待ち・CI・マージ
   const d = AwayModel.summarize(cards(), { now: NOW });
   assert.strictEqual(d.since, NOW - 24 * H);
   assert.strictEqual(d.counts.done, 3);
@@ -76,7 +76,7 @@ test('許可待ち・コンフリクト・中断も拾う。動いているだ�
     ],
     { since: SINCE, now: NOW },
   );
-  assert.deepStrictEqual(s.counts, { waiting: 1, ci: 0, failed: 2, done: 0, running: 0 });
+  assert.deepStrictEqual(s.counts, { waiting: 1, ci: 0, failed: 2, human: 0, done: 0, running: 0 });
   assert.strictEqual(s.groups[0].items[0].reason, '操作の許可を待っています');
   const quiet = AwayModel.summarize([{ id: 'r', status: 'running', startedAt: NOW - H }], { since: SINCE, now: NOW });
   assert.strictEqual(quiet.hasNews, false);
