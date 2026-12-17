@@ -118,6 +118,15 @@ While you are looking at a task on another machine through remote control, its d
 ## Detail panel (diff and merge)
 For a card in the Review column, you can look at the diff from the base branch before merging. You can merge into any branch you choose (or create a new one).
 
+## Recap a task as a GIF and slides
+For a task that is ready for review, done, or failed, the "Recap" button at the top of the detail panel sums up the task as a short **GIF** and **slides**. Paste them into a PR description, share them with your team, or post them on social media.
+
+- The frames are: instructions (title and the start of the text) → main steps (the agent's TODOs and how many times each tool was used; only the tool counts when there are no TODOs) → screen changes → merge (target branch, PR, time taken, changed files and lines, tests, cost)
+- Screen changes use the screenshots taken by [Compare screens before and after the change](settings.md), with Before and After side by side (up to 3 pages, the most changed first). For tasks without screenshots (the setting is off, or the repository has no screens), this frame is skipped and a change summary (changed files and lines) is shown instead
+- You can choose "Hide cost" and "Hide the instruction text (title only)". Your choice is kept for next time
+- When it is made, the dialog shows the GIF. "Save GIF…" and "Save slides…" (one HTML file with the images inside; flip with ← → or a click) save them where you like, and "Open PNG folder" opens one PNG per frame (1200×675). The GIF is 960×540, about 2.5 seconds per frame, and loops
+- The files are kept in the app's data folder (`recap/cards/<task ID>`) and removed when the task is deleted. Through remote control you can make a recap of a task on the other machine, but saving and opening the folder work only for tasks on this machine
+
 ## Answer questions from the agent
 Multiple-choice questions can be answered on the spot (multiple selection and free text under "Other" are supported).
 
