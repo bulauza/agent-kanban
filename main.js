@@ -1899,6 +1899,9 @@ app.whenReady().then(async () => {
   handle('sessions:delete', ({ ids } = {}) => agents.deleteSessions(ids));
   handle('card:logs', (id) => agents.logs(id));
   handle('card:diff', (id) => agents.diff(id));
+  // 差分の行への質問（コードは変えずに答えてもらう）。答えはカードの diffQuestions に入る
+  handle('card:askDiff', ({ id, ...input } = {}) => agents.askDiffQuestion(id, input));
+  handle('card:deleteDiffQuestion', ({ id, qid } = {}) => agents.deleteDiffQuestion(id, qid));
   // 変更の説明ツアー（読む順と、ファイルごとの説明）を作る。できたらカードの diffTour に入る
   handle('card:diffTour', (id) => agents.diffTour(id));
   handle('card:worktree', (id) => agents.worktree(id));

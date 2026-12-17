@@ -43,6 +43,7 @@ const AgentSprite = require('../renderer/agent-sprite');
 const ProgressEta = require('../renderer/progress-eta');
 const Budget = require('../renderer/budget');
 const DiffParse = require('../renderer/diff-parse');
+const DiffQuestion = require('../renderer/diff-question');
 const DiffRisk = require('../renderer/diff-risk');
 const DiffTour = require('../renderer/diff-tour');
 const APP_VERSION = require('../package.json').version;
@@ -1091,6 +1092,10 @@ class AgentManager extends EventEmitter {
       .map((c) => {
         // checkpoints と、戻すときに一時的に持つ元の指示は渡さない（指示文が入っている）。画面は rewind だけを見る
         const { logs, finalDiff, checkpoints, rewindPrompt, rewindHandoff, ...rest } = c;
+        // 答えを待っている途中でアプリを閉じた質問は、止まったことにする
+        if (rest.diffQuestions && rest.diffQuestions.some((q) => q.state === 'running' && !this.asking?.has(q.id))) {
+          rest.diffQuestions = rest.diffQuestions.map((q) => (q.state === 'running' && !this.asking?.has(q.id) ? { ...q, state: 'error', error: tr('アプリを閉じたので、途中で止まりました') } : q));
+        }
         // 説明ツアーを作っている途中でアプリを閉じたものは、作っていないことにする
         if (rest.diffTour && rest.diffTour.state === 'running' && !this.touring?.has(c.id)) rest.diffTour = { ...rest.diffTour, state: 'error', error: tr('アプリを閉じたので、途中で止まりました') };
         return { ...rest, rewind: Checkpoints.publicView(c, this.rewindContext(c)) };
@@ -5440,8 +5445,99 @@ class AgentManager extends EventEmitter {
   async diff(id) {
     const c = this.must(id);
     if (isChat(c) || isNoGit(c)) return '';
-    if (c.worktreePath && fs.existsSync(c.worktreePath)) return git.diff(c.worktreePath, c.baseCommit);
+    if (c.worktreePath && fs.existsSync(c.worktreePath)) return git.diff(c.worktreePath, c.baseCommit, this.diffBaseRefs(c));
     return c.finalDiff || '';
+  }
+
+  /**
+   * 差分の行について「なぜこうしたの？」を聞く（コードは変えない）。答えはカードの diffQuestions に入る:
+   * [{ id, path, side, line, code, question, state: 'running'|'done'|'error', answer, error, agent, at }]
+   * 答えを待たずに返す（答えが出たら画面に知らせる）。作業中のタスクにも聞ける（別のプロセスで、読むだけで答える）
+   */
+  askDiffQuestion(id, input = {}) {
+    const c = this.must(id);
+    if (isChat(c) || isNoGit(c)) throw new Error(tr('このタスクには差分がありません'));
+    const question = String(input.question || '').trim();
+    if (!question) throw new Error(tr('質問を入力してください'));
+    const filePath = String(input.path || '').trim();
+    const line = Number(input.line);
+    if (!filePath || !Number.isInteger(line) || line < 1) throw new Error(tr('質問する行が分かりません'));
+    const q = {
+      id: crypto.randomBytes(4).toString('hex'),
+      path: filePath,
+      side: input.side === 'old' ? 'old' : 'new',
+      line,
+      code: String(input.code ?? '').slice(0, DiffQuestion.CODE_MAX),
+      question: question.slice(0, DiffQuestion.QUESTION_MAX),
+      state: 'running',
+      answer: '',
+      error: '',
+      agent: '',
+      at: Date.now(),
+    };
+    c.diffQuestions = [...(c.diffQuestions || []), q].slice(-DiffQuestion.MAX_QUESTIONS);
+    if (!this.asking) this.asking = new Set();
+    this.asking.add(q.id);
+    this.changed(c);
+    const job = this.runDiffQuestion(c.id, q.id)
+      .catch((err) => this.patchDiffQuestion(c.id, q.id, { state: 'error', error: err.message }))
+      .finally(() => this.asking.delete(q.id));
+    this.questionJob = job; // テストで待つため
+    return { id: q.id };
+  }
+
+  async runDiffQuestion(cardId, qid) {
+    const c = this.store.card(cardId);
+    const q = c && (c.diffQuestions || []).find((x) => x.id === qid);
+    if (!q) return;
+    const text = await this.diff(c.id).catch(() => '');
+    const file = DiffParse.parseDiff(text || '').find((f) => f.path === q.path);
+    const agent = this.helperAgent(c);
+    const cwd = c.worktreePath && fs.existsSync(c.worktreePath) ? c.worktreePath : c.repoPath;
+    const code = I18n.getLanguage();
+    const prompt = DiffQuestion.buildQuestionPrompt({
+      title: agentTitle(c),
+      prompt: c.prompt,
+      path: q.path,
+      side: q.side,
+      line: q.line,
+      code: q.code,
+      question: q.question,
+      excerpt: file ? DiffQuestion.excerpt(file, q) : '',
+      language: code === 'ja' ? '日本語' : REPLY_LANG_NAME[code] || code,
+    });
+    const reply = await this.askOnce(agent, cwd, prompt, agent === agentOf(c) ? c.model : '', 300000);
+    const answer = DiffQuestion.cleanAnswer(reply);
+    if (!answer) throw new Error(tr('{agentShort} から答えが返ってきませんでした', { agentShort: agentShort(agent) }));
+    this.patchDiffQuestion(cardId, qid, { state: 'done', answer, error: '', agent });
+  }
+
+  patchDiffQuestion(cardId, qid, patch) {
+    const c = this.store.card(cardId);
+    if (!c || !(c.diffQuestions || []).some((x) => x.id === qid)) return; // 消された質問・タスク
+    c.diffQuestions = c.diffQuestions.map((x) => (x.id === qid ? { ...x, ...patch } : x));
+    this.changed(c);
+  }
+
+  deleteDiffQuestion(id, qid) {
+    const c = this.must(id);
+    const rest = (c.diffQuestions || []).filter((x) => x.id !== qid);
+    if (rest.length === (c.diffQuestions || []).length) return { deleted: false };
+    if (rest.length) c.diffQuestions = rest;
+    else delete c.diffQuestions;
+    this.changed(c);
+    return { deleted: true };
+  }
+
+  // 差分の起点にするベースブランチの候補（PR と同じ差分にするため。ローカルと origin の両方）
+  diffBaseRefs(c) {
+    const out = [];
+    for (const b of [c.prBase, c.baseBranch]) {
+      const name = String(b || '').trim();
+      if (!name || name.startsWith('-')) continue;
+      out.push(name, `origin/${name}`);
+    }
+    return [...new Set(out)];
   }
 
   /**
@@ -5699,7 +5795,7 @@ class AgentManager extends EventEmitter {
       const remote = 'origin';
       const remoteHas = opts.push ? await this.syncWithOrigin(c, top, target) : false;
 
-      const finalDiff = await git.diff(c.worktreePath, c.baseCommit);
+      const finalDiff = await git.diff(c.worktreePath, c.baseCommit, this.diffBaseRefs(c));
       const ahead = await git.countCommits(top, `${target}..${c.branch}`);
       if (ahead > 0) {
         // target をチェックアウトしている場所でマージする。どこにもなければ一時的な worktree を使い、

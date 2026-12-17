@@ -3488,7 +3488,7 @@ const DIFF_BIG = 600; // これより行数が多いファイルは最初は折�
 // 折りたたみ・表示状態（更新しても保つ）
 // split: 左右に並べて表示する（次に開いたときも同じ表示にする）。full: 画面に大きくモーダルで出す
 const DIFF_SPLIT_KEY = 'agent-kanban.diffSplit';
-const diffUi = { cardId: null, collapsedDirs: new Set(), collapsedFiles: new Set(), openedBig: new Set(), tree: true, active: null, split: localStorage.getItem(DIFF_SPLIT_KEY) === '1', full: false, files: [], risk: null, comments: new Map(), form: null, nextComment: 1, sending: false, tourOn: true, step: 0, tourSig: '', redraw: null };
+const diffUi = { cardId: null, collapsedDirs: new Set(), collapsedFiles: new Set(), openedBig: new Set(), tree: true, active: null, split: localStorage.getItem(DIFF_SPLIT_KEY) === '1', full: false, files: [], risk: null, comments: new Map(), form: null, nextComment: 1, sending: false, asking: false, tourOn: true, step: 0, tourSig: '', qsig: '', redraw: null };
 
 function diffTreeHtml(node, depth) {
   const pad = (d) => `style="padding-left:${8 + d * 14}px"`;
@@ -3508,22 +3508,51 @@ function diffTreeHtml(node, depth) {
 
 // 左右に並べた表示（左が元、右が変更後）
 // ---- 行コメント: カードごとの下書き。送るまで貯めて、まとめて追加指示にする（アプリを閉じると消える） ----
-// form: 今開いている入力欄（{ path, side, line, code, id, text }。id があれば既存のコメントの編集）
+// form: 今開いている入力欄（{ path, side, line, code, id, text, mode, qa }。id があれば既存のコメントの編集）
+// mode: 'fix' は「直させる」コメント（貯めて送る）、'ask' は「質問」（コードを変えずに、すぐ聞いて答えを行の横に出す）
+// qa: 質問から「直させる」に切り替えたときの、前の質問と答え（送る指示に添える）
 const diffComments = () => diffUi.comments.get(diffUi.cardId) || [];
+// 質問と答えはカードに入っている（答えはメインプロセスで作るので、アプリを開き直しても残る）
+const diffQuestions = () => (card(diffUi.cardId) || {}).diffQuestions || [];
+const diffQuestionSig = () => diffQuestions().map((q) => `${q.id}:${q.state}`).join(',');
 
 function diffCommentBtn(l) {
   const { side, line } = DiffComments.lineRef(l);
-  return `<button class="dv-cadd" type="button" data-side="${side}" data-line="${line}" title="${tr('この行にコメント')}" aria-label="${tr('この行にコメント')}">+</button>`;
+  return `<button class="dv-cadd" type="button" data-side="${side}" data-line="${line}" title="${tr('この行にコメント・質問')}" aria-label="${tr('この行にコメント・質問')}">+</button>`;
 }
 
 function diffCommentFormHtml(f) {
-  return `<div class="dv-cbox dv-cform"><textarea id="diffCommentInput" rows="3" placeholder="${tr('コメントを書く（Ctrl/⌘ + Enter で追加）')}">${esc(f.text)}</textarea>
-    <div class="dv-cacts"><button class="btn small ghost" type="button" data-dc="cancel">${tr('キャンセル')}</button><button class="btn small primary" type="button" data-dc="save">${f.id ? tr('保存') : tr('コメントを追加')}</button></div></div>`;
+  const ask = f.mode === 'ask';
+  // 新しく書くときだけ「直させる」と「質問する」を選べる（書いたコメントの編集は「直させる」のまま）
+  const modes = f.id
+    ? ''
+    : `<div class="dv-cmode" role="group" aria-label="${tr('コメントの種類')}"><button class="btn small ghost ${ask ? '' : 'on'}" type="button" data-dc="mode" data-mode="fix" title="${tr('直してほしいことを書きます。貯めておいて、まとめてエージェントに送ります')}">${tr('直させる')}</button><button class="btn small ghost ${ask ? 'on' : ''}" type="button" data-dc="mode" data-mode="ask" title="${tr('コードは変えずに、なぜこうしたのかを聞きます。答えはこの行の下に出ます')}">${tr('質問する')}</button></div>`;
+  const qa = !ask && f.qa && f.qa.answer ? `<div class="dv-cqa muted">${tr('前の質問と答えも一緒に送ります')}</div>` : '';
+  const ph = ask ? tr('なぜこうしたのかを聞く（コードは変えません。Ctrl/⌘ + Enter で質問）') : tr('コメントを書く（Ctrl/⌘ + Enter で追加）');
+  const label = ask ? tr('質問する') : f.id ? tr('保存') : tr('コメントを追加');
+  return `<div class="dv-cbox dv-cform ${ask ? 'ask' : ''}">${modes}<textarea id="diffCommentInput" rows="3" placeholder="${ph}">${esc(f.text)}</textarea>${qa}
+    <div class="dv-cacts"><button class="btn small ghost" type="button" data-dc="cancel">${tr('キャンセル')}</button><button class="btn small primary" type="button" data-dc="save" ${ask && diffUi.asking ? 'disabled' : ''}>${label}</button></div></div>`;
 }
 
 function diffCommentBoxHtml(x) {
-  return `<div class="dv-cbox" data-cid="${x.id}"><div class="dv-ctext">${esc(x.text)}</div>
+  const qa = x.qa && x.qa.answer ? `<div class="dv-cqa muted">${tr('質問から切り替えたコメント（前の質問と答えも一緒に送ります）')}</div>` : '';
+  return `<div class="dv-cbox" data-cid="${x.id}"><div class="dv-ctext">${esc(x.text)}</div>${qa}
     <div class="dv-cacts"><button class="btn small ghost" type="button" data-dc="edit">${tr('編集')}</button><button class="btn small ghost" type="button" data-dc="delete">${tr('削除')}</button></div></div>`;
+}
+
+function diffQuestionBoxHtml(q) {
+  const who = q.agent ? agentLabel(q.agent) : '';
+  let answer;
+  if (q.state === 'running') answer = `<div class="dv-qwait"><span class="spinner"></span><span>${tr('答えを考えています…（コードは変えません）')}</span></div>`;
+  else if (q.state === 'error') answer = `<div class="dv-qerr">${tr('答えを出せませんでした: {error}', { error: esc(q.error || '') })}</div>`;
+  else answer = `<div class="dv-qans">${who ? `<div class="dv-qwho">${esc(who)}</div>` : ''}<div class="dv-ctext">${esc(q.answer)}</div></div>`;
+  const acts = [
+    q.state === 'error' ? `<button class="btn small ghost" type="button" data-dq="retry">${tr('もう一度聞く')}</button>` : '',
+    q.state === 'done' ? `<button class="btn small" type="button" data-dq="fix" title="${tr('この質問を「直させる」コメントにします（前の質問と答えも一緒に送ります）')}">${tr('直させる')}</button>` : '',
+    `<button class="btn small ghost" type="button" data-dq="delete">${tr('削除')}</button>`,
+  ].join('');
+  return `<div class="dv-cbox dv-qbox" data-qid="${esc(q.id)}"><div class="dv-qq"><span class="dv-qtag">${tr('質問')}</span><span class="dv-ctext">${esc(q.question)}</span></div>${answer}
+    <div class="dv-cacts">${acts}</div></div>`;
 }
 
 // その行の下に出す行（書いたコメントと、開いている入力欄）
@@ -3531,10 +3560,14 @@ function diffCommentRows(path, l, colspan) {
   const key = DiffComments.keyOf(path, DiffComments.lineRef(l));
   const f = diffUi.form;
   const here = f && DiffComments.keyOf(f.path, f) === key ? f : null;
+  const asked = diffQuestions()
+    .filter((q) => DiffComments.keyOf(q.path, q) === key && q.code === l.text)
+    .map(diffQuestionBoxHtml);
   const boxes = diffComments()
     .filter((x) => DiffComments.keyOf(x.path, x) === key && x.code === l.text)
     .map((x) => (here && here.id === x.id ? diffCommentFormHtml(here) : diffCommentBoxHtml(x)));
   if (here && !here.id) boxes.push(diffCommentFormHtml(here));
+  boxes.unshift(...asked);
   return boxes.length ? `<tr class="dv-crow"><td colspan="${colspan}">${boxes.join('')}</td></tr>` : '';
 }
 
@@ -3542,9 +3575,20 @@ function drawDiffCommentBar(c) {
   const bar = $('diffCommentBar');
   if (!bar) return;
   const list = diffComments();
-  bar.classList.toggle('hidden', !list.length);
-  if (!list.length) {
+  // 差分が変わって、もう行に出せない質問（答えは読めるように、ここに出す）
+  const lostQ = DiffComments.orphans(diffUi.files, diffQuestions());
+  bar.classList.toggle('hidden', !list.length && !lostQ.length);
+  if (!list.length && !lostQ.length) {
     bar.innerHTML = '';
+    return;
+  }
+  const lostQHtml = lostQ.length
+    ? `<div class="dv-corphans"><b>${tr('差分から消えた行への質問')}</b>${lostQ
+        .map((q) => `<div class="dv-corphan dv-qorphan" data-qid="${esc(q.id)}"><code>${esc(`${q.path}:${q.line}`)}</code><span title="${esc(q.answer || q.error || '')}">${esc(q.question)}</span><button class="btn small ghost" type="button" data-dq="delete">${tr('削除')}</button></div>`)
+        .join('')}</div>`
+    : '';
+  if (!list.length) {
+    bar.innerHTML = lostQHtml;
     return;
   }
   const can = canSendFollow(c);
@@ -3555,7 +3599,7 @@ function drawDiffCommentBar(c) {
         .join('')}</div>`
     : '';
   bar.innerHTML = `<div class="dv-cbar-row"><span>${tr('コメント {n} 件', { n: list.length })}</span>${can ? '' : `<small class="muted">${tr('エージェントの作業中は送れません')}</small>`}<span class="spacer"></span>
-    <button class="btn small primary" type="button" data-dc="send" ${can ? '' : 'disabled'}>${icon('send')}${tr('エージェントに送る')}</button></div>${lostHtml}`;
+    <button class="btn small primary" type="button" data-dc="send" ${can ? '' : 'disabled'}>${icon('send')}${tr('エージェントに送る')}</button></div>${lostHtml}${lostQHtml}`;
 }
 
 async function sendDiffComments(c, rerender) {
@@ -3573,14 +3617,47 @@ async function sendDiffComments(c, rerender) {
 function saveDiffCommentForm(rerender) {
   const f = diffUi.form;
   if (!f || !f.text.trim()) return;
+  if (f.mode === 'ask' && !f.id) return askDiffQuestion(f, rerender);
   const list = diffComments();
   const text = f.text.trim();
+  const qa = f.qa && f.qa.answer ? { qa: f.qa } : {};
   const next = f.id
     ? list.map((x) => (x.id === f.id ? { ...x, text } : x))
-    : [...list, { id: diffUi.nextComment++, path: f.path, side: f.side, line: f.line, code: f.code, text }];
+    : [...list, { id: diffUi.nextComment++, path: f.path, side: f.side, line: f.line, code: f.code, text, ...qa }];
   diffUi.comments.set(diffUi.cardId, next);
   diffUi.form = null;
   rerender();
+}
+
+// 質問を送る（答えはカードの diffQuestions に入り、届いたら描き直す）
+async function askDiffQuestion(f, rerender) {
+  if (diffUi.asking) return;
+  const cardId = diffUi.cardId;
+  diffUi.asking = true;
+  const ok = await run(() => api.askDiff(cardId, { path: f.path, side: f.side, line: f.line, code: f.code, question: f.text.trim() }).then(() => true));
+  diffUi.asking = false;
+  if (!ok) return; // 聞けなかったら、書いた質問は残す
+  if (diffUi.form === f) diffUi.form = null;
+  if (diffUi.cardId === cardId && state.tab === 'diff') rerender();
+}
+
+// 質問の箱のボタン（直させる・もう一度聞く・削除）
+async function onDiffQuestionAct(act, qid, c, rerender) {
+  const q = diffQuestions().find((x) => x.id === qid);
+  if (!q) return;
+  if (act === 'fix') {
+    // 書きかけの入力欄があるときは、消さずにそちらへ戻す
+    if (diffUi.form && diffUi.form.text.trim()) return focusDiffCommentForm();
+    diffUi.form = { path: q.path, side: q.side, line: q.line, code: q.code, id: 0, text: DiffQuestion.fixDraft(q), mode: 'fix', qa: DiffQuestion.qaContext(q) };
+    rerender();
+    return focusDiffCommentForm();
+  }
+  if (act === 'retry') {
+    const ok = await run(() => api.askDiff(c.id, { path: q.path, side: q.side, line: q.line, code: q.code, question: q.question }).then(() => true));
+    if (ok) await run(() => api.deleteDiffQuestion(c.id, q.id));
+    return;
+  }
+  if (act === 'delete') await run(() => api.deleteDiffQuestion(c.id, q.id));
 }
 
 function focusDiffCommentForm() {
@@ -3599,12 +3676,20 @@ function onDiffCommentClick(e, c, files, rerender) {
     const ref = { side: add.dataset.side, line: Number(add.dataset.line) };
     const l = DiffComments.findLine(files.find((f) => f.path === path), ref);
     if (!l) return;
-    diffUi.form = { path, ...ref, code: l.text, id: 0, text: '' };
+    diffUi.form = { path, ...ref, code: l.text, id: 0, text: '', mode: diffUi.lastMode || 'fix' };
     rerender();
     return focusDiffCommentForm();
   }
+  const qact = e.target.closest('[data-dq]')?.dataset.dq;
+  if (qact) return onDiffQuestionAct(qact, e.target.closest('[data-qid]')?.dataset.qid, c, rerender);
   const act = e.target.closest('[data-dc]')?.dataset.dc;
   if (!act) return;
+  if (act === 'mode') {
+    if (!diffUi.form) return;
+    diffUi.form.mode = diffUi.lastMode = e.target.closest('[data-mode]').dataset.mode === 'ask' ? 'ask' : 'fix';
+    rerender();
+    return focusDiffCommentForm();
+  }
   const id = Number(e.target.closest('[data-cid]')?.dataset.cid);
   if (act === 'send') return sendDiffComments(c, rerender);
   if (act === 'save') return saveDiffCommentForm(rerender);
@@ -3867,6 +3952,7 @@ async function renderDiff(c) {
     diffUi.openedBig.clear();
     diffUi.form = null;
   }
+  diffUi.redraw = null; // 読み込み中は、前の描き方（別のタスクのことがある）で描き直さない
   if (!same) diffUi.step = 0;
   const prev = same ? $('diffFiles') : null;
   if (!prev) diffUi.full = false; // 別のタスク・別のタブから来たときは、普通の表示で開く
@@ -3881,6 +3967,8 @@ async function renderDiff(c) {
   const draw = () => {
     const keep = first || !$('diffFiles') ? top : $('diffFiles').scrollTop;
     first = false;
+    diffUi.redraw = draw;
+    diffUi.qsig = diffQuestionSig();
     const cur = card(c.id) || c;
     diffUi.tourSig = diffTourSig(cur);
     body.innerHTML = diffHtml(text, files, cur);
@@ -3900,6 +3988,19 @@ async function renderDiff(c) {
   };
   diffUi.redraw = draw;
   draw();
+}
+
+// 差分を描き直す。書きかけの入力欄にカーソルがあったら、描き直したあとも同じ所に戻す
+function redrawDiffKeepingInput() {
+  const input = $('diffCommentInput');
+  const focused = input && document.activeElement === input;
+  const sel = focused ? [input.selectionStart, input.selectionEnd] : null;
+  diffUi.redraw();
+  const next = $('diffCommentInput');
+  if (focused && next) {
+    next.focus({ preventScroll: true });
+    next.setSelectionRange(sel[0], sel[1]);
+  }
 }
 
 // 画面の描き直しが要るツアーの変化（作り始めた・できた・失敗した）
@@ -8037,7 +8138,9 @@ api.onBoard((board) => {
       if (state.tab === 'progress' || state.tab === 'subtasks') scheduleProgress();
       if (state.tab === 'diff') drawDiffCommentBar(c); // 「送る」を押せるかは、タスクの状態で変わる
       // 説明ツアーができた・失敗したら描き直す（差分は読み直さない）
-      if (state.tab === 'diff' && diffUi.cardId === c.id && diffUi.redraw && diffUi.tourSig !== diffTourSig(c)) diffUi.redraw();
+      if (state.tab === 'diff' && diffUi.cardId === c.id && diffUi.redraw && diffUi.tourSig !== diffTourSig(c)) redrawDiffKeepingInput();
+      // 質問の答えが届いた・質問が増えた／消えたら、行の横の箱を描き直す（書きかけの入力欄は保つ）
+      else if (state.tab === 'diff' && diffUi.cardId === c.id && diffUi.redraw && $('diffFiles') && diffUi.qsig !== diffQuestionSig()) redrawDiffKeepingInput();
       // 開始して worktree ができたら、案内の代わりにターミナルを出す（出しているターミナルは作り直さない）
       if (state.tab === 'terminal') renderDetailBody();
       if (state.tab === 'browser') BrowserView.update(c); // 選んだ部品を送れるかは、タスクの状態で変わる

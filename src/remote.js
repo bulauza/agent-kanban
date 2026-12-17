@@ -198,6 +198,8 @@ const PROXY_CHANNELS = new Set([
   'sessions:delete',
   'card:logs',
   'card:diff',
+  'card:askDiff',
+  'card:deleteDiffQuestion',
   'card:worktree',
   'worktrees:usage',
   'worktrees:cleanup',

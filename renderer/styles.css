@@ -568,6 +568,20 @@ body.resizing-row { cursor: row-resize; user-select: none; }
 .dv-ctext { white-space: pre-wrap; word-break: break-word; }
 .dv-cform textarea { display: block; width: 100%; box-sizing: border-box; resize: vertical; }
 .dv-cacts { display: flex; justify-content: flex-end; gap: 6px; margin-top: 6px; }
+.dv-cmode { display: inline-flex; margin-bottom: 6px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.dv-cmode .btn { border: 0; border-radius: 0; }
+.dv-cmode .btn + .btn { border-left: 1px solid var(--line); }
+.dv-cmode .btn.on { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); }
+.dv-cqa { margin-top: 4px; font-size: 11px; }
+/* 質問と答え（「直させる」コメントと見分けがつくように、左に色の線を引く） */
+.dv-qbox { border-left: 3px solid var(--accent); }
+.dv-qq { display: flex; gap: 6px; align-items: baseline; }
+.dv-qtag { flex: none; padding: 0 6px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 22%, transparent); font-size: 11px; }
+.dv-qans, .dv-qwait, .dv-qerr { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); }
+.dv-qwho { font-size: 11px; color: var(--muted); margin-bottom: 2px; }
+.dv-qwait { display: flex; gap: 8px; align-items: center; color: var(--muted); }
+.dv-qwait .spinner { width: 12px; height: 12px; }
+.dv-qerr { color: var(--danger, #d9534f); white-space: pre-wrap; word-break: break-word; }
 .dv-cbar { padding: 6px 12px; border-bottom: 1px solid var(--line); flex-shrink: 0; font-size: 12px; }
 .dv-cbar-row { display: flex; gap: 8px; align-items: center; }
 .dv-corphans { margin-top: 6px; display: grid; gap: 4px; }
