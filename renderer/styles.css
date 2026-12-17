@@ -1629,3 +1629,11 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 .av-steps li.err { color: var(--danger, #e5534b); }
 .av-step-err { font-size: 11px; opacity: 0.85; }
 @media (max-width: 720px) { .av-body { grid-template-columns: minmax(0, 1fr); } }
+
+/* 「画面」タブのデザインの一覧（renderer/compare-view.js） */
+.vc-designs { margin: 4px 0 12px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
+.vc-designs-head { font-size: 13px; margin-bottom: 6px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.vc-design-row { display: flex; align-items: center; gap: 10px; margin: 4px 0; font-size: 13px; }
+.vc-design-row .vc-d-page { width: 180px; }
+.vc-design-row .err { color: var(--danger, #e5534b); }
+.vc-section { font-size: 13px; margin: 16px 0 4px; }

@@ -6419,6 +6419,12 @@ function renderSettingsView() {
           </div>
           <div class="vc-pw-row"><small id="sVcPwState" class="muted"></small> <button class="btn small ghost" type="button" id="sVcPwClear" hidden>${tr('パスワードを消す')}</button></div>
           <small>${tr('アカウントとパスワードは、画面を撮る前のログインと、内蔵ブラウザでこのプロジェクトの開発サーバーを開いたときの自動ログインに使います。パスワードは OS の安全な保存先の鍵で暗号化して、この PC にだけ保存します（チームで共有するファイルには入れません）。')}</small>
+          <div class="row">
+            <label class="field">${tr('<span>「デザインと一致」とみなす違い（%以下）</span>')}<input id="sVcDesignMax" type="number" min="0.1" max="100" step="0.1" value="${esc(s.visualCompareDesignMax || 10)}" /></label>
+            <label class="field">${tr('<span>Figma のアクセストークン（全プロジェクト共通）</span>')}<input id="sFigmaToken" type="password" autocomplete="new-password" value="" /></label>
+          </div>
+          <div class="vc-pw-row"><small id="sFigmaState" class="muted"></small> <button class="btn small ghost" type="button" id="sFigmaClear" hidden>${tr('トークンを消す')}</button></div>
+          <small>${tr('指示にデザインの画像や Figma のリンクを付けたタスクでは、デザインと「できた画面」も並べて、違うところに色を付けます。違いがこの割合以下なら、完了の条件の「デザインと一致」を満たしたことにします。Figma のフレームを画像にするには、Figma の個人のアクセストークン（File content の読み取り）が要ります。トークンは OS の安全な保存先に暗号化して保存します。')}</small>
         </div>
       </div>
       <div class="field">
@@ -7072,6 +7078,16 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
     $('sVcPwClear').hidden = !(st && st.hasPassword);
   };
   if (api.visualCompareLogin) api.visualCompareLogin().then(drawVcLogin).catch(() => drawVcLogin(null));
+  const drawFigma = (st) => {
+    if (!$('sFigmaState')) return;
+    $('sFigmaState').textContent = !st ? '' : st.hasToken ? tr('Figma のトークンは保存済みです（変えるときだけ入れてください）') : st.available ? tr('Figma のトークンはまだ保存していません') : tr('このマシンでは OS の安全な保存先を使えないので、トークンを保存できません（平文では保存しません）');
+    $('sFigmaClear').hidden = !(st && st.hasToken);
+  };
+  if (api.figmaState) api.figmaState().then(drawFigma).catch(() => drawFigma(null));
+  $('sFigmaClear').onclick = async () => {
+    const st = await run(() => api.setFigmaToken(''), tr('トークンを消しました'));
+    if (st) drawFigma(st);
+  };
   $('sVcPwClear').onclick = async () => {
     const st = await run(() => api.visualCompareSetPassword(''), tr('パスワードを消しました'));
     if (st) drawVcLogin(st);
@@ -7121,6 +7137,7 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         ...(String($('sPortStart').value) !== String(s.portStart || 20000) ? { portStart: $('sPortStart').value } : {}),
         ...(String($('sPortCount').value) !== String(s.portCount || 10) ? { portCount: $('sPortCount').value } : {}),
         ...($('sVisualCompare').checked !== (s.visualCompare === true) ? { visualCompare: $('sVisualCompare').checked } : {}),
+        ...(Number($('sVcDesignMax').value) !== Number(s.visualCompareDesignMax || 10) ? { visualCompareDesignMax: Number($('sVcDesignMax').value) } : {}),
         ...($('sAgentVerify').checked !== (s.agentVerify === true) ? { agentVerify: $('sAgentVerify').checked } : {}),
         ...Object.fromEntries(
           [
@@ -7184,6 +7201,8 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
     // 画面の比較のパスワードは、入れたときだけ別に保存する（設定のファイルには入れない）
     const vcPw = $('sVcPassword') ? $('sVcPassword').value : '';
     if (r && vcPw) await run(() => api.visualCompareSetPassword(vcPw));
+    const figmaToken = $('sFigmaToken') ? $('sFigmaToken').value.trim() : '';
+    if (r && figmaToken) await run(() => api.setFigmaToken(figmaToken));
     if (r) {
       // 画面に残るので、保存した値（サーバー側で整えた値も含む）で描き直す。ボードの更新を待たずに反映する
       Object.assign(state.board.settings, r);
@@ -7238,6 +7257,7 @@ function sharedKeyLabel(k) {
     visualComparePages: tr('画面の比較で撮るページ'),
     visualCompareLoginPath: tr('画面の比較のログインのページ'),
     visualCompareUsername: tr('画面の比較のアカウント'),
+    visualCompareDesignMax: tr('「デザインと一致」とみなす違い'),
     agentVerify: tr('エージェントによる動作確認'),
     budgetUsd: tr('タスクの金額の上限（USD）'),
     budgetMinutes: tr('タスクの時間の目安（分）'),
@@ -7294,6 +7314,7 @@ const SHARED_FIELD_IDS = {
   visualComparePages: 'sVcPages',
   visualCompareLoginPath: 'sVcLoginPath',
   visualCompareUsername: 'sVcUser',
+  visualCompareDesignMax: 'sVcDesignMax',
   agentVerify: 'sAgentVerify',
   budgetUsd: 'sBudgetUsd',
   budgetMinutes: 'sBudgetMinutes',
