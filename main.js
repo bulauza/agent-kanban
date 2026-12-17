@@ -1967,6 +1967,14 @@ app.whenReady().then(async () => {
   handle('schedules:run', (p) => scheduleApi.run(p));
   // 日・週のまとめ（設定でオンのときだけ。オフなら例外）。p: { period: 'day'|'week', scope: 'repo'|'all', targets?: ['slack'|'notion'] }
   handle('digest:preview', (p) => digest.preview({ period: p && p.period, scope: p && p.scope }));
+  // 日・週のまとめの GIF・スライド（src/recap.js）
+  handle('digest:recap', (p) => recap.generateDigest(digest.build({ period: p && p.period, scope: p && p.scope }), { hideCost: !!(p && p.hideCost) }));
+  handle('digest:recapResult', (p) => recap.digestResult(p && p.period, p && p.scope));
+  handle('digest:recapSave', async (p) => {
+    const d = digest.build({ period: p && p.period, scope: p && p.scope });
+    return saveRecapFile(recap.digestResult(d.period, d.scope), p && p.kind, require('./src/digest').digestTitle(d));
+  });
+  handle('digest:recapShow', (p) => showRecapFolder(recap.digestResult(p && p.period, p && p.scope)));
   handle('digest:post', (p) => digest.post({ period: p && p.period, scope: p && p.scope, targets: p && Array.isArray(p.targets) ? p.targets : [] }));
   // サイクル（期間とゴールを持つ、タスクのまとまり。プロジェクトごと）
   handle('cycles:create', (p) => cycleApi.create(p));
@@ -2021,26 +2029,11 @@ app.whenReady().then(async () => {
   // タスクの振り返り: 作る・前に作ったもの・保存する・フォルダを開く
   handle('card:recap', ({ id, hideCost, hidePrompt } = {}) => recap.generate(id, { hideCost: !!hideCost, hidePrompt: !!hidePrompt }));
   handle('card:recapResult', (id) => recap.result(id));
-  handle('card:recapSave', async ({ id, kind } = {}) => {
+  handle('card:recapSave', ({ id, kind } = {}) => {
     const c = store.card(id);
-    const r = c && recap.result(c.id);
-    if (!r) throw new Error(tr('まだ振り返りを作っていません'));
-    const ext = kind === 'html' ? 'html' : 'gif';
-    const out = await dialog.showSaveDialog(win, {
-      title: ext === 'gif' ? tr('振り返りの GIF を保存') : tr('振り返りのスライドを保存'),
-      defaultPath: path.join(app.getPath('downloads'), require('./src/recap').fileName(c.title, ext)),
-      filters: [ext === 'gif' ? { name: 'GIF', extensions: ['gif'] } : { name: tr('スライド（HTML）'), extensions: ['html'] }],
-    });
-    if (out.canceled || !out.filePath) return null;
-    fs.copyFileSync(ext === 'gif' ? r.gif : r.html, out.filePath);
-    return { path: out.filePath };
+    return saveRecapFile(c && recap.result(c.id), kind, c && c.title);
   });
-  handle('card:recapShow', (id) => {
-    const r = recap.result(id);
-    if (!r) throw new Error(tr('まだ振り返りを作っていません'));
-    shell.showItemInFolder(r.slides[0] || r.gif);
-    return true;
-  });
+  handle('card:recapShow', (id) => showRecapFolder(recap.result(id)));
   handle('visualCompare:login', () => visualCompare.loginState(store.settings.repoPath));
   // 動作確認の録画（GIF は data URL）
   handle('card:agentVerifyResult', (id) => agentVerify.images(id));
@@ -2308,6 +2301,26 @@ function maybeAutoUpdate() {
   } catch {
     /* 次に確かめたときにもう一度 */
   }
+}
+
+// 振り返りの GIF・スライドを、選んだ場所に保存する（r は Recap の result）
+async function saveRecapFile(r, kind, title) {
+  if (!r) throw new Error(tr('まだ振り返りを作っていません'));
+  const ext = kind === 'html' ? 'html' : 'gif';
+  const out = await dialog.showSaveDialog(win, {
+    title: ext === 'gif' ? tr('振り返りの GIF を保存') : tr('振り返りのスライドを保存'),
+    defaultPath: path.join(app.getPath('downloads'), require('./src/recap').fileName(title, ext)),
+    filters: [ext === 'gif' ? { name: 'GIF', extensions: ['gif'] } : { name: tr('スライド（HTML）'), extensions: ['html'] }],
+  });
+  if (out.canceled || !out.filePath) return null;
+  fs.copyFileSync(ext === 'gif' ? r.gif : r.html, out.filePath);
+  return { path: out.filePath };
+}
+
+function showRecapFolder(r) {
+  if (!r) throw new Error(tr('まだ振り返りを作っていません'));
+  shell.showItemInFolder(r.slides[0] || r.gif);
+  return true;
 }
 
 // 振り返りのスライド（HTML のファイル）を、画面に出さないウィンドウで開いて PNG にする（src/recap.js から使う）

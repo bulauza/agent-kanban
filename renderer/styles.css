@@ -1629,6 +1629,11 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 .dv-risk li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .dv-risk-file { font-family: var(--mono); font-size: 11px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--line); background: var(--panel-2); color: inherit; cursor: pointer; }
 .dv-risk-file:hover { border-color: var(--accent); }
+.digest-recap { margin-top: 10px; }
+.digest-recap-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.digest-recap-row .check { margin: 0; }
+.digest-recap-row .spacer { flex: 1; }
+.digest-recap .recap-preview { margin-top: 10px; }
 
 /* 詳細の「動作確認」タブ: エージェントが内蔵ブラウザで操作したときの録画（renderer/verify-view.js） */
 .av-status { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-bottom: 10px; }

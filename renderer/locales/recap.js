@@ -49,4 +49,7 @@
   "振り返りを作っています…": {"en": "Making the recap…", "es": "Creando el resumen…", "fr": "Création du récapitulatif…", "zh": "正在制作回顾…"},
   "振り返りを作りました": {"en": "Recap made", "es": "Resumen creado", "fr": "Récapitulatif créé", "zh": "已制作回顾"},
   "{file} に保存しました": {"en": "Saved to {file}", "es": "Guardado en {file}", "fr": "Enregistré dans {file}", "zh": "已保存到 {file}"},
+  "使った金額": {"en": "Spent", "es": "Gastado", "fr": "Dépensé", "zh": "花费"},
+  "GIF・スライドを作る": {"en": "Make GIF & slides", "es": "Crear GIF y diapositivas", "fr": "Créer le GIF et les diapositives", "zh": "制作 GIF 和幻灯片"},
+  "まとめを GIF とスライドにします（数のまとめ → マージしたもの → レビュー待ち → 止まっているもの）": {"en": "Turns the digest into a GIF and slides (totals → merged → waiting for review → stuck)", "es": "Convierte el resumen en un GIF y diapositivas (totales → fusionadas → pendientes de revisión → detenidas)", "fr": "Transforme le récapitulatif en GIF et en diapositives (totaux → fusionnées → en attente de revue → bloquées)", "zh": "将汇总制作成 GIF 和幻灯片（数量汇总 → 已合并 → 等待审查 → 停滞）"},
 });

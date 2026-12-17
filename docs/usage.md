@@ -240,6 +240,7 @@ Turn on "Use the daily & weekly digest" under General in Settings (off by defaul
 - **Period**: "Last 24 hours" or "Last 7 days"
 - **Scope**: "This project" or "All projects". For all projects, each line starts with the project name
 - **What you can do with it**: "Copy" puts the text on the clipboard. "Post to Slack" posts to Slack's notification channel, and "Post to Notion" creates a subpage under Notion's "Page for the digest" (see [Integrations](integrations.md))
+- **Make a GIF and slides**: "Make GIF & slides" turns the digest into a GIF and slides in the same style as a [task recap](#recap-a-task-as-a-gif-and-slides). The frames are: totals (how many were merged, are waiting for review and are stuck, and how much was spent) → merged → waiting for review → stuck; empty ones are skipped (up to 8 items each). You can choose "Hide cost". Save and open the PNG folder with the same buttons as for a task recap. The last one made is kept for each period and scope
 - **Post at a set time every day**: in the task scheduler, choose "Write the daily & weekly digest" as the type, and set the period, scope, and where to post (Slack, Notion, or both). At the set time the digest is posted without creating a card, and the result is kept in the run history. You are notified if posting fails. While the digest is turned off in Settings, scheduled runs are skipped
 
 ## Estimate before you start

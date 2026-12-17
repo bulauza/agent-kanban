@@ -15,6 +15,7 @@ const { pathToFileURL } = require('url');
 const { tr } = require('../renderer/i18n');
 const DiffParse = require('../renderer/diff-parse');
 const providers = require('./providers');
+const { digestTitle } = require('./digest');
 
 const SLIDE_W = 1200;
 const SLIDE_H = 675;
@@ -27,6 +28,7 @@ const MAX_TODOS = 8;
 const MAX_TOOLS = 6;
 const MAX_FILES = 8;
 const PROMPT_CHARS = 360;
+const MAX_LIST = 8;
 
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 
@@ -182,6 +184,42 @@ function buildFrames(c, o = {}) {
   return frames;
 }
 
+/**
+ * 日・週のまとめからコマを作る（純粋な関数）: 数のまとめ → マージしたもの → レビュー待ち → 止まっているもの（空の項目は飛ばす）
+ * @param {ReturnType<import('./digest').buildDigest>} d
+ * @param {{ hideCost?: boolean }} o
+ */
+function buildDigestFrames(d, o = {}) {
+  const label = d.period === 'week' ? tr('週のまとめ') : tr('日のまとめ');
+  const stats = [
+    { k: tr('マージしたもの'), n: d.merged.length, tone: 'ok' },
+    { k: tr('レビュー待ち'), n: d.review.length, tone: '' },
+    { k: tr('止まっているもの'), n: d.stopped.length, tone: d.stopped.length ? 'bad' : '' },
+  ];
+  const frames = [{ kind: 'stats', label, title: d.target, note: digestRange(d), stats, cost: o.hideCost ? '' : `$${(Math.round((d.usd || 0) * 100) / 100).toFixed(2)}` }];
+  const list = (heading, items, tone) => {
+    if (!items.length) return;
+    frames.push({
+      kind: 'list',
+      label,
+      title: tr('{heading}（{n}件）', { heading, n: items.length }),
+      tone,
+      items: items.slice(0, MAX_LIST).map((x) => ({ text: clip(x.title, 70), repo: d.multiRepo ? x.repo : '', reason: x.reason || '', pr: prNumber(x.url) })),
+      more: Math.max(0, items.length - MAX_LIST),
+    });
+  };
+  list(tr('マージしたもの'), d.merged, 'ok');
+  list(tr('レビュー待ち'), d.review, '');
+  list(tr('止まっているもの'), d.stopped, 'bad');
+  return frames;
+}
+
+function digestRange(d) {
+  const t = digestTitle(d);
+  const m = t.match(/[（(]([^（）()]*)[）)]\s*$/);
+  return m ? m[1] : t;
+}
+
 function ratioText(r) {
   if (!(r > 0)) return '0%';
   if (r < 0.0001) return '<0.01%';
@@ -245,6 +283,19 @@ ul{list-style:none}
 .rows dt{color:#94a3b8;font-size:22px}
 .rows dd{color:#f8fafc;font-weight:600;word-break:break-word}
 .check{font-size:120px;line-height:1;color:#4ade80;position:absolute;right:64px;bottom:56px;opacity:.9}
+.tiles{display:flex;gap:24px;margin-top:10px}
+.tile{flex:1;background:#1e293b;border:1px solid #334155;border-radius:14px;padding:26px 24px;display:flex;flex-direction:column;gap:8px}
+.tile b{font-size:72px;line-height:1;font-weight:800;color:#f8fafc}
+.tile span{font-size:22px;color:#94a3b8}
+.tile.ok b{color:#4ade80}.tile.bad b{color:#f87171}
+.cost{margin-top:28px;font-size:24px;color:#94a3b8;display:flex;align-items:baseline;gap:16px}
+.cost b{font-size:40px;color:#f8fafc}
+.dl li{display:flex;align-items:center;gap:12px;font-size:24px;padding:7px 0;min-width:0}
+.dl li i{flex:none;width:12px;height:12px;border-radius:50%;background:#a5b4fc}
+.dl li.ok i{background:#22c55e}.dl li.bad i{background:#ef4444}
+.dl li span{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#e2e8f0}
+.dl li em{flex:none;font-style:normal;font-size:18px;color:#cbd5e1;background:#1e293b;border:1px solid #334155;border-radius:6px;padding:2px 8px;font-family:${MONO}}
+.dl li small{flex:none;font-size:18px;color:#94a3b8;border:1px solid #334155;border-radius:999px;padding:2px 10px}
 .brand{position:absolute;right:56px;bottom:18px;font-size:15px;color:#64748b;letter-spacing:.04em}
 `;
 
@@ -275,6 +326,14 @@ function slideHtml(f, i, n) {
       })
       .join('');
     body = `<div class="sum"><span class="a">+${f.add}</span> <span class="r">−${f.del}</span></div><div class="body"><ul class="files">${lis}</ul>${f.more ? `<div class="more">${esc(tr('ほか {n} ファイル', { n: f.more }))}</div>` : ''}</div>`;
+  } else if (f.kind === 'stats') {
+    const tiles = f.stats.map((x) => `<div class="tile ${x.tone}"><b>${x.n}</b><span>${esc(x.k)}</span></div>`).join('');
+    body = `${f.note ? `<div class="note">${esc(f.note)}</div>` : ''}<div class="body"><div class="tiles">${tiles}</div>${f.cost ? `<div class="cost">${esc(tr('使った金額'))}<b>${esc(f.cost)}</b></div>` : ''}</div>`;
+  } else if (f.kind === 'list') {
+    const lis = f.items
+      .map((x) => `<li class="${f.tone}"><i></i>${x.repo ? `<em>${esc(x.repo)}</em>` : ''}<span>${esc(x.text)}</span>${x.reason ? `<small>${esc(x.reason)}</small>` : ''}${x.pr ? `<small>${esc(x.pr)}</small>` : ''}</li>`)
+      .join('');
+    body = `<div class="body"><ul class="dl">${lis}</ul>${f.more ? `<div class="more">${esc(tr('ほか {n} 件', { n: f.more }))}</div>` : ''}</div>`;
   } else if (f.kind === 'result') {
     body = `<div class="body"><dl class="rows">${f.rows.map((r) => `<dt>${esc(r.k)}</dt><dd>${esc(r.v)}</dd>`).join('')}</dl></div>${f.merged ? '<div class="check">✓</div>' : ''}`;
   }
@@ -539,13 +598,20 @@ class Recap {
         hideCost: !!opts.hideCost,
         hidePrompt: !!opts.hidePrompt,
       });
-      const out = this.outDir(c.id);
-      const work = path.join(out, 'work');
-      const slidesDir = path.join(out, 'slides');
-      fs.rmSync(work, { recursive: true, force: true });
-      fs.rmSync(slidesDir, { recursive: true, force: true });
-      fs.mkdirSync(work, { recursive: true });
-      fs.mkdirSync(slidesDir, { recursive: true });
+      await this.write(this.outDir(c.id), frames, c.title || 'recap');
+      return this.result(c.id);
+    } finally {
+      this.busy.delete(c.id);
+    }
+  }
+
+  // コマを描いて、GIF・スライドの HTML・PNG を out に書く
+  async write(out, frames, title) {
+    const work = path.join(out, 'work');
+    const slidesDir = path.join(out, 'slides');
+    fs.rmSync(work, { recursive: true, force: true });
+    fs.mkdirSync(work, { recursive: true });
+    try {
       const htmlFiles = frames.map((f, i) => {
         if (f.kind === 'screen') {
           f.baseUrl = pathToFileURL(f.base).href;
@@ -557,28 +623,47 @@ class Recap {
       });
       const pngs = await this.render(htmlFiles, { width: SLIDE_W, height: SLIDE_H });
       if (!pngs || pngs.length !== frames.length) throw new Error(tr('スライドを描けませんでした'));
-      const slides = pngs.map((png, i) => {
-        const file = path.join(slidesDir, `slide-${String(i + 1).padStart(2, '0')}.png`);
-        fs.writeFileSync(file, png);
-        return file;
-      });
       const gif = encodeGif(
         pngs.map((png, i) => ({ ...this.toBitmap(png, { width: GIF_W, height: GIF_H }), delay: i === pngs.length - 1 ? LAST_DELAY_CS : frames[i].kind === 'screen' ? 300 : FRAME_DELAY_CS })),
       );
-      const gifPath = path.join(out, 'recap.gif');
-      const htmlPath = path.join(out, 'recap.html');
-      fs.writeFileSync(gifPath, gif);
-      fs.writeFileSync(htmlPath, deckHtml(c.title || 'recap', pngs));
-      fs.rmSync(work, { recursive: true, force: true });
-      return this.result(c.id);
+      fs.rmSync(slidesDir, { recursive: true, force: true });
+      fs.mkdirSync(slidesDir, { recursive: true });
+      pngs.forEach((png, i) => fs.writeFileSync(path.join(slidesDir, `slide-${String(i + 1).padStart(2, '0')}.png`), png));
+      fs.writeFileSync(path.join(out, 'recap.gif'), gif);
+      fs.writeFileSync(path.join(out, 'recap.html'), deckHtml(title, pngs));
     } finally {
-      this.busy.delete(c.id);
+      fs.rmSync(work, { recursive: true, force: true });
     }
+  }
+
+  // 日・週のまとめ（src/digest.js の buildDigest の結果）を GIF・スライドにする
+  digestDir(period, scope) {
+    return path.join(this.dir, 'digest', `${period === 'week' ? 'week' : 'day'}-${scope === 'all' ? 'all' : 'repo'}`);
+  }
+
+  async generateDigest(d, opts = {}) {
+    if (this.busy.has('digest')) throw new Error(tr('振り返りを作っているところです'));
+    this.busy.add('digest');
+    try {
+      const frames = buildDigestFrames(d, { hideCost: !!opts.hideCost });
+      const out = this.digestDir(d.period, d.scope);
+      await this.write(out, frames, digestTitle(d));
+      return { ...this.resultAt(out), title: digestTitle(d) };
+    } finally {
+      this.busy.delete('digest');
+    }
+  }
+
+  digestResult(period, scope) {
+    return this.resultAt(this.digestDir(period, scope));
   }
 
   // 作ったもの（なければ null）。GIF は画面に見せるため data URL にする
   result(id) {
-    const out = this.outDir(id);
+    return this.resultAt(this.outDir(id));
+  }
+
+  resultAt(out) {
     const gif = path.join(out, 'recap.gif');
     if (!fs.existsSync(gif)) return null;
     const slidesDir = path.join(out, 'slides');
@@ -615,4 +700,4 @@ function fileName(title, ext) {
   return `${base}-recap.${ext}`;
 }
 
-module.exports = { Recap, buildFrames, slideHtml, deckHtml, encodeGif, quantize, lzw, diffFiles, toolCounts, promptExcerpt, durationText, fileName, SLIDE_W, SLIDE_H, GIF_W, GIF_H };
+module.exports = { Recap, buildFrames, buildDigestFrames, slideHtml, deckHtml, encodeGif, quantize, lzw, diffFiles, toolCounts, promptExcerpt, durationText, fileName, SLIDE_W, SLIDE_H, GIF_W, GIF_H };
