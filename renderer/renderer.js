@@ -5688,6 +5688,8 @@ function renderSettingsView() {
       <div class="field">${tr('<span>新しいタスクで最初から選んでおくスキル</span>')}<div id="sSkill" class="skill-slot"></div>
         <small>${tr('「＋ 新しいタスク」（自然言語・Issue のどちらでも）を開いたときに、このスキルが選ばれた状態になります（その場で外したり変えたりできます）。')}</small></div>
       <label class="check"><input type="checkbox" id="sCiAutoFix" ${s.ciAutoFix !== false ? 'checked' : ''} /> ${I18n.forHost(tr('PR の CI が失敗したら、エージェントに直してもらって push する（続けて 3 回まで）'), s.codeHost)}</label>
+      <div class="field flaky-field"><span>${tr('不安定なテスト')}</span><div id="sFlaky" class="flaky-panel"><small class="muted">${tr('読み込んでいます…')}</small></div>
+        <small class="muted">${I18n.forHost(tr('CI の自動修正で落ちたチェックを記録し、このタスクと関係なく落ちたり通ったりするもの（同じコミットで落ちたあとに通った、または 2 つ以上のタスクで落ちてコードを変えずに通った。直近 30 日）を「不安定」とします。不安定なテストだけが落ちたときは、エージェントに直させる前に 1 回だけ自動でやり直します（PR の CI を自動で直す設定のときだけ）。'), s.codeHost)}</small></div>
       <label class="check"><input type="checkbox" id="sReviewAutoFix" ${s.reviewAutoFix === true ? 'checked' : ''} /> ${I18n.forHost(tr('PR にレビューコメントが付いたら、エージェントに直してもらって push し、コメントに返信して解決する（続けて 3 回まで）'), s.codeHost)}</label>
       <small class="muted s-note">${I18n.forHost(tr('切っていても、カードの「直してもらう」から頼めます。取り込むのは、解決していない行コメント・レビューの本文・会話欄のコメント（bot のものも含む）です。'), s.codeHost)}</small>
       <label class="check"><input type="checkbox" id="sSpecCheck" ${s.specCheck !== false ? 'checked' : ''} /> ${tr('新しいタスクの内容が詰まっていなければ、開発を始める前にエージェントと対話して仕様を詰める')}</label>
@@ -6263,6 +6265,7 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
   $('sIssueSync').onchange = drawIssueProvider;
   drawIssueProvider();
   drawShared();
+  drawFlaky();
   $('sSharedSave').onclick = async () => {
     const st = await run(() => api.saveShared());
     if (!st) return;
@@ -6502,6 +6505,34 @@ function decorateSharedFields(st) {
     else if (field.classList.contains('check')) field.append(mark);
     else field.prepend(mark);
   }
+}
+
+// 設定の「不安定なテスト」の欄を描く（list を省くと読み直す）
+async function drawFlaky(list) {
+  const box = $('sFlaky');
+  if (!box) return;
+  if (!list) {
+    try {
+      list = await api.flakyChecks();
+    } catch (err) {
+      // 古い版のホストには無い
+      box.innerHTML = `<small class="muted">${esc(err.message || String(err))}</small>`;
+      return;
+    }
+    if (!$('sFlaky')) return;
+  }
+  if (!list.length) {
+    box.innerHTML = `<small class="muted">${tr('不安定なテストは見つかっていません')}</small>`;
+    return;
+  }
+  const why = (x) => [x.sameCommit ? tr('同じコミットで落ちたあとに通った') : '', x.acrossTasks ? tr('{n} 個のタスクで落ちた', { n: x.tasks }) : ''].filter(Boolean).join(' / ');
+  box.innerHTML = `<ul class="flaky-list">${list
+    .map((x) => `<li><span class="flaky-name"><code>${esc(x.name)}</code> <small class="muted">${esc(why(x))}</small></span><button class="btn small ghost" type="button" data-flaky-dismiss="${esc(x.name)}" title="${tr('今までの記録を数えずに、一覧から外します（また落ちたり通ったりしたら、もう一度出します）')}">${tr('一覧から外す')}</button></li>`)
+    .join('')}</ul>`;
+  box.querySelectorAll('[data-flaky-dismiss]').forEach((b) => (b.onclick = async () => {
+    const next = await run(() => api.dismissFlakyCheck(b.dataset.flakyDismiss));
+    if (next) drawFlaky(next);
+  }));
 }
 
 // 設定の「チームで共有」の欄を描く（st を省くと読み直す）

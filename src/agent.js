@@ -185,19 +185,22 @@ const AFTER_DONE_NOTE = [
 // 完了したタスクで最初に話すときの指示。worktree はもうないので新しい会話で始め、元のタスクの中身を渡す
 // CI の失敗を続けて自動で直す回数の上限（通ったら数え直す）
 const CI_FIX_MAX_ATTEMPTS = 3;
+// 不安定なテストをやり直したあと、CI が動き出す（実行中になる）のをこれだけ待つ。過ぎたら、前の失敗のままとして扱う
+const FLAKY_RETRY_WAIT_MS = 10 * 60 * 1000;
 // レビューコメントを続けて自動で直す回数の上限（「直してもらう」で頼むと数え直す）。bot が push のたびにコメントするときに、繰り返し続けないように
 const REVIEW_FIX_MAX_ATTEMPTS = 3;
 // 最後のコメントからこれだけ待ってから自動で直す（続けて付くコメントをまとめて渡すため）
 const REVIEW_SETTLE_MS = 90000;
 
-function buildCiFixPrompt(c, ch) {
+function buildCiFixPrompt(c, ch, flaky) {
   const gitlab = IssueRef.reviewHostOf(c.prUrl) === 'gitlab';
   return [
     `この ${prNoun(c.prUrl)}（${c.prUrl}）の CI が失敗しました（コミット ${String(ch.sha).slice(0, 7)}）。`,
     '',
     '失敗したチェック:',
-    ...ch.failed.map((x) => `- ${x.name}${x.url ? `: ${x.url}` : ''}`),
+    ...ch.failed.map((x) => `- ${x.name}${x.url ? `: ${x.url}` : ''}${(flaky || []).includes(x.name) ? '（不安定なテスト: このタスクと関係なく落ちたり通ったりしています）' : ''}`),
     '',
+    ...((flaky || []).length ? ['「不安定なテスト」と書いたチェックは、このタスクの変更と関係なく落ちることがあります。ほかのチェックの失敗を先に直してください。不安定なテストそのものは、原因がこのタスクの変更にあると分かったときだけ直してください。', ''] : []),
     gitlab
       ? '原因を確かめてから直してください。GitLab CI のジョブのログは、上の URL のページにあります。読めないときは、.gitlab-ci.yml のジョブと同じコマンドを手元で動かして確かめてください。'
       : '原因をログで確かめてから直してください。GitHub Actions のチェックは `gh run view <run id> --log-failed` でログを読めます（run id は URL の /runs/ のあとの数字です）。',
@@ -3305,6 +3308,7 @@ class AgentManager extends EventEmitter {
       c.prMergeable = null;
       c.prChecks = null;
       c.ciFix = null;
+      c.flakyRetry = null;
       c.prReview = null;
       c.prReviewError = null;
       c.reviewFix = null;
@@ -5449,6 +5453,13 @@ class AgentManager extends EventEmitter {
     return ghCli.pullRequestState({ url: c.prUrl, cwd: c.worktreePath || c.repoPath, gh: this.opts.ghPath });
   }
 
+  // 落ちたチェックをやり直す（不安定なテスト）。テストで差し替えられるようにメソッドにしておく
+  rerunChecks(c, checks) {
+    const host = IssueRef.reviewHostOf(c.prUrl);
+    if (host) return this.trackers.call(host, 'retryChecks', { repoPath: c.repoPath }, { url: c.prUrl, checks });
+    return ghCli.rerunChecks({ checks, cwd: c.worktreePath || c.repoPath, gh: this.opts.ghPath });
+  }
+
   // origin を gh の代わりに扱うコードのホスト（gitlab）。GitHub なら ''
   async codeHostOf(repoPath) {
     const url = await git.git(repoPath, ['remote', 'get-url', 'origin']).catch(() => '');
@@ -5619,6 +5630,13 @@ class AgentManager extends EventEmitter {
     const now = pr.state === 'OPEN' ? pr.checks || null : null;
     if (JSON.stringify(c.prChecks || null) === JSON.stringify(now)) return false;
     c.prChecks = now;
+    this.recordCiResults(c, now);
+    const fr = c.flakyRetry;
+    if (fr && now && now.sha === fr.sha && (now.pending > 0 || now.state === 'PENDING')) fr.seen = true;
+    if (fr && now && now.state === 'SUCCESS') {
+      if (now.sha === fr.sha) this.log(c, 'system', tr('やり直したら CI が通りました（不安定なテスト: {names}）', { names: fr.names.join(', ') }));
+      c.flakyRetry = null;
+    }
     if (now && now.state === 'SUCCESS' && c.ciFix) {
       if (c.ciFix.attempts > 0) {
         this.log(c, 'system', tr('CI が通りました: {url}', { url: c.prUrl }));
@@ -5634,9 +5652,19 @@ class AgentManager extends EventEmitter {
     const ch = c.prChecks;
     if (!ch || ch.state !== 'FAILURE' || ch.pending > 0 || !ch.sha) return;
     if (c.ciFix && c.ciFix.sha === ch.sha) return;
+    const fr = c.flakyRetry && c.flakyRetry.sha === ch.sha ? c.flakyRetry : null;
+    // やり直しを頼んだが、まだ CI が動き出していない（前の失敗が見えている）
+    if (fr && !fr.seen && !fr.error && Date.now() - fr.at < FLAKY_RETRY_WAIT_MS) return;
+    const flaky = this.flakyOf(c, ch);
+    // 落ちたのが不安定なテストだけなら、エージェントに直させる前に、そのコミットで1回だけやり直す
+    if (!fr && flaky.length && flaky.length === ch.failed.length && this.store.repoSettings(c.repoPath).ciAutoFix !== false) {
+      if (await this.retryFlakyChecks(c, ch, flaky)) return;
+    }
     const blocked = await this.ciAutoFixBlock(c, ch);
     if (!this.store.card(c.id) || c.prChecks !== ch || (c.ciFix && c.ciFix.sha === ch.sha)) return;
     const names = ch.failed.map((x) => x.name).join(', ');
+    if (fr && !fr.error) this.log(c, 'error', tr('やり直しても CI が落ちました（{names}）', { names }));
+    if (flaky.length) this.log(c, 'system', tr('落ちたうち、{names} は不安定なテストです（このタスクと関係なく落ちたり通ったりしています）', { names: flaky.join(', ') }));
     c.ciFix = { sha: ch.sha, attempts: c.ciFix?.attempts || 0, running: false };
     if (!blocked) {
       this.log(c, 'error', tr('CI が失敗したので、自動で直します（{n}/{max} 回目）: {names}', { n: c.ciFix.attempts + 1, max: CI_FIX_MAX_ATTEMPTS, names }));
@@ -5646,8 +5674,72 @@ class AgentManager extends EventEmitter {
     this.log(c, 'error', blocked === 'limit'
       ? tr('CI の自動修正を {max} 回試しましたが、まだ失敗しています（{names}）: {url}', { max: CI_FIX_MAX_ATTEMPTS, names, url: c.prUrl })
       : tr('CI が失敗しました（{names}）: {url}', { names, url: c.prUrl }));
-    this.notify(c, 'failed', tr('CI が失敗しました: {title}', { title: c.title }), names);
+    this.notify(c, 'failed', tr('CI が失敗しました: {title}', { title: c.title }), flaky.length ? tr('{names}（不安定なテスト: {flaky}）', { names, flaky: flaky.join(', ') }) : names);
     this.changed(c);
+  }
+
+  // 落ちたチェックのうち、不安定なものの名前
+  flakyOf(c, ch) {
+    return (ch?.failed || []).map((x) => x.name).filter((n) => this.store.isFlakyCheck(c.repoPath, n));
+  }
+
+  /**
+   * CI の結果を、不安定なテストを見分けるために記録する（チェックがすべて終わったときだけ）。
+   * 通ったほうは、このタスクで前に落ちたことのあるチェックだけを記録する（見分けるのに使うのはそれだけなので）
+   */
+  recordCiResults(c, ch) {
+    if (!ch || !ch.sha || ch.pending > 0 || !['FAILURE', 'SUCCESS'].includes(ch.state) || !c.repoPath) return;
+    const failed = ch.failed.map((x) => x.name);
+    const before = this.store.checksFailedBefore(c.repoPath, c.id);
+    // 通ったチェックの名前が分からない（GitLab）・すべて通ったときは、前に落ちて今は落ちていないものを通ったとみなす
+    const ok = Array.isArray(ch.ok) && ch.state !== 'SUCCESS' ? before.filter((n) => ch.ok.includes(n)) : before.filter((n) => !failed.includes(n));
+    const at = Date.now();
+    for (const name of ok) this.store.recordCheck({ repo: c.repoPath, name, card: c.id, sha: ch.sha, ok: true, at, workAt: c.startedAt || 0, src: 'ci' });
+    for (const name of failed) this.store.recordCheck({ repo: c.repoPath, name, card: c.id, sha: ch.sha, ok: false, at, src: 'ci' });
+  }
+
+  /**
+   * マージキューなど、PR の CI 以外で動かしたテストの結果を記録する（不安定なテストを見分けるため）
+   * @param {object} c カード
+   * @param {{ name: string, ok: boolean, sha?: string, src?: 'queue'|'ci' }} r
+   * @returns {{ flaky: boolean }} 記録したあと、そのテストが不安定か
+   */
+  recordTestResult(c, { name, ok, sha, src = 'queue' }) {
+    if (c && c.repoPath && name) this.store.recordCheck({ repo: c.repoPath, name, card: c.id, sha: sha || '', ok: !!ok, at: Date.now(), workAt: c.startedAt || 0, src });
+    return { flaky: !!(c && c.repoPath && name && this.store.isFlakyCheck(c.repoPath, name)) };
+  }
+
+  /**
+   * マージキューなどで、落ちたテストが不安定なら、エージェントに直させる前に1回だけやり直す。
+   * runTest は ok（通ったか）を返す。落ちた結果も、やり直した結果も記録する
+   * @param {object} c カード
+   * @param {{ name: string, sha?: string, src?: string, runTest: () => Promise<boolean> }} p
+   * @returns {Promise<{ ok: boolean, retried: boolean, flaky: boolean }>}
+   */
+  async runTestWithFlakyRetry(c, { name, sha, src = 'queue', runTest }) {
+    let ok = !!(await runTest());
+    const first = this.recordTestResult(c, { name, ok, sha, src });
+    if (ok || !first.flaky) return { ok, retried: false, flaky: first.flaky };
+    this.log(c, 'system', tr('不安定なテスト（{names}）が落ちたので、エージェントに直させる前に、1回だけ自動でやり直します', { names: name }));
+    ok = !!(await runTest());
+    this.recordTestResult(c, { name, ok, sha, src });
+    this.log(c, ok ? 'system' : 'error', ok ? tr('やり直したら通りました（不安定なテスト: {names}）', { names: name }) : tr('やり直しても落ちました（{names}）', { names: name }));
+    return { ok, retried: true, flaky: true };
+  }
+
+  // 不安定なテストだけが落ちたときに、CI でやり直す。頼めたら true
+  async retryFlakyChecks(c, ch, flaky) {
+    c.flakyRetry = { sha: ch.sha, at: Date.now(), seen: false, names: flaky };
+    this.log(c, 'system', tr('不安定なテスト（{names}）が落ちたので、エージェントに直させる前に、1回だけ自動でやり直します', { names: flaky.join(', ') }));
+    this.changed(c);
+    try {
+      await this.rerunChecks(c, ch.failed);
+    } catch (err) {
+      if (c.flakyRetry) c.flakyRetry.error = err.message;
+      this.log(c, 'error', tr('CI をやり直せませんでした: {msg}', { msg: err.message }));
+      return false;
+    }
+    return true;
   }
 
   // 自動で直してはいけないときは、その理由（'limit' / 'off' / 'busy'）を返す
@@ -5673,7 +5765,7 @@ class AgentManager extends EventEmitter {
   startCiFix(c) {
     const ch = c.prChecks;
     c.ciFix = { sha: ch.sha, attempts: (c.ciFix?.attempts || 0) + 1, running: true };
-    const prompt = buildCiFixPrompt(c, ch);
+    const prompt = buildCiFixPrompt(c, ch, this.flakyOf(c, ch));
     this.log(c, 'user', prompt);
     this.enqueue(c, prompt);
   }

@@ -408,6 +408,22 @@ test('MR の状態: パイプラインを gh と同じ形にする', async (t) =
   assert.deepStrictEqual((await checks()).failed, [{ name: 'パイプライン', url: 'p8' }]);
 });
 
+test('不安定なテストのやり直し: ジョブとパイプラインを API でやり直す。別のサーバーの URL は使わない', async (t) => {
+  const s = setup();
+  const calls = mockFetch(t, {
+    [`POST /api/v4/${P}/jobs/41/retry`]: { id: 42 },
+    [`POST /api/v4/${P}/pipelines/8/retry`]: { id: 8 },
+  });
+  const checks = [
+    { name: 'test', url: `${BASE}/grp/sub/proj/-/jobs/41` },
+    { name: 'パイプライン', url: `${BASE}/grp/sub/proj/-/pipelines/8` },
+    { name: 'other', url: 'https://evil.example.com/grp/sub/proj/-/jobs/1' },
+  ];
+  assert.deepStrictEqual(await call(s, 'retryChecks', { url: MR, checks }), { rerun: 2, skipped: ['other'] });
+  assert.deepStrictEqual(calls.map((c) => `${c.method} ${c.url.pathname}`), [`POST /api/v4/${P}/jobs/41/retry`, `POST /api/v4/${P}/pipelines/8/retry`]);
+  await assert.rejects(call(s, 'retryChecks', { url: MR, checks: [checks[2]] }), /やり直せるジョブがありません/);
+});
+
 test('MR のレビューコメント: ディスカッションを読み、返信して解決し、まとめてノートを書く', async (t) => {
   const s = setup();
   const D = `/api/v4/${P}/merge_requests/5/discussions`;

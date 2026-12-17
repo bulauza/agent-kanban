@@ -191,7 +191,7 @@ function checkBucket(item) {
  * gh の statusCheckRollup を、カードに載せる形にまとめる
  * @param {Array<object>|null|undefined} rollup
  * @param {string|null} [sha] 結果を取ったコミット
- * @returns {{ state: 'NONE'|'PENDING'|'SUCCESS'|'FAILURE'|'ATTENTION', sha: string|null, total: number, passed: number, pending: number, failed: Array<{ name: string, url: string|null }> }|null}
+ * @returns {{ state: 'NONE'|'PENDING'|'SUCCESS'|'FAILURE'|'ATTENTION', sha: string|null, total: number, passed: number, pending: number, failed: Array<{ name: string, url: string|null }>, ok: string[] }|null}
  */
 function summarizeChecks(rollup, sha = null) {
   if (!Array.isArray(rollup)) return null;
@@ -203,10 +203,12 @@ function summarizeChecks(rollup, sha = null) {
     const prev = latest.get(name);
     if (!prev || String(item.startedAt || '') >= String(prev.item.startedAt || '')) latest.set(name, { name, item });
   }
-  const out = { state: 'NONE', sha: sha || null, total: latest.size, passed: 0, pending: 0, failed: [] };
+  const out = { state: 'NONE', sha: sha || null, total: latest.size, passed: 0, pending: 0, failed: [], ok: [] };
   let attention = 0;
   for (const { name, item } of latest.values()) {
     const bucket = checkBucket(item);
+    // 通ったチェックの名前（不安定なテストを見分けるのに使う。スキップしたものは入れない）
+    if (bucket === 'passed' && String(item.conclusion || item.state || '').toUpperCase() === 'SUCCESS') out.ok.push(name);
     if (bucket === 'failed') out.failed.push({ name, url: item.detailsUrl || item.targetUrl || null });
     else if (bucket === 'attention') attention++;
     else out[bucket]++;
@@ -334,9 +336,45 @@ async function replyPullRequestComments({ url, cwd, gh: ghPath, threads = [], co
   return out;
 }
 
+// チェックの URL から、GitHub Actions のワークフローの実行（run）を読む
+// https://github.com/o/r/actions/runs/123/job/456 → { host: 'github.com', repo: 'o/r', run: '123' }
+function parseRunUrl(url) {
+  const m = String(url || '').match(/^https?:\/\/([^/]+)\/([^/]+)\/([^/]+)\/actions\/runs\/(\d+)/);
+  return m ? { host: m[1].toLowerCase(), repo: `${m[2]}/${m[3]}`, run: m[4] } : null;
+}
+
+/**
+ * 落ちたチェックをやり直す（GitHub Actions の実行ごとに、失敗したジョブだけ gh run rerun --failed）
+ * Actions 以外のチェック（外のサービスの status）はやり直せないので数えない
+ * @param {{ checks: Array<{ name: string, url: string|null }>, cwd?: string, gh?: string }} p
+ * @returns {Promise<{ rerun: number, skipped: string[] }>} rerun: やり直した実行の数 / skipped: やり直せなかったチェックの名前
+ */
+async function rerunChecks({ checks, cwd, gh: ghPath }) {
+  const gh = ghPath || resolveCommand('gh');
+  if (!gh) throw new Error(tr('CI をやり直すには GitHub CLI（gh）が必要です'));
+  const runs = new Map();
+  const skipped = [];
+  for (const ch of checks || []) {
+    const r = parseRunUrl(ch.url);
+    if (r) runs.set(`${r.host}/${r.repo}#${r.run}`, r);
+    else skipped.push(ch.name);
+  }
+  if (!runs.size) throw new Error(tr('やり直せるチェックがありません（GitHub Actions のものだけやり直せます）'));
+  let rerun = 0;
+  const errors = [];
+  for (const r of runs.values()) {
+    const repo = r.host === 'github.com' ? r.repo : `${r.host}/${r.repo}`;
+    const res = await run(gh, ['run', 'rerun', r.run, '--failed', '--repo', repo], { cwd, timeout: 30000 });
+    if (res.code === 0) rerun++;
+    else errors.push((res.stderr || res.stdout).trim());
+  }
+  if (!rerun) throw new Error(tr('CI をやり直せませんでした: {msg}', { msg: errors.join('; ') }));
+  return { rerun, skipped };
+}
+
 function cancel() {
   const c = stream.current;
   if (c && c.exitCode === null) c.kill();
 }
 
-module.exports = { status, install, login, addProjectScope, cancel, createPullRequest, pullRequestState, pullRequestComments, replyPullRequestComments, summarizeChecks, DOWNLOAD_URL, DEVICE_URL };
+module.exports = { status, install, login, addProjectScope, cancel, createPullRequest, pullRequestState, pullRequestComments, replyPullRequestComments, rerunChecks, parseRunUrl, summarizeChecks, DOWNLOAD_URL, DEVICE_URL };

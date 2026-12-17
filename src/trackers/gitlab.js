@@ -414,6 +414,35 @@ module.exports = {
     };
   },
 
+  /**
+   * 落ちたジョブをやり直す（不安定なテストを、エージェントに直させる前に1回だけやり直すため）。形は gh.rerunChecks と同じ
+   * ジョブの URL（/-/jobs/1）はそのジョブを、パイプラインの URL（/-/pipelines/1）は失敗したジョブをまとめてやり直す
+   */
+  async retryChecks(ctx, { url, checks }) {
+    const mr = parseMergeRequestUrl(url, ctx.config.baseUrl);
+    if (!mr) throw new Error(tr('この MR は、設定の「連携」の接続先のものではありません: {url}', { url }));
+    const root = `projects/${projectId(mr.project)}`;
+    let rerun = 0;
+    const skipped = [];
+    const errors = [];
+    for (const ch of checks || []) {
+      const p = String(webPath(ch.url, ctx.config.baseUrl) || '');
+      const m = p.match(/\/-\/(jobs|pipelines)\/(\d+)$/);
+      if (!m) {
+        skipped.push(ch.name);
+        continue;
+      }
+      try {
+        await api(ctx, `${root}/${m[1]}/${m[2]}/retry`, { method: 'POST' });
+        rerun++;
+      } catch (err) {
+        errors.push(err.message);
+      }
+    }
+    if (!rerun) throw new Error(errors.length ? tr('CI をやり直せませんでした: {msg}', { msg: errors.join('; ') }) : tr('やり直せるジョブがありません'));
+    return { rerun, skipped };
+  },
+
   /** MR のレビューコメント（解決していないディスカッション・ノート）。形は gh.pullRequestComments と同じ */
   async mergeRequestComments(ctx, { url }) {
     const root = mrRoot(ctx, url);
