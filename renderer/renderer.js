@@ -4539,7 +4539,7 @@ function newTask(opts = {}) {
      : from ? `<p class="muted small">${tr('会話「{title}」の続きとして、タスクを始めます（会話の内容をエージェントが引き継ぎます。会話そのものはそのまま残ります）。', { title: esc(from.title) })}</p>` : ''}
      <label class="field"><span>${tr('タイトル（省略すると指示の1行目）')}</span><input id="nTitle" placeholder="${esc(tr('例: ログイン画面にパスワード表示ボタンを追加'))}" /></label>
      ${agentFieldHtml('n', from && from.persona && findCustomAgent(from.persona.id) && !from.relay ? CUSTOM_PREFIX + from.persona.id : from && enabledAgents().includes(agentOf(from)) ? agentOf(from) : undefined)}
-     <div class="field"><span>${tr('エージェントへの指示')}</span><div id="nSkill" class="skill-slot"></div><textarea id="nPrompt" rows="10" placeholder="${esc(tr('やってほしいことを具体的に書いてください。テストの実行方法なども書いておくと確実です。画像やファイルは貼り付け・ドラッグ＆ドロップでも添付できます。'))}"></textarea><div id="nAttach" class="attach-bar"></div><div id="nLint" class="prompt-lint hidden" aria-live="polite"></div></div>
+     <div class="field"><span>${tr('エージェントへの指示')}</span><div id="nSkill" class="skill-slot"></div><textarea id="nPrompt" rows="10" placeholder="${esc(tr('やってほしいことを具体的に書いてください。テストの実行方法なども書いておくと確実です。画像やファイルは貼り付け・ドラッグ＆ドロップでも添付できます。'))}"></textarea><div id="nAttach" class="attach-bar"></div><div id="nVoice" class="voice-slot"></div><div id="nLint" class="prompt-lint hidden" aria-live="polite"></div></div>
      <details class="more-opts" id="nMore">
        <summary>${icon('settings')}<span>${tr('詳しい設定')}</span><small class="muted">${tr('モデル・引き継ぐ会話・スプリント・ソースを変えないタスク')}</small></summary>
        ${modelFieldHtml('n', from && enabledAgents().includes(agentOf(from)) ? from.model || '' : '')}
@@ -4574,6 +4574,7 @@ function newTask(opts = {}) {
       $('nAgent').addEventListener('change', drawSkill);
       const att = attachField({ box: $('nAttach'), input: $('nPrompt'), drop: $('nPrompt').closest('.field'), initial: opts.attachments });
       bindPromptLint({ box: $('nLint'), input: $('nPrompt'), titleInput: $('nTitle'), exclude: from ? from.id : null });
+      bindVoiceInput({ slot: $('nVoice'), input: $('nPrompt') });
       const submit = async () => {
         const files = att.list();
         const id = await runBusy(tr('タスクを作成しています…'), () => api.createCard({ title: $('nTitle').value, prompt: $('nPrompt').value, autoStart: $('nStart').checked, session: readSessionField('n'), skill: skillsOnFor(skillAgentOf($('nAgent').value)) ? skill : null, agent: $('nAgent').value, model: readModelField('n', $('nAgent').value), fromChat: from ? from.id : undefined, attachments: files.length ? files : undefined, readOnly: $('nReadOnly').checked || undefined, cycleIds: CycleView.readField('n') }));
@@ -4644,6 +4645,126 @@ function bindPromptLint({ box, input, titleInput, exclude }) {
     draw();
   });
 }
+
+// 音声で指示する（PC）: マイクのボタンで録音し、この PC の Whisper で文字にして（main の voice:transcribe）、
+// 手元で整えて（renderer/voice-text.js）指示の欄の最後に足す。足したら input を起こすので、指示の点検がそのまま動く。
+// Whisper が見つからないときはマイクのボタンを出さず、OS の音声入力の使い方を案内する
+const VOICE_MAX_MS = 5 * 60 * 1000; // 録音はこの長さで自動で止める
+function voiceUnavailableText(st) {
+  const os = st && st.platform === 'darwin' ? tr('Mac は fn キー（地球儀キー）を2回押すと、OS の音声入力で指示の欄に話せます。') : st && st.platform === 'win32' ? tr('Windows は Win + H キーで、OS の音声入力で指示の欄に話せます。') : tr('OS の音声入力が使えるときは、それで指示の欄に話せます。');
+  const why =
+    st && st.reason === 'model'
+      ? tr('whisper.cpp は見つかりましたが、モデル（ggml-*.bin）が見つかりません。設定の「全般」の「音声入力」でモデルの場所を入れてください。')
+      : st && st.reason === 'ffmpeg'
+        ? tr('Whisper は見つかりましたが、録音を変換する ffmpeg が見つかりません。ffmpeg を入れてください。')
+        : tr('この PC で声を文字にするには、Whisper（whisper.cpp の whisper-cli か、Python の whisper）と ffmpeg を入れてください。入れると、ここにマイクのボタンが出ます。');
+  return `${os} ${why}`;
+}
+function bindVoiceInput({ slot, input }) {
+  if (!slot || !input || !api.voiceStatus || typeof VoiceText === 'undefined') return;
+  api
+    .voiceStatus()
+    .then((st) => {
+      if (!slot.isConnected) return;
+      if (!st || !st.available || !navigator.mediaDevices || typeof MediaRecorder === 'undefined') {
+        slot.innerHTML = `<button type="button" class="voice-btn ghost" data-voice-help title="${esc(tr('音声で入力するには'))}">${icon('mic')}<span>${tr('音声で入力するには')}</span></button><div class="voice-help muted small hidden">${esc(voiceUnavailableText(st))}</div>`;
+        slot.querySelector('[data-voice-help]').onclick = () => slot.querySelector('.voice-help').classList.toggle('hidden');
+        return;
+      }
+      drawVoiceRecorder(slot, input);
+    })
+    .catch(() => {});
+}
+function drawVoiceRecorder(slot, input) {
+  slot.innerHTML = `<button type="button" class="voice-btn" data-voice title="${esc(tr('話した内容を、この PC の Whisper で文字にして指示に足します'))}">${icon('mic')}<span class="voice-label">${tr('音声で入力')}</span></button><span class="voice-status muted small" aria-live="polite"></span>`;
+  const btn = slot.querySelector('[data-voice]');
+  const label = slot.querySelector('.voice-label');
+  const status = slot.querySelector('.voice-status');
+  let rec = null;
+  let stream = null;
+  let chunks = [];
+  let timer = null;
+  let tick = null;
+  let busy = false;
+  const setState = (mode, text = '') => {
+    btn.classList.toggle('recording', mode === 'rec');
+    btn.disabled = mode === 'busy';
+    label.textContent = mode === 'rec' ? tr('止めて文字にする') : tr('音声で入力');
+    status.textContent = text;
+  };
+  const stopTracks = () => {
+    clearTimeout(timer);
+    clearInterval(tick);
+    if (stream) for (const t of stream.getTracks()) t.stop();
+    stream = null;
+  };
+  const finish = async (mime) => {
+    stopTracks();
+    const blob = new Blob(chunks, { type: mime || 'audio/webm' });
+    chunks = [];
+    rec = null;
+    if (!blob.size || !slot.isConnected) return setState('idle');
+    busy = true;
+    setState('busy', tr('文字にしています…'));
+    try {
+      const text = await api.transcribe(await blob.arrayBuffer());
+      if (!slot.isConnected) return;
+      const next = VoiceText.append(input.value, text);
+      if (next === input.value) {
+        setState('idle', tr('声が聞き取れませんでした'));
+        return;
+      }
+      input.value = next;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+      input.scrollTop = input.scrollHeight;
+      setState('idle', tr('指示に足しました。見直してから作成してください'));
+    } catch (err) {
+      if (slot.isConnected) setState('idle', tr('文字にできませんでした: {message}', { message: (err && err.message) || String(err) }));
+    } finally {
+      busy = false;
+    }
+  };
+  const start = async () => {
+    try {
+      if (api.askMic && (await api.askMic()) === false) {
+        setState('idle', tr('マイクが許可されていません。OS の設定でこのアプリにマイクを許可してください'));
+        return;
+      }
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      stopTracks();
+      setState('idle', tr('マイクが使えません。OS の設定でこのアプリにマイクを許可してください'));
+      return;
+    }
+    if (!slot.isConnected) return stopTracks();
+    chunks = [];
+    rec = new MediaRecorder(stream);
+    rec.ondataavailable = (e) => e.data && e.data.size && chunks.push(e.data);
+    rec.onstop = () => finish(rec && rec.mimeType);
+    rec.start();
+    const t0 = Date.now();
+    setState('rec', tr('録音しています… もう一度押すと止めます'));
+    tick = setInterval(() => {
+      if (!slot.isConnected) {
+        if (rec && rec.state !== 'inactive') rec.stop();
+        return;
+      }
+      status.textContent = `${tr('録音しています… もう一度押すと止めます')} ${fmtVoiceTime(Date.now() - t0)}`;
+    }, 500);
+    timer = setTimeout(() => rec && rec.state !== 'inactive' && rec.stop(), VOICE_MAX_MS);
+  };
+  btn.onclick = () => {
+    if (busy) return;
+    if (rec && rec.state !== 'inactive') rec.stop();
+    else start();
+  };
+}
+const fmtVoiceTime = (ms) => {
+  const s = Math.floor(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
 
 // カードのコードのホスト。MR を作ったあとは URL で、作る前はプロジェクトの設定で決める
 const reviewHostOfCard = (c) => (c && c.prUrl ? IssueRef.reviewHostOf(c.prUrl) : state.board.settings.codeHost) || '';
@@ -5925,6 +6046,15 @@ function renderSettingsView() {
         <select id="sProgressScene">${PROGRESS_SCENES.map(([v, l]) => `<option value="${v}" ${AgentSprite.cleanScene(s.progressScene) === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
         <small>${tr('ボードのカードと「進捗」タブで、エージェントが動くアニメーションです。「ランダム」にすると、タスクごとにどれかを選びます（同じタスクはいつも同じ）。')}</small></label>
       <label class="check"><input type="checkbox" id="sPromptLint" ${s.promptLint !== false ? 'checked' : ''} /> ${tr('新しいタスクの指示を書いているあいだに、足りない点（完了の条件・対象のファイルなど）を指摘し、似た過去のタスクから書き足す案を出す')}</label>
+      <div class="field voice-settings" id="sVoiceBox">
+        <span>${tr('音声入力（この PC の Whisper）')}</span>
+        <small class="muted" id="sVoiceState"></small>
+        <div class="row">
+          <label class="field"><span>${tr('Whisper のコマンド（空なら whisper-cli・whisper-cpp・whisper を探す）')}</span><input id="sWhisperPath" class="mono" spellcheck="false" placeholder="whisper-cli" /></label>
+          <label class="field"><span>${tr('モデル（whisper.cpp は ggml-*.bin の場所、Python の whisper はモデルの名前）')}</span><input id="sWhisperModel" class="mono" spellcheck="false" placeholder="~/models/ggml-small.bin" /></label>
+        </div>
+        <small>${tr('「新しいタスク」のマイクのボタンで録音した声を、この PC の Whisper で文字にします。声は PC の外に送りません。録音の変換に ffmpeg も使います。この設定はこのマシンだけのものです。')}</small>
+      </div>
       <label class="check"><input type="checkbox" id="sSuggestSkills" ${s.suggestSkillsOnDone !== false ? 'checked' : ''} /> ${tr('タスクが完了したとき、前に完了したタスクと似た作業が続いていたら、スキルにしないか通知で聞く（右上のベル）')}</label>
       <label class="check"><input type="checkbox" id="sDeleteSessions" ${s.deleteSessionsOnMerge !== false ? 'checked' : ''} /> ${tr('マージして完了したら、そのタスクの作業に使った Claude Code の会話（セッション）を消す（引き継いだ元の会話は残します）')}</label>`,
     update: `<div id="updPanel" class="gh-panel upd-panel">${updatePanelHtml(state.update)}</div>`,
@@ -6742,6 +6872,11 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
     // 画面の比較のパスワードは、入れたときだけ別に保存する（設定のファイルには入れない）
     const vcPw = $('sVcPassword') ? $('sVcPassword').value : '';
     if (r && vcPw) await run(() => api.visualCompareSetPassword(vcPw));
+    // 音声入力の Whisper はこのマシンの設定なので、変えたときだけ別に保存する（遠隔操作中もホストには送らない）
+    if (r && $('sWhisperPath') && $('sVoiceBox').dataset.loaded && api.setVoiceConfig) {
+      const cfg = { whisperPath: $('sWhisperPath').value.trim(), whisperModel: $('sWhisperModel').value.trim() };
+      if (cfg.whisperPath !== $('sVoiceBox').dataset.path || cfg.whisperModel !== $('sVoiceBox').dataset.model) await run(() => api.setVoiceConfig(cfg));
+    }
     if (r) {
       // 画面に残るので、保存した値（サーバー側で整えた値も含む）で描き直す。ボードの更新を待たずに反映する
       Object.assign(state.board.settings, r);
@@ -6750,9 +6885,29 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
       checkEnv();
     }
   };
+  loadVoiceSettings();
   // 一覧を描いて高さが決まってから戻す
   $('settingsMain').scrollTop = scrollTop;
   settingsNav.sync();
+}
+
+// 設定の「音声入力」に、このマシンの Whisper の設定と、見つかったもの（または足りないもの）を出す
+function loadVoiceSettings() {
+  const box = $('sVoiceBox');
+  if (!box) return;
+  if (!api.voiceStatus) return box.classList.add('hidden');
+  api
+    .voiceStatus()
+    .then((st) => {
+      if (!box.isConnected || !st) return;
+      $('sWhisperPath').value = st.whisperPath || '';
+      $('sWhisperModel').value = st.whisperModel || '';
+      box.dataset.path = st.whisperPath || '';
+      box.dataset.model = st.whisperModel || '';
+      box.dataset.loaded = '1';
+      $('sVoiceState').textContent = st.available ? tr('使えます: {command}（モデル: {model}）', { command: st.command, model: st.model }) : voiceUnavailableText(st);
+    })
+    .catch(() => {});
 }
 
 // 設定の「チームで共有」の欄で見せる、項目の名前（いっしょに扱う Pipeline の3つは1つにまとめる）

@@ -1321,3 +1321,110 @@ select:focus {
 .c-shell-st.bad {
   color: var(--danger);
 }
+
+/* ---------- 指示の点検・音声で指示する（タスクを作る画面） ---------- */
+.field > label > span {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.voice-slot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.voice-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--tap);
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+}
+.voice-btn .ic {
+  width: 18px;
+  height: 18px;
+}
+.voice-btn.recording {
+  border-color: var(--danger);
+  color: var(--danger);
+  animation: voice-pulse 1.2s ease-in-out infinite;
+}
+@keyframes voice-pulse {
+  50% {
+    background: color-mix(in srgb, var(--danger) 12%, transparent);
+  }
+}
+.voice-status {
+  flex: 1;
+  min-width: 0;
+}
+.prompt-lint {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--warn) 7%, transparent);
+  font-size: 13px;
+}
+.prompt-lint .pl-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.prompt-lint .pl-head .ic {
+  width: 16px;
+  height: 16px;
+  color: var(--warn);
+}
+.prompt-lint .pl-close {
+  margin-left: auto;
+  min-width: 32px;
+  min-height: 32px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 18px;
+}
+.prompt-lint .pl-issues {
+  margin: 4px 0 0;
+  padding-left: 20px;
+}
+.prompt-lint .pl-issues li {
+  margin: 3px 0;
+}
+.prompt-lint .pl-sugg {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+.prompt-lint .pl-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+.prompt-lint .pl-kind {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.prompt-lint .pl-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.prompt-lint .pl-line .btn {
+  flex: none;
+}

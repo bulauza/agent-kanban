@@ -618,6 +618,10 @@ class MobileServer extends EventEmitter {
     if (p === '/manifest.webmanifest') return path.join(this.staticRoot, 'manifest.webmanifest');
     if (p === '/i18n.js') return path.join(this.rendererRoot, 'i18n.js');
     if (p === '/board-columns.js') return path.join(this.rendererRoot, 'board-columns.js');
+    // 指示の点検（prompt-lint.js が similar.js を使う）と、話した内容を整える voice-text.js
+    if (p === '/prompt-lint.js') return path.join(this.rendererRoot, 'prompt-lint.js');
+    if (p === '/voice-text.js') return path.join(this.rendererRoot, 'voice-text.js');
+    if (p === '/similar.js') return path.join(this.rendererRoot, '..', 'src', 'similar.js');
     if (p.startsWith('/assets/')) return safeJoin(path.join(this.staticRoot, 'assets'), p.slice('/assets/'.length));
     // ターミナルの画面（xterm.js は node_modules から、決まったファイルだけ返す）
     if (p === '/terminal.html') return path.join(this.staticRoot, 'terminal.html');
