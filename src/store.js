@@ -273,6 +273,8 @@ const DEFAULT_SETTINGS = {
   budgetMinutes: 0, // タスクの時間の目安（分・プロジェクトごと）。タスクが動いた時間の合計がこれを超えたら知らせる。0 なら知らせない。タスクごとに上書きできる
   reviewAutoFix: false, // PR にレビューコメントが付いたら、エージェントに直してもらって push し、返信して解決する
   requireTodos: false, // エージェントに、作業を始めるときに必ず TODO リストを作ってもらう（「あと約○分」の見込みを出しやすくする。プロジェクトごと）
+  adr: true, // タスクがレビュー待ちになったら、エージェントに設計の判断の記録（ADR）の下書きを書いてもらい、承認したものを adrDir に書いてタスクのブランチにコミットする。新しいタスクの最初の指示に ADR の一覧を添える
+  adrDir: 'docs/adr', // ADR の置き場所（リポジトリの中の相対パス）
   learnNotes: true, // タスクが完了・差し戻されたときに、エージェントに「このリポジトリでのはまりどころ」を提案してもらい、承認したものを .worktree-kanban/notes.md に足して次からのタスクに渡す
   specCheck: true, // 新しいタスクの内容が詰まっていなければ、開発を始める前にエージェントと対話して仕様を詰める
   subtaskMerge: 'auto', // サブタスクが終わったら親のブランチへ自動でマージする（'review' ならユーザーが確かめてから）。タスクごとに開始前に変えられる
@@ -369,7 +371,7 @@ const MAX_NOTIFICATIONS = 200;
 
 // ---------- プロジェクト（リポジトリ）ごとの設定 ----------
 // リポジトリに関わる設定だけをプロジェクトごとに持つ。コマンドのパス・モデル・同時に動かす数・自動更新などはアプリ全体で1つ
-const REPO_SETTING_KEYS = ['baseBranch', 'integration', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'issueProvider', 'issueComments', 'codeHost', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'permissionMode', 'allowedTools', 'defaultSkill', 'specCheck', 'learnNotes', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'pushAfterMerge', 'relayFlow', 'relayFlows', 'relayFlowId', 'customAgents', 'competeCustomAgents', 'competes', 'defaultAgent', 'setupScript', 'teardownScript', 'runScript', 'portStart', 'portCount', 'budgetUsd', 'budgetMinutes', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername'];
+const REPO_SETTING_KEYS = ['baseBranch', 'integration', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'issueProvider', 'issueComments', 'codeHost', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'permissionMode', 'allowedTools', 'defaultSkill', 'specCheck', 'learnNotes', 'adr', 'adrDir', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'pushAfterMerge', 'relayFlow', 'relayFlows', 'relayFlowId', 'customAgents', 'competeCustomAgents', 'competes', 'defaultAgent', 'setupScript', 'teardownScript', 'runScript', 'portStart', 'portCount', 'budgetUsd', 'budgetMinutes', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername'];
 const MAX_REPO_SETTINGS = 200;
 
 // 初めて開いたプロジェクトの設定（初期値。取り込み方は PR を作成。GitHub でないリポジトリは開いたときに直接マージにする）
@@ -396,6 +398,8 @@ function pickRepoSettings(src) {
   if (!['merge', 'pr'].includes(out.integration)) out.integration = DEFAULT_SETTINGS.integration;
   if (!['auto', 'review'].includes(out.subtaskMerge)) out.subtaskMerge = 'auto';
   out.sprintBranch = out.sprintBranch === true;
+  out.adr = out.adr !== false;
+  out.adrDir = require('./adr').cleanAdrDir(out.adrDir);
   out.portCount = cleanPortCount(out.portCount);
   out.portStart = cleanPortStart(out.portStart, out.portCount);
   out.visualCompare = out.visualCompare === true;

@@ -1501,3 +1501,9 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 /* 「学んだこと」の提案 */
 .d-learn .ln-item { margin: 6px 0 8px; }
 .d-learn .ln-text { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: inherit; }
+/* 設計の判断の記録（ADR）の下書き（チャットの最後と、マージ・PR の画面） */
+.d-adr .field, .adr-choice .field { margin: 6px 0; }
+.d-adr .adr-title, .d-adr .adr-body, .adr-choice .adr-title, .adr-choice .adr-body { width: 100%; box-sizing: border-box; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: inherit; }
+.d-adr .adr-body, .adr-choice .adr-body { resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+.adr-choice { margin: 10px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.adr-choice .adr-edit summary { cursor: pointer; margin-top: 4px; }
