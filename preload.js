@@ -124,6 +124,7 @@ contextBridge.exposeInMainWorld('api', {
   deleteSessions: (ids) => call('sessions:delete', { ids }),
   logs: (id) => call('card:logs', id),
   diff: (id) => call('card:diff', id),
+  diffTour: (id) => call('card:diffTour', id),
   worktree: (id) => call('card:worktree', id),
   // 古い worktree の片付け: 一覧と大きさ（node_modules を含む）／選んだものをまとめて消す
   worktreeUsage: (opts) => call('worktrees:usage', opts || {}),
@@ -151,6 +152,7 @@ contextBridge.exposeInMainWorld('api', {
   retrySubtaskMerge: (id) => call('conflict:retrySubtask', id),
   resolveSubtaskConflictInChild: (id) => call('conflict:inSubtask', id),
   fixCi: (id) => call('ci:fix', id),
+  fixTests: (id, source, name) => call('tests:fix', { id, source, name }),
   fixReviewComments: (id) => call('review:fix', id),
   answerPermission: (id, reqId, decision, message) => call('card:permission', { id, reqId, decision, message }),
   answerQuestion: (id, reqId, answers) => call('card:answer', { id, reqId, answers }),

@@ -34,6 +34,7 @@ const { SCRIPT_KINDS, SCRIPT_SETTINGS, PORT_START, PORT_END, PORT_COUNT, portsFr
 const { SHARED_REL } = require('./shared-settings');
 const MergeQueue = require('./merge-queue');
 const WorktreeCleanup = require('./worktree-cleanup');
+const TestResults = require('./test-results');
 const I18n = require('../renderer/i18n');
 const BoardColumns = require('../renderer/board-columns');
 const AgentSprite = require('../renderer/agent-sprite');
@@ -41,6 +42,7 @@ const ProgressEta = require('../renderer/progress-eta');
 const Budget = require('../renderer/budget');
 const DiffParse = require('../renderer/diff-parse');
 const DiffRisk = require('../renderer/diff-risk');
+const DiffTour = require('../renderer/diff-tour');
 const APP_VERSION = require('../package.json').version;
 const RPC_PROBE_TIMEOUT_MS = 20000; // 承認のやりとりができるかを確かめるときに、CLI の返事を待つ長さ
 const RPC_RECHECK_MS = 10 * 60 * 1000; // 使えなかった CLI を、もう一度確かめるまでの長さ
@@ -1087,6 +1089,8 @@ class AgentManager extends EventEmitter {
       .map((c) => {
         // checkpoints と、戻すときに一時的に持つ元の指示は渡さない（指示文が入っている）。画面は rewind だけを見る
         const { logs, finalDiff, checkpoints, rewindPrompt, rewindHandoff, ...rest } = c;
+        // 説明ツアーを作っている途中でアプリを閉じたものは、作っていないことにする
+        if (rest.diffTour && rest.diffTour.state === 'running' && !this.touring?.has(c.id)) rest.diffTour = { ...rest.diffTour, state: 'error', error: tr('アプリを閉じたので、途中で止まりました') };
         return { ...rest, rewind: Checkpoints.publicView(c, this.rewindContext(c)) };
       });
   }
@@ -2709,6 +2713,7 @@ class AgentManager extends EventEmitter {
     const list = await this.trackers.parseRefs(provider.id, s.repoPath, numbers);
     const cards = [];
     const errors = [];
+    const similar = [];
     for (const ref of list) {
       const dup = this.store.cards.find((c) => c.repoPath === s.repoPath && IssueRef.sameIssue(c.issue, ref) && c.status !== 'done');
       if (dup) {
@@ -2718,13 +2723,56 @@ class AgentManager extends EventEmitter {
       try {
         const issue = this.trackers.normalizeIssue(provider.id, await this.fetchIssue(s.repoPath, issueArg(ref)));
         if (issue.state && issue.state !== 'open') errors.push(tr('{key} はクローズ済みですが、タスクを作りました', { key: issue.key }));
-        cards.push(...(await this.cardsFromIssue(issue, extra, { session, skill, agent, model })));
+        const made = await this.cardsFromIssue(issue, extra, { session, skill, agent, model });
+        cards.push(...made);
+        const note = this.flagSimilarTasks(made);
+        if (note) similar.push(note);
       } catch (err) {
         errors.push(`${ref.key}: ${err.message}`);
       }
     }
     if (!cards.length) throw new Error(errors.join('\n'));
-    return { cards, errors };
+    return { cards, errors, similar };
+  }
+
+  /**
+   * Issue から作ったタスクと似た、完了済み・作業中のタスクを探す（同じリポジトリだけ。会話のカード・未着手のタスクは除く）
+   * - exclude（一緒に作ったカード）、同じ競争のタスク、c のサブタスクは数えない
+   * @returns {object[]} 似ている順のカード
+   */
+  similarIssueTasks(c, exclude = []) {
+    const skip = new Set([c.id, ...exclude]);
+    const pool = this.store.cards.filter((x) => !skip.has(x.id) && x.repoPath === c.repoPath && !isChat(x));
+    const related = (x) => (c.compete && x.compete && c.compete.group === x.compete.group) || (x.subtaskOf && x.subtaskOf.parent === c.id);
+    // 比べ方（決まり文句・よく出る文字の重み）は全体から決め、知らせる対象（完了済み・作業中）だけを残す
+    return findSimilarTasks(c, pool, { max: pool.length })
+      .map((r) => r.card)
+      .filter((x) => x.status !== 'todo' && !related(x))
+      .slice(0, 3);
+  }
+
+  /**
+   * Issue から作ったカード（made。競争なら複数）に似たタスクがあれば、カードの記録と通知で知らせる
+   * @returns {string} 知らせた文（なければ ''）
+   */
+  flagSimilarTasks(made) {
+    const c = made && made[0];
+    if (!c) return '';
+    const similar = this.similarIssueTasks(
+      c,
+      made.map((x) => x.id),
+    );
+    if (!similar.length) return '';
+    const sep = I18n.getLanguage() === 'ja' || I18n.getLanguage() === 'zh' ? '、' : ', ';
+    const names = similar.map((x) => tr(x.status === 'done' ? '「{title}」（完了）' : '「{title}」（作業中）', { title: x.title })).join(sep);
+    const body = tr('{names}と同じ作業かもしれません。二重の作業にならないか確かめてください', { names });
+    for (const x of made) {
+      x.similarTasks = similar.map((s) => s.id);
+      this.log(x, 'system', body);
+      this.changed(x);
+    }
+    this.notify(c, 'similar', tr('似たタスクがあります: {title}', { title: c.title }), body);
+    return `${c.title}: ${body}`;
   }
 
   // 読み込んだ Issue（normalizeIssue のあと）から、カードを作る（サブIssue があればサブタスクにする）。opts は createTask に渡す
@@ -2738,7 +2786,9 @@ class AgentManager extends EventEmitter {
   // スケジュールの Issue の監視から呼ぶ（監視は GitHub の Issue だけ）。開いていないリポジトリにも作れる
   async createFromWatchedIssue(repoPath, number, extra, opts) {
     const issue = this.trackers.normalizeIssue(IssueRef.DEFAULT_PROVIDER, await this.fetchIssue(repoPath, number));
-    return this.cardsFromIssue(issue, extra, { ...opts, repoPath });
+    const made = await this.cardsFromIssue(issue, extra, { ...opts, repoPath });
+    this.flagSimilarTasks(made);
+    return made;
   }
 
   // テストで差し替えられるようにメソッドにしておく。ref は issueArg の形
@@ -3821,8 +3871,90 @@ class AgentManager extends EventEmitter {
     this.scriptRuns.set(c.id, run);
     return run.handle.done.then((r) => {
       Object.assign(run, r, { running: false, endedAt: Date.now() });
+      this.recordScriptTests(c, run, script);
       return run;
     });
+  }
+
+  // ---------- テスト結果（src/test-results.js） ----------
+
+  // セットアップ・実行スクリプトの出力からテストの結果を読み取り、カードに載せる（片付けは見ない）
+  recordScriptTests(c, run, script) {
+    if (run.kind === 'teardown' || !this.store.card(c.id)) return;
+    const report = c.testReport || {};
+    const next = TestResults.fromScript(report.script || null, run);
+    if (!next) return;
+    // 直させたあとに動かし直すときに、同じスクリプトを使う（自分で止めた・時間切れのものは、終わらないスクリプトなので動かし直さない）
+    next.rerun = !run.stopped && !run.timedOut && typeof run.code === 'number' ? { kind: run.kind, script } : null;
+    const same = TestResults.sameResult(report.script, next);
+    c.testReport = { ...report, script: next };
+    if (!same) {
+      const label = run.kind === 'setup' ? tr('セットアップスクリプト') : tr('実行スクリプト');
+      if (next.failed) this.log(c, 'error', tr('{label}のテスト: 通った {passed} / 落ちた {failed} / 新しく落ちた {fresh}', { label, passed: next.passed, failed: next.failed, fresh: next.newFailed.length }));
+      else this.log(c, 'system', tr('{label}のテスト: すべて通りました（{passed} 件）', { label, passed: next.passed }));
+      if (next.newFailed.length) this.notify(c, 'failed', tr('新しく落ちたテストがあります: {title}', { title: c.title }), next.newFailed.slice(0, 5).join(', '));
+    }
+    this.changed(c);
+  }
+
+  // PR の CI の結果を、テスト結果に載せる（チェックがすべて終わってから）
+  recordCiTests(c) {
+    const report = c.testReport || {};
+    const next = TestResults.fromChecks(report.ci || null, c.prChecks);
+    if (!next || TestResults.sameResult(report.ci, next)) return false;
+    c.testReport = { ...report, ci: next };
+    return true;
+  }
+
+  /**
+   * 落ちたテストを、ボタン1つでエージェントに直させる
+   * @param {string} id
+   * @param {{ source?: 'script'|'ci', name?: string }} [opts] name を省くと、その読み取り元で落ちたものをすべて
+   */
+  fixTests(id, { source = 'script', name = '' } = {}) {
+    const c = this.must(id);
+    const report = c.testReport || {};
+    if (source === 'ci') {
+      const ch = c.prChecks;
+      if (!c.prUrl || c.prState !== 'OPEN' || ch?.state !== 'FAILURE') throw new Error(tr('CI は失敗していません'));
+      if (!name) return this.fixCi(id);
+      const failed = ch.failed.filter((x) => x.name === name);
+      if (!failed.length) throw new Error(tr('そのテストはもう落ちていません'));
+      this.assertCanFixTests(c);
+      c.ciFix = { sha: ch.sha, attempts: (c.ciFix?.attempts || 0) + 1, running: true };
+      const prompt = buildCiFixPrompt(c, { ...ch, failed });
+      this.log(c, 'user', prompt);
+      this.enqueue(c, prompt);
+      return;
+    }
+    const r = report.script;
+    if (!r || !r.failed) throw new Error(tr('落ちたテストはありません'));
+    if (name && !(r.failedTests || []).includes(name)) throw new Error(tr('そのテストはもう落ちていません'));
+    this.assertCanFixTests(c);
+    const label = r.kind === 'setup' ? tr('セットアップスクリプト') : tr('実行スクリプト');
+    c.testFix = { running: true, names: name ? [name] : [], at: Date.now() };
+    const prompt = TestResults.buildFixPrompt(r, name ? [name] : [], label);
+    this.log(c, 'user', prompt);
+    this.enqueue(c, prompt);
+  }
+
+  assertCanFixTests(c) {
+    if (!c.worktreePath || !fs.existsSync(c.worktreePath)) throw new Error(tr('worktree がないので、アプリの中では直せません'));
+    if (!['review', 'failed'].includes(c.status)) throw new Error(tr('実行中は直し始められません'));
+    if (c.conflict) throw new Error(tr('コンフリクトを解消してから直してください'));
+    if (this.merging?.has(c.id)) throw new Error(tr('処理中です'));
+    this.assertNotInRelayJoin(c);
+  }
+
+  // 直させた実行が終わったら、同じスクリプトを動かし直して、結果を確かめる
+  async rerunTestsAfterFix(c) {
+    const rr = c.testReport?.script?.rerun;
+    if (!rr || !c.worktreePath || !fs.existsSync(c.worktreePath) || this.scriptRuns.get(c.id)?.running) return;
+    // 共有スクリプトを許可していないとき・中身が変わったときは、勝手に動かさない
+    if (this.scriptOf(c, rr.kind) !== rr.script || (this.store.isSharedScript(c.repoPath, rr.kind) && !this.store.isScriptApproved(c.repoPath, rr.kind, rr.script))) return;
+    this.log(c, 'system', tr('テストを直したので、スクリプトを動かし直して確かめます'));
+    this.changed(c);
+    await this.execScript(c, rr.kind, rr.script);
   }
 
   async stopRunningScript(id) {
@@ -4622,6 +4754,7 @@ class AgentManager extends EventEmitter {
       const keepFollow = !c.stopRequested && c.status !== 'failed';
       if (!keepFollow && c.ciFix?.running) c.ciFix.running = false;
       if (!keepFollow && c.reviewFix?.running) c.reviewFix.running = false;
+      if (!keepFollow && c.testFix?.running) c.testFix.running = false;
       // 会話の返事（またはエラー）が来たら、開いて読むまで「未読」にする（自分で止めたときは除く）
       if (isChat(c) && !c.stopRequested) c.unread = true;
       c.stopRequested = false;
@@ -4637,6 +4770,10 @@ class AgentManager extends EventEmitter {
       if (c.reviewFix?.running) {
         c.reviewFix.running = false;
         if (!c.awaitingReply) this.pushReviewFix(c);
+      }
+      if (c.testFix?.running) {
+        c.testFix.running = false;
+        if (!c.awaitingReply) this.rerunTestsAfterFix(c).catch((err) => this.log(c, 'error', err.message));
       }
       if (relayNext) return relayTo.parallel ? this.forkParallel(c, relayTo.parallel) : this.advanceRelay(c, relayTo.to);
       if (c.relay && c.relay.waiting) this.tryJoin(c.id);
@@ -5273,6 +5410,50 @@ class AgentManager extends EventEmitter {
     return c.finalDiff || '';
   }
 
+  /**
+   * 変更の説明ツアーを作る（差分を読む順に並べ直し、ファイルごとに1〜2行の説明を付ける）。
+   * 結果はカードの diffTour に入れる: { state: 'running'|'done'|'error', key, summary, steps: [{ path, note }], agent, at, error }
+   * 作り終わるのを待たずに返す（できたら画面に知らせる）
+   */
+  diffTour(id) {
+    const c = this.must(id);
+    if (isChat(c) || isNoGit(c)) throw new Error(tr('このタスクには差分がありません'));
+    if (!this.touring) this.touring = new Set();
+    if (this.touring.has(c.id)) return { started: false };
+    this.touring.add(c.id);
+    const prev = c.diffTour && c.diffTour.state === 'done' ? c.diffTour : null;
+    c.diffTour = { ...(prev || {}), state: 'running', error: '', startedAt: Date.now() };
+    this.changed(c);
+    const job = this.runDiffTour(c, prev)
+      .catch((err) => {
+        const cc = this.store.card(c.id);
+        if (!cc) return;
+        cc.diffTour = { ...(prev || {}), state: 'error', error: err.message };
+        this.changed(cc);
+      })
+      .finally(() => this.touring.delete(c.id));
+    this.tourJob = job; // テストで待つため
+    return { started: true };
+  }
+
+  async runDiffTour(c, prev) {
+    const text = await this.diff(c.id);
+    const files = DiffParse.parseDiff(text || '');
+    if (!files.length) throw new Error(tr('まだ変更はありません'));
+    const agent = this.helperAgent(c);
+    const cwd = c.worktreePath && fs.existsSync(c.worktreePath) ? c.worktreePath : c.repoPath;
+    const lang = I18n.LANGUAGES.find((l) => l.code === I18n.getLanguage());
+    const prompt = DiffTour.buildTourPrompt({ title: agentTitle(c), prompt: c.prompt, lastMessage: c.lastMessage, files, diff: text, language: lang ? lang.label : '' });
+    const reply = await this.askOnce(agent, cwd, prompt, agent === agentOf(c) ? c.model : '', 300000);
+    const tour = DiffTour.parseTourReply(reply, files.map((f) => f.path));
+    if (!tour) throw new Error(tr('{agentShort} の返事から説明ツアーを読み取れませんでした', { agentShort: agentShort(agent) }));
+    const cc = this.store.card(c.id);
+    if (!cc) return;
+    cc.diffTour = { state: 'done', key: DiffTour.tourKey(files), summary: tour.summary, steps: tour.steps, agent, at: Date.now(), error: '' };
+    if (!prev) this.log(cc, 'system', tr('変更の説明ツアーを作りました（{n} ファイル）。「差分」タブで順に見られます', { n: tour.steps.length }));
+    this.changed(cc);
+  }
+
   // worktree の作業状況（タブ「worktree」用）
   async worktree(id) {
     const c = this.must(id);
@@ -5903,6 +6084,7 @@ class AgentManager extends EventEmitter {
     const now = pr.state === 'OPEN' ? pr.checks || null : null;
     if (JSON.stringify(c.prChecks || null) === JSON.stringify(now)) return false;
     c.prChecks = now;
+    this.recordCiTests(c);
     this.recordCiResults(c, now);
     const fr = c.flakyRetry;
     if (fr && now && now.sha === fr.sha && (now.pending > 0 || now.state === 'PENDING')) fr.seen = true;

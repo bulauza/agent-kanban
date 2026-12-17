@@ -102,6 +102,18 @@ test('テストが落ちたらキューから外してマージせず、次の�
   await waitFor(() => bad.status === 'done');
 });
 
+test('スクリプトが終了コード 0 でも、テスト結果に落ちたテストがあればマージしない', posixOnly, async () => {
+  const ctx = setup({ runScript: 'if [ -f bad.txt ]; then echo "FAILED t::a - x"; echo "=== 1 failed, 3 passed in 0.1s ==="; else echo "=== 4 passed in 0.1s ==="; fi' });
+  const bad = await reviewCard(ctx, 'Bad', { 'bad.txt': 'x\n' });
+  await ctx.agents.queueMerge(bad.id);
+  await waitFor(() => bad.mergeQueueError);
+  assert.strictEqual(bad.status, 'review');
+  assert.match(bad.mergeQueueError, /テストが 1 件落ちています/);
+  assert.match(bad.mergeQueueError, /落ちたテスト: t::a/);
+  assert.ok(!mainFiles(ctx).includes('bad.txt'));
+  assert.deepStrictEqual([bad.testReport.script.passed, bad.testReport.script.failed], [3, 1]);
+});
+
 test('不安定なテストが落ちたら、キューから外す前に1回だけやり直す。結果を記録する', posixOnly, async () => {
   // 1回目は落ち、2回目は通る実行スクリプト（worktree の外に回数を数える）
   const ctx = setup();
