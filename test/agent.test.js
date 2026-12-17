@@ -23,7 +23,7 @@ function setup() {
   const fakeBin = path.join(tmp, 'claude');
   fs.writeFileSync(fakeBin, `#!/bin/sh\nexec "${process.execPath}" "${FAKE}" "$@"\n`, { mode: 0o755 });
   const store = new Store(path.join(tmp, 'data', 'board.json'));
-  Object.assign(store.settings, { repoPath: repo, claudePath: fakeBin, maxParallel: 1 });
+  Object.assign(store.settings, { repoPath: repo, claudePath: fakeBin, maxParallel: 1, adr: false }); // ADR の下書き（補助の呼び出し）は adr.test.js で確かめる
   const agents = new AgentManager(store, { mcpScript: path.join(__dirname, '..', 'src', 'permission-mcp.js'), mcpDir: path.join(tmp, 'data', 'mcp'), nodeBin: process.execPath });
   return { tmp, repo, store, agents, g };
 }

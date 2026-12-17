@@ -1,6 +1,6 @@
 /* タスクスケジューラの画面（一覧・詳細・編集） */
 .sched-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 14px; }
-.sched-head h2 { margin: 0 0 2px; font-size: 16px; display: flex; align-items: center; gap: 6px; }
+.sched-head h2 { margin: 0 0 2px; font-size: var(--fs-xl); font-weight: 700; letter-spacing: -0.01em; display: flex; align-items: center; gap: 6px; }
 .sched-head p { margin: 0; }
 .sched-head .btn { flex: none; display: inline-flex; align-items: center; gap: 4px; }
 
@@ -16,17 +16,18 @@
   background: var(--panel-2);
   border: 1px solid var(--line);
   border-left: 3px solid var(--accent);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   cursor: pointer;
-  transition: border-color 0.15s;
+  box-shadow: var(--shadow-1);
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-base) var(--ease-out);
 }
-.sched-card:hover, .sched-card:focus-visible { border-color: var(--accent); outline: none; }
+.sched-card:hover, .sched-card:focus-visible { border-color: color-mix(in srgb, var(--accent) 60%, var(--line)); border-left-color: var(--accent); box-shadow: var(--shadow-2), 0 0 18px -8px var(--accent); outline: none; }
 .sched-card.off { border-left-color: var(--muted); opacity: 0.75; }
 .sched-card-title { font-weight: 600; word-break: break-word; }
 .sched-card-row { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
 .sched-card-rule { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sched-tags { display: flex; flex-wrap: wrap; gap: 6px; }
-.sched-tag { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.sched-tag { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; padding: 0 8px; border-radius: var(--radius-pill); border: 1px solid var(--line); color: var(--muted); }
 .sched-tag.err { color: var(--err); border-color: color-mix(in srgb, var(--err) 50%, var(--line)); }
 
 /* 詳細 */
@@ -35,7 +36,7 @@
 .sched-info dd { margin: 0; min-width: 0; word-break: break-word; }
 .sched-error { color: var(--err); font-size: 12px; margin: 0 0 12px; word-break: break-word; }
 .sched-h3 { margin: 14px 0 6px; font-size: 13px; }
-.sched-prompt { margin: 0; padding: 10px; max-height: 220px; overflow: auto; background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; font: inherit; white-space: pre-wrap; word-break: break-word; }
+.sched-prompt { margin: 0; padding: 10px; max-height: 220px; overflow: auto; background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius-md); font: inherit; white-space: pre-wrap; word-break: break-word; }
 .sched-runs { list-style: none; margin: 0; padding: 0; max-height: 200px; overflow: auto; }
 .sched-run { display: flex; align-items: center; gap: 10px; padding: 4px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
 .sched-run:last-child { border-bottom: 0; }
@@ -54,6 +55,26 @@
 .sched-wds { display: flex; flex-wrap: wrap; gap: 6px; }
 .sched-wd { position: relative; cursor: pointer; }
 .sched-wd input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
-.sched-wd span { display: block; min-width: 32px; padding: 4px 8px; text-align: center; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; margin: 0; font-size: 13px; }
-.sched-wd input:checked + span { background: var(--accent); border-color: var(--accent); color: #fff; }
+.sched-wd span { display: block; min-width: 32px; padding: 4px 8px; text-align: center; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius-md); margin: 0; font-size: 13px; transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out); }
+.sched-wd input:checked + span { background: var(--accent-grad); border-color: transparent; color: var(--on-accent); box-shadow: var(--glow-accent); }
 .sched-wd input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
+.sched-sources { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+
+/* 日・週のまとめ（renderer/digest-view.js） */
+.digest-opts {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.digest-opts .field {
+  flex: 1 1 200px;
+}
+.digest-text {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 260px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+}

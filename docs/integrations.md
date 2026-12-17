@@ -2,7 +2,7 @@
 
 # Integrations
 
-Besides GitHub, you can connect GitLab, Linear, Jira, and Slack. GitHub works as it always has: it uses `gh`, and you do not need to set up a token.
+Besides GitHub, you can connect GitLab, Linear, Jira, Slack, and Notion. GitHub works as it always has: it uses `gh`, and you do not need to set up a token.
 
 ## What you can do
 
@@ -17,7 +17,7 @@ Besides GitHub, you can connect GitLab, Linear, Jira, and Slack. GitHub works as
 
 Linear and Jira only handle issues. You create the PR or MR on the repository's host (`gh` for GitHub, the API for GitLab) or merge directly.
 
-Slack is not an issue tracker. It is for posting notifications, starting tasks from Slack, and approving and answering ([below](#slack)).
+Slack is not an issue tracker. It is for posting notifications, starting tasks from Slack, and approving and answering ([below](#slack)). Notion is not an issue tracker either. It is where the daily & weekly digest is written ([below](#notion)).
 
 These work the same way for every service.
 
@@ -114,6 +114,22 @@ The steps to create the Slack app also appear under "How to set up" in the Slack
 - **After answering**: whether you answer in Slack or the app, the buttons disappear from the notification, and the result and who answered stay there and in the card's log. After the app restarts, buttons on earlier notifications no longer work; answer in the app instead
 - **What gets posted**: permission notifications include up to 4,000 characters of tool input. Everyone in the channel can read it, so use a channel limited to people who may see it
 - **Not supported**: merging and reviewing stay in the app. Only the text of the message that mentions the bot becomes instructions. The rest of the thread and attached files are not read. Tasks cannot be started from direct messages
+
+## Notion
+
+Used to write the [daily & weekly digest](usage.md#write-a-daily-or-weekly-digest) to Notion. Each post creates one subpage under the page you choose.
+
+1. Create an internal integration at <https://www.notion.so/profile/integrations> (the "Insert content" capability is enough)
+2. Enter the resulting Internal Integration Secret in the Notion section of Integrations
+3. Open the page for the digest and add the integration from "…" → "Connections" at the top right
+4. Enter that page's URL (or page ID) in "Page for the digest"
+
+| Item | Description |
+| --- | --- |
+| Internal Integration Secret | A token starting with `ntn_` (older ones start with `secret_`) |
+| Page for the digest | The page URL or ID |
+
+"Test connection" checks that the token works and the page can be opened.
 
 ## Tokens and connections
 
