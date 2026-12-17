@@ -1,4 +1,4 @@
-// 遊びの要素: 日ごとの完了・マージの記録、連続日数、実績、ロボットのレベル
+// 遊びの要素: 日ごとの完了・マージの記録、連続日数、実績、ロボットのレベルと装備（帽子・道具）
 // - 記録はアプリ本体（main.js）がボードの変化を見て store（board.json の play）に残す。外部には送らない
 // - 画面はボードと一緒に届く play を見て、ヘッダーの「今日 N 件完了」「連続 N 日」（炎のアイコン付き）・実績の一覧・レベルを出す
 // - ここにあるのは全部、純粋な関数（step だけは渡した play の写しを返す）。テストは test/play.test.js
@@ -32,7 +32,7 @@
 
   // ---- 記録の形 ----
   function emptyPlay() {
-    return { days: {}, totals: { done: 0, merged: 0 }, maxParallel: 0, reviewFixed: 0, comebacks: 0, nightDone: 0, achievements: {}, counted: { done: [], merged: [] }, failed: [], reworked: [] };
+    return { days: {}, totals: { done: 0, merged: 0 }, maxParallel: 0, reviewFixed: 0, comebacks: 0, nightDone: 0, cleanMerged: 0, practice: 0, achievements: {}, counted: { done: [], merged: [] }, failed: [], reworked: [] };
   }
   const ids = (v) => listOf(v).filter((x) => typeof x === 'string' && x).slice(-KEEP_IDS);
   /** ファイルから読んだ値を整える（壊れていても落ちない） */
@@ -47,12 +47,15 @@
     }
     const t = raw.totals || {};
     p.totals = { done: num(t.done), merged: num(t.merged) };
-    for (const k of ['maxParallel', 'reviewFixed', 'comebacks', 'nightDone']) p[k] = num(raw[k]);
+    for (const k of ['maxParallel', 'reviewFixed', 'comebacks', 'nightDone', 'practice']) p[k] = num(raw[k]);
+    p.practice = Math.min(1, p.practice);
     const a = raw.achievements && typeof raw.achievements === 'object' ? raw.achievements : {};
     for (const id of Object.keys(a)) if (ACHIEVEMENTS.some((x) => x.id === id)) p.achievements[id] = num(a[id]) || 1;
     p.counted = { done: ids(raw.counted && raw.counted.done), merged: ids(raw.counted && raw.counted.merged) };
     p.failed = ids(raw.failed);
     p.reworked = ids(raw.reworked);
+    // 差し戻しなしでマージした数。この数を記録する前の記録なら、覚えているマージから数え直す
+    p.cleanMerged = raw.cleanMerged == null ? p.counted.merged.filter((id) => !p.reworked.includes(id)).length : num(raw.cleanMerged);
     return p;
   }
 
@@ -103,6 +106,7 @@
   // ---- 実績 ----
   // s: stats(play) の結果。並びは一覧に出す順。icon は renderer/icons.js の名前、color は取ったときのバッジの色
   const ACHIEVEMENTS = [
+    { id: 'practice', icon: 'flag', color: '#5cc8ff', title: 'はじめの一歩', desc: '練習用のリポジトリで、練習を最後までやる', test: (s) => s.practice >= 1 },
     { id: 'firstDone', icon: 'checkCircle', color: '#3fe0a5', title: 'はじめての完了', desc: 'タスクを 1 件完了する', test: (s) => s.done >= 1 },
     { id: 'firstMerge', icon: 'merge', color: '#b9adff', title: 'はじめてのマージ', desc: 'タスクを 1 件マージする', test: (s) => s.merged >= 1 },
     { id: 'day5', icon: 'rocket', color: '#5cc8ff', title: '絶好調', desc: '1日に 5 件完了する', test: (s) => s.bestDay >= 5 },
@@ -111,6 +115,8 @@
     { id: 'streak7', icon: 'star', color: '#f2cc60', title: '1週間皆勤', desc: '7 日続けて完了する', test: (s) => s.longest >= 7 },
     { id: 'parallel3', icon: 'users', color: '#44d4e4', title: '並列の達人', desc: 'エージェントを 3 つ同時に動かす', test: (s) => s.maxParallel >= 3 },
     { id: 'parallel5', icon: 'bot', color: '#c99bff', title: '手が足りない', desc: 'エージェントを 5 つ同時に動かす', test: (s) => s.maxParallel >= 5 },
+    { id: 'merge10', icon: 'branch', color: '#b9adff', title: 'マージ職人', desc: 'タスクを合計 10 件マージする', test: (s) => s.merged >= 10 },
+    { id: 'clean5', icon: 'checkCircle', color: '#7ee787', title: '一発合格', desc: '差し戻しなしで 5 件マージする', test: (s) => s.cleanMerged >= 5 },
     { id: 'reviewFixed', icon: 'wrench', color: '#7ee787', title: '差し戻しからの合格', desc: 'レビューで直すよう言われたのを直して、マージする', test: (s) => s.reviewFixed >= 1 },
     { id: 'comeback', icon: 'refresh', color: '#ff6f8e', title: '転んでも起きる', desc: '失敗したタスクを、やり直して完了させる', test: (s) => s.comebacks >= 1 },
     { id: 'nightOwl', icon: 'moon', color: '#9d8bff', title: '夜ふかし', desc: '深夜（0時〜5時）にタスクを完了する', test: (s) => s.nightDone >= 1 },
@@ -120,7 +126,50 @@
   /** 実績の判定に使う数 */
   function stats(play) {
     const p = play || emptyPlay();
-    return { done: num(p.totals && p.totals.done), merged: num(p.totals && p.totals.merged), bestDay: bestDay(p.days), longest: longestStreak(p.days), maxParallel: num(p.maxParallel), reviewFixed: num(p.reviewFixed), comebacks: num(p.comebacks), nightDone: num(p.nightDone) };
+    return { done: num(p.totals && p.totals.done), merged: num(p.totals && p.totals.merged), bestDay: bestDay(p.days), longest: longestStreak(p.days), maxParallel: num(p.maxParallel), reviewFixed: num(p.reviewFixed), comebacks: num(p.comebacks), nightDone: num(p.nightDone), cleanMerged: num(p.cleanMerged), practice: num(p.practice) };
+  }
+
+  // ---- ロボットの装備（マージした数で帽子、差し戻しなしでマージした数で道具が付く） ----
+  // slot: 付ける場所（hat: 頭 / tool: 手）。stat: 数える数（stats の名前）。need: その数になったら付く。並びは slot ごとに need の小さい順
+  // 同じ slot では、取ったうちいちばん上のものを付ける。見た目は renderer/agent-sprite.js の drawDecor
+  const GEAR = [
+    { id: 'cap', slot: 'hat', stat: 'merged', need: 3, title: 'キャップ', desc: 'タスクを合計 3 件マージする' },
+    { id: 'helmet', slot: 'hat', stat: 'merged', need: 15, title: '作業用ヘルメット', desc: 'タスクを合計 15 件マージする' },
+    { id: 'wizard', slot: 'hat', stat: 'merged', need: 40, title: '魔法使いの帽子', desc: 'タスクを合計 40 件マージする' },
+    { id: 'wrench', slot: 'tool', stat: 'cleanMerged', need: 1, title: 'スパナ', desc: '差し戻しなしで 1 件マージする' },
+    { id: 'hammer', slot: 'tool', stat: 'cleanMerged', need: 5, title: 'ハンマー', desc: '差し戻しなしで 5 件マージする' },
+    { id: 'pen', slot: 'tool', stat: 'cleanMerged', need: 20, title: '光るペン', desc: '差し戻しなしで 20 件マージする' },
+  ];
+  /**
+   * 今の記録で付く装備
+   * @returns {{ hat: string|null, tool: string|null, items: Array<{ id: string, slot: string, title: string, desc: string, need: number, have: number, got: boolean }> }}
+   */
+  function gearOf(play) {
+    const s = stats(play);
+    const items = GEAR.map((g) => ({ id: g.id, slot: g.slot, title: g.title, desc: g.desc, need: g.need, have: s[g.stat], got: s[g.stat] >= g.need }));
+    const top = (slot) => {
+      const got = items.filter((g) => g.slot === slot && g.got);
+      return got.length ? got[got.length - 1].id : null;
+    };
+    return { hat: top('hat'), tool: top('tool'), items };
+  }
+  /** 前の記録になくて、今の記録で付いた装備の id（お祝いに使う）。前がなければ出さない */
+  function newGear(prev, next) {
+    if (!prev || !next) return [];
+    const a = new Set(gearOf(prev).items.filter((g) => g.got).map((g) => g.id));
+    return gearOf(next).items.filter((g) => g.got && !a.has(g.id)).map((g) => g.id);
+  }
+  /**
+   * 練習（初めて使う人の案内）を最後までやった。実績「はじめの一歩」を取る
+   * @returns {{ play: object, changed: boolean, unlocked: string[] }} play は写し
+   */
+  function completePractice(play, now) {
+    const p = cleanPlay(play);
+    if (p.practice) return { play: p, changed: false, unlocked: [] };
+    p.practice = 1;
+    const unlocked = earned(p).filter((id) => !(id in p.achievements));
+    for (const id of unlocked) p.achievements[id] = now;
+    return { play: p, changed: true, unlocked };
   }
   /** 今の記録で条件を満たしている実績の id（取ったかどうかは見ない） */
   function earned(play) {
@@ -217,6 +266,7 @@
         p.totals.merged++;
         day().merged++;
         if (p.reworked.includes(c.id)) p.reviewFixed++;
+        else p.cleanMerged++;
         changed = true;
       }
     }
@@ -245,5 +295,5 @@
     return { today: num(d.done), todayMerged: num(d.merged), streak: streak(p.days, today), level: levelOf(total), total, unlocked: Object.keys(p.achievements || {}).length, all: ACHIEVEMENTS.length };
   }
 
-  return { KEEP_DAYS, MAX_LEVEL, ACHIEVEMENTS, dayKey, addDays, emptyPlay, cleanPlay, streak, longestStreak, levelOf, stats, earned, newlyUnlocked, snapshot, step, summary };
+  return { KEEP_DAYS, MAX_LEVEL, ACHIEVEMENTS, GEAR, gearOf, newGear, completePractice, dayKey, addDays, emptyPlay, cleanPlay, streak, longestStreak, levelOf, stats, earned, newlyUnlocked, snapshot, step, summary };
 });

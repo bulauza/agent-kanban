@@ -99,3 +99,16 @@ html[data-fx='off'] .fx-glow {
 .ach.locked .ach-icon { color: var(--muted); background: var(--panel); border-style: dashed; border-color: var(--line); opacity: 0.6; }
 .ach.locked .ach-icon .ic { fill: currentColor; opacity: 0.5; }
 .ach.locked .ach-text b { color: var(--muted); letter-spacing: 0.1em; }
+/* ロボットの装備（帽子・道具）と、今の姿の見本 */
+.gear-box { display: flex; gap: 14px; align-items: flex-start; margin: 10px 0; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2); }
+.gear-preview { flex: none; border-radius: 10px; background: var(--panel); border: 1px solid var(--line); image-rendering: pixelated; }
+.gear-side { flex: 1; min-width: 0; }
+.gear-side h3 { margin: 0 0 2px; font-size: 13px; }
+.gear-side p { margin: 0 0 6px; }
+.gear-list { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+.gear { display: grid; gap: 1px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.gear small { color: var(--muted); font-size: 11px; }
+.gear-slot { font-size: 10px; color: var(--muted); }
+.gear.worn { border-color: color-mix(in srgb, var(--warn) 55%, var(--line)); }
+.gear.worn .gear-note { color: var(--warn); }
+.gear.locked b { color: var(--muted); letter-spacing: 0.1em; }

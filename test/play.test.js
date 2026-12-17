@@ -58,7 +58,7 @@ test('レベル: 完了の合計が L² - 1 件でレベル L（3件で2、8件�
 
 test('実績は 8〜12 個以上あり、id が重ならず、名前と条件は 4 言語の訳がある', () => {
   const list = P.ACHIEVEMENTS;
-  assert.ok(list.length >= 8 && list.length <= 13, String(list.length));
+  assert.ok(list.length >= 8 && list.length <= 20, String(list.length));
   assert.equal(new Set(list.map((a) => a.id)).size, list.length);
   const missing = [];
   for (const a of list) for (const k of [a.title, a.desc]) for (const lang of ['en', 'es', 'fr', 'zh']) if (!I18n.has(k, lang)) missing.push(`${lang}: ${k}`);
@@ -197,7 +197,7 @@ test('step は渡した記録を書き換えず、変わらなければ changed 
 
 test('ロボットの飾り: レベルが上がるほど増え、10 で王冠', () => {
   const d1 = AgentSprite.decorFor(1);
-  assert.deepEqual(d1, { tip: null, badge: false, twin: null, sparkle: false, scarf: false, crown: false });
+  assert.deepEqual(d1, { hat: null, tool: null, tip: null, badge: false, twin: null, sparkle: false, scarf: false, crown: false });
   assert.ok(AgentSprite.decorFor(2).tip);
   assert.ok(AgentSprite.decorFor(3).badge);
   assert.ok(AgentSprite.decorFor(5).twin);
@@ -223,6 +223,88 @@ test('ロボットの飾りは描くときに重なり、レベル 0 では何�
   assert.ok(crowned.some((c) => c.endsWith('#f2cc60')), '王冠の金色');
   assert.ok(!plain.some((c) => c.endsWith('#f2cc60')));
   assert.deepEqual(paint(), plain);
+});
+
+test('装備: マージした数で帽子、差し戻しなしでマージした数で道具。同じ場所はいちばん上のものを付ける', () => {
+  const p = P.emptyPlay();
+  assert.deepEqual([P.gearOf(p).hat, P.gearOf(p).tool], [null, null]);
+  p.totals.merged = 3;
+  p.cleanMerged = 1;
+  assert.deepEqual([P.gearOf(p).hat, P.gearOf(p).tool], ['cap', 'wrench']);
+  p.totals.merged = 40;
+  p.cleanMerged = 20;
+  const g = P.gearOf(p);
+  assert.deepEqual([g.hat, g.tool], ['wizard', 'pen']);
+  assert.ok(g.items.every((x) => x.got));
+  assert.equal(new Set(P.GEAR.map((x) => x.id)).size, P.GEAR.length);
+  const missing = [];
+  for (const x of P.GEAR) for (const k of [x.title, x.desc]) for (const lang of ['en', 'es', 'fr', 'zh']) if (!I18n.has(k, lang)) missing.push(`${lang}: ${k}`);
+  assert.deepEqual(missing, []);
+  // 付いたばかりの装備
+  const before = P.emptyPlay();
+  before.totals.merged = 2;
+  const after = P.cleanPlay(before);
+  after.totals.merged = 3;
+  assert.deepEqual(P.newGear(before, after), ['cap']);
+  assert.deepEqual(P.newGear(null, after), []);
+});
+
+test('差し戻しなしのマージ: レビューで直したものは数えず、前の記録からは覚えているマージで数え直す', () => {
+  const { play } = run([
+    [card('a', { status: 'review' }), card('b', { status: 'review' })],
+    [card('a', { status: 'review' }), card('b', { status: 'review', reviewFix: true })],
+    [card('a', { status: 'done', mergedInto: ['main'] }), card('b', { status: 'done', mergedInto: ['main'] })],
+  ]);
+  assert.equal(play.totals.merged, 2);
+  assert.equal(play.cleanMerged, 1);
+  assert.equal(play.reviewFixed, 1);
+  assert.equal(P.cleanPlay({ counted: { merged: ['a', 'b', 'c'] }, reworked: ['b'] }).cleanMerged, 2);
+  assert.equal(P.cleanPlay({ cleanMerged: 7, counted: { merged: ['a'] } }).cleanMerged, 7);
+});
+
+test('練習を最後までやると、最初の実績「はじめの一歩」を取る。2 度目は何もしない', () => {
+  const r = P.completePractice(P.emptyPlay(), 5);
+  assert.equal(r.changed, true);
+  assert.deepEqual(r.unlocked, ['practice']);
+  assert.equal(r.play.achievements.practice, 5);
+  assert.equal(P.ACHIEVEMENTS[0].id, 'practice');
+  const again = P.completePractice(r.play, 9);
+  assert.equal(again.changed, false);
+  assert.equal(again.play.achievements.practice, 5);
+  assert.equal(P.cleanPlay({ practice: 3 }).practice, 1);
+});
+
+test('つなぎ込み: 練習を終えたら main に知らせて記録する', () => {
+  assert.match(read('preload.js'), /practiceDone: \(\) => call\('onboarding:practiceDone'\)/);
+  assert.match(read('main.js'), /handle\('onboarding:practiceDone'[\s\S]{0,120}store\.completePractice\(\)/);
+  assert.match(read('renderer/onboarding.js'), /step === 'finish' && !tour\.finished\)[\s\S]{0,200}practiceDone\(\)/);
+  const { Store } = require('../src/store');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'play-'));
+  const st = new Store(path.join(dir, 'board.json'));
+  assert.deepEqual(st.completePractice(1).unlocked, ['practice']);
+  assert.equal(st.completePractice(2).changed, false);
+});
+
+test('ロボットの装備は描くときに重なり、王冠があるときは帽子より王冠', () => {
+  const th = { warn: '#f00', run: '#0f0', ok: '#0f0', err: '#f00', line: '#333', accent: '#00f' };
+  const paint = (decor) => {
+    const cells = [];
+    AgentSprite.drawCharacter((x, y, w, h, c) => cells.push([x, y, w, h, c].join()), 0, 0, 'robot', '#d97757', 'idle', 1, th, { decor });
+    return cells;
+  };
+  const plain = paint({ level: 1 });
+  const capped = paint({ level: 1, hat: 'cap', tool: 'hammer' });
+  assert.ok(capped.some((c) => c.endsWith('#3b82f6')), 'キャップの青');
+  assert.ok(capped.some((c) => c.endsWith('#a0703c')), 'ハンマーの柄');
+  assert.ok(!plain.some((c) => c.endsWith('#3b82f6')));
+  assert.equal(AgentSprite.decorFor(10, { hat: 'cap' }).hat, null);
+  assert.equal(AgentSprite.decorFor(1, { hat: 'nope', tool: 'pen' }).hat, null);
+  assert.equal(AgentSprite.decorFor(1, { tool: 'pen' }).tool, 'pen');
+  AgentSprite.setLevel(1, { hat: 'helmet' });
+  const cells = [];
+  AgentSprite.drawCharacter((x, y, w, h, c) => cells.push(c), 0, 0, 'cat', '#d97757', 'idle', 1, th);
+  AgentSprite.setLevel(0);
+  assert.ok(cells.includes('#f2b705'), 'ほかのキャラクターにも帽子');
 });
 
 test('store: play を board.json に残し、読み直しても同じ。壊れた値でも読める', () => {

@@ -978,6 +978,16 @@ class Store {
     return { snaps: r.snaps, unlocked: r.unlocked };
   }
 
+  /** 練習（初めて使う人の案内）を最後までやった。実績「はじめの一歩」を取る。もう取っていれば何もしない */
+  completePractice(now = Date.now()) {
+    const r = Play.completePractice(this.data.play, now);
+    if (r.changed) {
+      this.data.play = r.play;
+      this.save();
+    }
+    return { changed: r.changed, unlocked: r.unlocked };
+  }
+
   // 削除したタスクで使った金額も合計に残すため、リポジトリごとに足し込んでおく
   removeCard(id) {
     const c = this.card(id);

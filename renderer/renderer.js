@@ -9502,7 +9502,7 @@ function renderPlayInfo() {
   const on = playOn() && !!state.board.play;
   el.classList.toggle('hidden', !on);
   const s = on ? Play.summary(state.board.play, Date.now()) : null;
-  AgentSprite.setLevel(s ? s.level.level : 0); // オフならロボットの飾りも外す
+  AgentSprite.setLevel(s ? s.level.level : 0, s ? Play.gearOf(state.board.play) : null); // オフならロボットの飾りも外す
   if (!s) return;
   el.innerHTML = `<span class="play-today">${esc(tr('今日 {n} 件完了', { n: s.today }))}</span><span class="play-streak${s.streak ? '' : ' cold'}">${icon('flame')}${esc(tr('連続 {n} 日', { n: s.streak }))}</span><span class="play-lv">${esc(tr('Lv {n}', { n: s.level.level }))}</span>`;
   el.title = tr('実績とロボットのレベルを見ます（実績 {got}/{all}・完了 {total} 件）', { got: s.unlocked, all: s.all, total: s.total });
@@ -9530,11 +9530,55 @@ function openAchievements() {
      </div>
      <div class="play-level"><span class="play-lv">${esc(tr('Lv {n}', { n: lv.level }))}</span><span class="play-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(lv.progress * 100)}"><i style="width:${Math.round(lv.progress * 100)}%"></i></span><small class="muted">${esc(next)}</small></div>
      <p class="muted small">${tr('完了した数でロボットのレベルが上がり、レベルに応じて飾りが付きます。記録はこの PC にだけ残し、外には送りません。')}</p>
+     ${gearSection(play, lv.level)}
      <ul class="ach-list">${items}</ul>
      <p class="muted small">${tr('実績 {got}/{all}', { got: s.unlocked, all: s.all })}${playOn() ? '' : ` · ${tr('遊びの要素の表示はオフです（設定の「全般」で変えられます）')}`}</p>
      <div class="modal-actions"><button class="btn primary" id="achClose">${tr('閉じる')}</button></div>`,
-    () => ($('achClose').onclick = closeModal),
+    () => {
+      $('achClose').onclick = closeModal;
+      drawGearPreview(play, lv.level);
+    },
   );
+}
+// ロボットの装備（マージした数で帽子、差し戻しなしでマージした数で道具）。今の姿の見本と、取った・まだの装備
+function gearSection(play, level) {
+  const g = Play.gearOf(play);
+  const slotName = { hat: tr('帽子'), tool: tr('道具') };
+  const rows = g.items.map((x) => {
+    const worn = g[x.slot] === x.id;
+    const left = Math.max(0, x.need - x.have);
+    const note = x.got ? (worn ? tr('身につけています') : tr('持っています')) : tr('あと {n} 件', { n: left });
+    return `<li class="gear ${x.got ? 'got' : 'locked'}${worn ? ' worn' : ''}" title="${esc(tr(x.desc))}"><span class="gear-slot">${esc(slotName[x.slot])}</span><b>${esc(x.got ? tr(x.title) : '？？？')}</b><small>${esc(tr(x.desc))}</small><small class="gear-note">${esc(note)}</small></li>`;
+  }).join('');
+  const s = Play.stats(play);
+  return `<div class="gear-box">
+      <canvas id="gearPreview" class="gear-preview" width="88" height="104" aria-label="${esc(tr('今のロボット'))}"></canvas>
+      <div class="gear-side"><h3>${tr('ロボットの装備')}</h3>
+        <p class="muted small">${esc(tr('マージした数で帽子が、差し戻しなしでマージした数で道具が付きます（マージ {m} 件・差し戻しなし {c} 件）', { m: s.merged, c: s.cleanMerged }))}</p>
+        <ul class="gear-list">${rows}</ul></div>
+    </div>`;
+}
+// 見本のロボット（実績の一覧の左上）。遊びの要素をオフにしていても、ここでは今の姿を見せる
+function drawGearPreview(play, level) {
+  const cv = $('gearPreview');
+  if (!cv || !window.AgentSprite) return;
+  const dpr = window.devicePixelRatio || 1;
+  const W = 88;
+  const H = 104;
+  cv.width = W * dpr;
+  cv.height = H * dpr;
+  cv.style.width = `${W}px`;
+  cv.style.height = `${H}px`;
+  const ctx = cv.getContext('2d');
+  ctx.scale(dpr, dpr);
+  const u = 6;
+  const r = (x, y, w, h, c) => {
+    ctx.fillStyle = c;
+    ctx.fillRect(Math.round(17 + x * u), Math.round(18 + y * u), Math.ceil(w * u), Math.ceil(h * u));
+  };
+  const th = AgentSprite.readTheme();
+  const gear = Play.gearOf(play);
+  AgentSprite.drawCharacter(r, 0, 0, 'robot', AgentSprite.colorFor('claude'), 'done', 1, th, { decor: { level, hat: gear.hat, tool: gear.tool } });
 }
 // 実績を取った・レベルが上がったときのお祝い。節目のお祝い（完了・マージ）のあとに、1 つずつ出す
 const playFx = (() => {
@@ -9566,6 +9610,10 @@ const playFx = (() => {
       const la = Play.levelOf(a.totals && a.totals.done).level;
       const lb = Play.levelOf(b.totals && b.totals.done).level;
       if (lb > la) queue.push({ msg: tr('ロボットがレベル {n} に上がりました！', { n: lb }) });
+      for (const id of Play.newGear(a, b)) {
+        const def = Play.GEAR.find((x) => x.id === id);
+        queue.push({ msg: tr('ロボットが「{title}」を手に入れました！', { title: tr(def.title) }) });
+      }
       next(1500);
     },
   };

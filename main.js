@@ -1732,6 +1732,12 @@ app.whenReady().then(async () => {
     if (remoteClient?.connected) setClientView('local');
     return { dir: r.dir, task: onboarding.practiceTask() };
   });
+  // 練習を最後までやった: 最初の実績（はじめの一歩）を記録する
+  handle('onboarding:practiceDone', async () => {
+    const r = store.completePractice();
+    if (r.changed) notifyBoard();
+    return { unlocked: r.unlocked };
+  });
   handle('repo:info', async () => {
     const repo = store.settings.repoPath;
     if (!repo) return { branches: [], current: '' };
