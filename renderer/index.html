@@ -33,6 +33,7 @@
         <div id="moreMenu" class="nav-menu more-menu hidden" role="menu" aria-label="その他">
           <button id="mobileBtn" class="nav-item" role="menuitem" title="スマホから使う: 外からスマホのブラウザでボードを見て、指示・承認・回答をします"><span data-icon="phone"></span><span>スマホ</span></button>
           <button id="worktreesBtn" class="nav-item" role="menuitem" title="完了・放置した worktree を、大きさ（node_modules を含む）と一緒に一覧して、まとめて消します"><span data-icon="folder"></span><span>worktree の片付け</span></button>
+          <button id="digestBtn" class="nav-item hidden" role="menuitem" title="今日・この1週間にマージしたもの・レビュー待ち・止まっているもの・使った金額を文章にまとめて、コピー・Slack・Notion に投稿します"><span data-icon="note"></span><span>日・週のまとめ</span></button>
           <button id="sessionsBtn" class="nav-item" role="menuitem" title="Claude Code の会話（セッション）を一覧して消します（タスクとは別に管理できます）"><span data-icon="clock"></span><span>セッション</span></button>
         </div>
       </div>
@@ -109,11 +110,16 @@
     <script src="locales/worktrees.js"></script>
     <script src="locales/flaky.js"></script>
     <script src="locales/diff-question.js"></script>
+    <script src="locales/diff-tour.js"></script>
+    <script src="locales/digest.js"></script>
     <script src="issue-ref.js"></script>
     <script src="icons.js"></script>
     <script src="diff-parse.js"></script>
+    <script src="locales/risk.js"></script>
+    <script src="diff-risk.js"></script>
     <script src="diff-comments.js"></script>
     <script src="diff-question.js"></script>
+    <script src="diff-tour.js"></script>
     <script src="markdown.js"></script>
     <script src="chat-log.js"></script>
     <script src="qr.js"></script>
@@ -130,6 +136,8 @@
     <script src="flow-view.js"></script>
     <script src="agent-sprite.js"></script>
     <script src="progress-eta.js"></script>
+    <script src="../src/similar.js"></script>
+    <script src="prompt-lint.js"></script>
     <script src="budget.js"></script>
     <script src="locales/terminal.js"></script>
     <script src="../node_modules/@xterm/xterm/lib/xterm.js"></script>
@@ -141,5 +149,6 @@
     <script src="renderer.js"></script>
     <script src="columns-editor.js"></script>
     <script src="scheduler-view.js"></script>
+    <script src="digest-view.js"></script>
   </body>
 </html>

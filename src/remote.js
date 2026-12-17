@@ -134,6 +134,7 @@ const PROXY_CHANNELS = new Set([
   'columns:save',
   'columns:reset',
   'card:create',
+  'card:estimate',
   'chat:create',
   'card:createFromIssues',
   'repo:github',
@@ -180,6 +181,9 @@ const PROXY_CHANNELS = new Set([
   'schedules:update',
   'schedules:delete',
   'schedules:run',
+  // まとめはホストのボードのもの
+  'digest:preview',
+  'digest:post',
   // サイクルもホストのボードのもの
   'cycles:create',
   'cycles:update',
@@ -203,6 +207,7 @@ const PROXY_CHANNELS = new Set([
   'card:runScript',
   'card:stopScript',
   'card:visualCompare',
+  'card:diffTour',
   'card:visualCompareResult',
   'visualCompare:login',
   'visualCompare:setPassword',
