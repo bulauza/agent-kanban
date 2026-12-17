@@ -984,6 +984,8 @@ function renderRemoteInfo() {
 // 表示する画面（カンバン管理 / タスクスケジューラ / 設定）を DOM に反映する
 function applyView() {
   $('board').classList.toggle('hidden', state.view !== 'kanban');
+  $('inboxView').classList.toggle('hidden', state.view !== 'inbox');
+  $('inboxBtn').classList.toggle('active', state.view === 'inbox');
   $('schedulerView').classList.toggle('hidden', state.view !== 'scheduler');
   $('settingsView').classList.toggle('hidden', state.view !== 'settings');
   document.querySelectorAll('#navMenu [data-view]').forEach((b) => {
@@ -1013,6 +1015,24 @@ function renderSchedulerView() {
   else $('schedulerView').innerHTML = tr('<div class="empty-state"><h2>タスクスケジューラを読み込めませんでした</h2><p>アプリを開き直しても直らないときは、最新の版に更新してください。</p></div>');
 }
 
+// 承認と質問の画面（renderer/inbox-view.js）。読み込めていなくても、ほかの画面は止めない
+function renderInboxView() {
+  if (typeof window.InboxView?.render === 'function') window.InboxView.render();
+  else $('inboxView').innerHTML = tr('<div class="empty-state"><h2>承認と質問の画面を読み込めませんでした</h2><p>アプリを開き直しても直らないときは、最新の版に更新してください。</p></div>');
+}
+// 上の「承認と質問」ボタンの件数（全部のリポジトリ）
+function renderInboxBtn() {
+  const n = typeof window.InboxView?.count === 'function' ? window.InboxView.count(state.board) : 0;
+  const el = $('inboxCount');
+  el.textContent = n > 99 ? '99+' : String(n);
+  el.classList.toggle('hidden', !n);
+  $('inboxBtn').classList.toggle('has-items', n > 0);
+}
+// 承認と質問の画面とカンバンを行き来する
+function toggleInboxView() {
+  setView(state.view === 'inbox' ? 'kanban' : 'inbox');
+}
+
 // タスクの内容をコピーして、スケジュールの登録画面を開く
 function openScheduleEditor(c) {
   if (typeof window.SchedulerView?.openEditor !== 'function') return toast(tr('タスクスケジューラを読み込めませんでした'));
@@ -1031,6 +1051,8 @@ function renderBoard() {
   renderNotifications();
   renderChatBtn();
   $('runInfo').textContent = tr('実行中 {running}/{v}', { running, v: (settings.maxParallel || 1) });
+  renderInboxBtn();
+  if (state.view === 'inbox') return renderInboxView();
   if (state.view === 'scheduler') return renderSchedulerView();
   if (state.view === 'settings') return renderSettingsViewIfStale();
 
@@ -4313,6 +4335,11 @@ function closeModal() {
 $('modal').addEventListener('mousedown', (e) => {
   if (e.target === $('modal')) closeModal();
 });
+// 承認と質問の画面のキー操作（Y・N・A など）。ダイアログが開いているときは使わない
+document.addEventListener('keydown', (e) => {
+  if (state.view !== 'inbox' || !$('modal').classList.contains('hidden') || typeof window.InboxView?.onKey !== 'function') return;
+  if (window.InboxView.onKey(e)) e.preventDefault();
+});
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (!$('skillPicker').classList.contains('hidden')) $('skillPicker').classList.add('hidden');
@@ -7454,6 +7481,7 @@ $('rcBtn').onclick = openRemoteSettings;
 $('mobileBtn').onclick = openMobileSettings;
 // アプリの中のターミナル（renderer/terminal-view.js）。画面下のパネルと、タスク詳細の「ターミナル」タブ
 $('termBtn').onclick = () => TerminalView.togglePanel();
+$('inboxBtn').onclick = toggleInboxView;
 TerminalView.init({ api, icon, toast: (msg, isErr) => toast(msg, isErr ? 'error' : 'ok'), currentCard: () => (state.selected ? card(state.selected) : null) });
 
 // ---------------- gh（GitHub CLI）の案内 ----------------

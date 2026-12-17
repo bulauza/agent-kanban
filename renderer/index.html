@@ -15,6 +15,7 @@
         <button id="navBtn" class="btn ghost nav-btn" type="button" title="画面を切り替えます" aria-label="メニュー" aria-expanded="false" aria-controls="navMenu"><span data-icon="menu"></span></button>
         <nav id="navMenu" class="nav-menu hidden" aria-label="画面の切り替え">
           <button class="nav-item" type="button" data-view="kanban"><span data-icon="logo"></span>カンバン管理</button>
+          <button class="nav-item" type="button" data-view="inbox"><span data-icon="bell"></span>承認と質問</button>
           <button class="nav-item" type="button" data-view="scheduler"><span data-icon="calendar"></span>タスクスケジューラ</button>
           <button class="nav-item" type="button" data-view="settings"><span data-icon="settings"></span>設定</button>
         </nav>
@@ -24,6 +25,7 @@
       <div class="spacer"></div>
       <span id="remoteInfo" class="pill remote-pill hidden" title="遠隔操作の状態"></span>
       <span id="runInfo" class="pill"></span>
+      <button id="inboxBtn" class="btn ghost inbox-btn" title="承認と質問: 全部のリポジトリの承認待ちと質問を1つの画面に並べ、キーボード（Y・N・A）で次々に片付けます"><span data-icon="check"></span><span class="btn-label">承認と質問</span><span id="inboxCount" class="inbox-count hidden"></span></button>
       <button id="rcBtn" class="btn ghost" title="遠隔操作（RC）: ホストの開始・別の PC への接続・SSH の鍵"><span data-icon="monitor"></span><span class="btn-label">RC設定</span></button>
       <button id="termBtn" class="btn ghost" title="ターミナル: タスクと関係なく使えるシェルを、画面の下に開きます（Ctrl + `）"><span data-icon="terminal"></span><span class="btn-label">ターミナル</span></button>
       <button id="chatBtn" class="btn chat-btn" title="タスクを作らずに、このリポジトリについてエージェントと話します"><span data-icon="chat"></span><span class="btn-label">会話</span><span id="chatCount" class="chat-count hidden"></span></button>
@@ -45,6 +47,7 @@
     <div id="interruptBanner" class="int-banner hidden"></div>
     <div class="layout">
       <main id="board" class="board"></main>
+      <main id="inboxView" class="inbox-view hidden"></main>
       <main id="schedulerView" class="scheduler-view hidden"></main>
       <main id="settingsView" class="settings-view hidden"></main>
       <div id="detailBackdrop" class="d-backdrop hidden"></div>
@@ -108,6 +111,7 @@
     <script src="locales/columns.js"></script>
     <script src="locales/worktrees.js"></script>
     <script src="locales/flaky.js"></script>
+    <script src="locales/inbox.js"></script>
     <script src="issue-ref.js"></script>
     <script src="icons.js"></script>
     <script src="diff-parse.js"></script>
@@ -129,6 +133,7 @@
     <script src="agent-sprite.js"></script>
     <script src="progress-eta.js"></script>
     <script src="../src/similar.js"></script>
+    <script src="../src/inbox.js"></script>
     <script src="prompt-lint.js"></script>
     <script src="budget.js"></script>
     <script src="locales/terminal.js"></script>
@@ -141,5 +146,6 @@
     <script src="renderer.js"></script>
     <script src="columns-editor.js"></script>
     <script src="scheduler-view.js"></script>
+    <script src="inbox-view.js"></script>
   </body>
 </html>

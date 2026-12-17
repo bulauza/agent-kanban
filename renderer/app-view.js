@@ -6,7 +6,7 @@
   else root.AppView = api;
 })(typeof self !== 'undefined' ? self : this, function () {
   const tr = (typeof module === 'object' && module.exports ? require('./i18n.js') : I18n).tr;
-  const VIEWS = ['kanban', 'scheduler', 'settings'];
+  const VIEWS = ['kanban', 'inbox', 'scheduler', 'settings'];
   const DEFAULT_VIEW = 'kanban';
   const VIEW_KEY = 'agent-kanban.view';
   // 設定画面は起動時に復元しない（次の起動は、その前のカンバンかスケジューラに戻る）
