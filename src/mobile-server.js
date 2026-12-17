@@ -59,6 +59,9 @@ const MOBILE_CHANNELS = new Set([
   'subtasks:startOne',
   'skills:list',
   'sessions:list',
+  // まとめて探す検索（見るだけ）
+  'search:query',
+  'search:doc',
   // アプリの中のターミナル。パソコンのアプリで「スマホからのターミナルを許可」にしたときだけ使える（main.js で断る）
   'terminal:available',
   'terminal:list',
