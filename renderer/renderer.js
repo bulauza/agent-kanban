@@ -408,6 +408,35 @@ function testsDetailHtml(c) {
     ${rows.length ? `<ul class="t-list">${rows.join('')}</ul>` : ''}${hidden > 0 ? `<div class="muted small">${tr('名前を読み取れなかったテストが {n} 件あります', { n: hidden })}</div>` : ''}
     ${allBtn ? `<div class="cf-actions">${allBtn}</div>` : ''}</div>`;
 }
+// 完了の条件のチェックリスト（src/done-checklist.js が c.doneChecklist に載せたもの）
+function checklistCounts(cl) {
+  const items = (cl && cl.items) || [];
+  const met = items.filter((x) => x.status === 'met').length;
+  const unverified = items.filter((x) => x.status === 'unverified').length;
+  return { total: items.length, met, unverified };
+}
+// カードの1行: 「完了の条件 満たした 3/5・未確認 2」
+function cardChecklistHtml(c) {
+  const cl = c.doneChecklist;
+  if (!cl || !(cl.items || []).length) return '';
+  const n = checklistCounts(cl);
+  const tip = cl.items.map((x) => `${x.status === 'met' ? '✓' : x.status === 'unverified' ? '?' : '-'} ${x.text}`).join('\n');
+  const state = !cl.final ? `<span class="t-zero">${tr('確認前')}</span>` : n.unverified ? `<span class="t-fail">${tr('未確認 {n}', { n: n.unverified })}</span>` : '';
+  return `<div class="card-checklist${cl.final && n.unverified ? ' has-unverified' : ''}${cl.final && !n.unverified ? ' all-met' : ''}" title="${esc(tip)}">${icon(cl.final && !n.unverified ? 'check' : 'note')}<span>${tr('完了の条件')}</span><span class="${n.met ? 't-pass' : 't-zero'}">${tr('満たした {met}/{total}', n)}</span>${state ? `<span class="t-sep">·</span>${state}` : ''}</div>`;
+}
+// 詳細の「情報」タブ: 項目ごとに 満たした／未確認 と根拠
+function checklistDetailHtml(c) {
+  const cl = c.doneChecklist;
+  if (!cl || !(cl.items || []).length) return '';
+  const n = checklistCounts(cl);
+  const mark = { met: ['check', 'dc-met', tr('満たした')], unverified: ['alert', 'dc-unverified', tr('未確認')], todo: ['note', 'dc-todo', tr('確認前')] };
+  const rows = cl.items.map((x) => {
+    const [ic, cls, label] = mark[x.status] || mark.unverified;
+    return `<li class="${cls}"><span class="dc-mark">${icon(ic)}${esc(label)}</span><div class="dc-body"><div>${esc(x.text)}</div>${x.evidence ? `<div class="muted small dc-ev">${tr('根拠')}: ${esc(x.evidence)}</div>` : ''}</div></li>`;
+  });
+  const head = cl.final ? tr('満たした {met} / 未確認 {unverified}（全 {total} 項目）', n) : tr('エージェントが作業を終えると、項目ごとに満たした／未確認と根拠が付きます');
+  return `<div class="d-checklist"><div class="t-head"><b>${tr('完了の条件')}</b> <span class="muted small">${head}</span></div><ul class="dc-list">${rows.join('')}</ul></div>`;
+}
 // PR のまだ直していないレビューコメント（件数・リンク・直してもらうボタン）
 function reviewBadgeHtml(c, s) {
   const items = c.prState === 'OPEN' ? c.prReview?.items || [] : [];
@@ -582,6 +611,113 @@ function catchUpBoxHtml(c) {
     </div>`;
 }
 
+// ---------- 同じファイルを触っているタスクの衝突予告（マージ前・作業中） ----------
+// ほかのタスクを指す名前（Issue があれば #15 など、なければタイトル）
+function overlapLabel(o) {
+  if (!o) return tr('相手のタスク');
+  if (o.issue) return IssueRef.keyOf(o.issue);
+  const t = String(o.title || '').trim();
+  return tr('「{name}」', { name: t.length > 24 ? `${t.slice(0, 23)}…` : t });
+}
+// 重なっているところの短い説明: 「auth.js」「auth.js の login()」「auth.js ほか 2 ファイル」
+function overlapWhere(files) {
+  const f = (files || [])[0];
+  if (!f) return '';
+  const name = f.file.split('/').pop();
+  const head = f.funcs && f.funcs.length ? tr('{file} の {func}()', { file: name, func: f.funcs[0] }) : name;
+  return files.length > 1 ? tr('{v} ほか {n} ファイル', { v: head, n: files.length - 1 }) : head;
+}
+// まだ「そのまま続ける」を選んでいない重なり（相手がボードにいるもの）
+function activeOverlaps(c) {
+  if (!c || c.overlapHold) return [];
+  return (c.overlaps || []).filter((x) => !x.acked && card(x.with));
+}
+// このタスクのマージを待っているタスク
+function overlapWaiters(c) {
+  return c ? (state.board.cards || []).filter((x) => x.overlapHold && x.overlapHold.with === c.id) : [];
+}
+function overlapText(c, x) {
+  return tr('{other} と {where} が重なっています', { other: overlapLabel(card(x.with)), where: overlapWhere(x.files) });
+}
+function overlapCardHtml(c) {
+  const h = c.overlapHold;
+  if (h) return `<div class="card-sub card-overlap">${icon('pause')}<span>${esc(tr('{other} のマージを待っています', { other: overlapLabel(card(h.with)) }))}</span></div>`;
+  const waiters = overlapWaiters(c);
+  const list = activeOverlaps(c);
+  const lines = [];
+  if (list.length) {
+    const more = list.length > 1 ? tr('（ほか {n} 件のタスク）', { n: list.length - 1 }) : '';
+    const tip = list.map((x) => `${overlapLabel(card(x.with))}: ${x.files.map((f) => f.file + (f.funcs.length ? ` (${f.funcs.map((n) => `${n}()`).join(', ')})` : '')).join(', ')}`).join('\n');
+    lines.push(`<div class="card-sub card-overlap card-act" title="${esc(tip)}">${icon('conflict')}<span>${esc(overlapText(c, list[0]) + more)}</span></div>`);
+  }
+  if (waiters.length) lines.push(`<div class="card-sub card-overlap">${icon('merge')}<span>${esc(tr('{other} がこのタスクのマージを待っています', { other: waiters.map((w) => overlapLabel(w)).join(tr('・')) }))}</span></div>`);
+  return lines.join('');
+}
+// マージボタン: レビュー中のタスクだけ押せる
+function overlapMergeBtn(target, label) {
+  const ok = target && (target.status === 'review' || target.status === 'failed') && !target.conflict && !target.mergeQueue;
+  const why = !target ? '' : target.status === 'running' || target.status === 'queued' ? tr('動いている間はマージできません。終わるのを待つか、待たせてください') : !ok ? tr('今はマージできません') : tr('マージの画面を開きます');
+  return `<button class="btn" data-cact="ovMerge" data-cid="${esc(target.id)}" title="${esc(why)}"${ok ? '' : ' disabled'}>${icon('merge')}${esc(label)}</button>`;
+}
+function overlapWaitBtn(target, other, label) {
+  const ok = !target.overlapHold && !target.mergeQueue && !(other.overlapHold && other.overlapHold.with === target.id);
+  const tip = target.status === 'running' || target.status === 'queued' ? tr('いま止めて、相手がマージされたら自動で続けます') : tr('相手がマージされるまで待ちます');
+  return `<button class="btn" data-cact="ovWait" data-cid="${esc(target.id)}" data-with="${esc(other.id)}" title="${esc(tip)}"${ok ? '' : ' disabled'}>${icon('pause')}${esc(label)}</button>`;
+}
+function overlapBoxHtml(c) {
+  if (isChat(c)) return '';
+  const out = [];
+  const h = c.overlapHold;
+  if (h) {
+    const o = card(h.with);
+    const other = overlapLabel(o);
+    out.push(`<div class="cf-box ok ov-box">
+      <b>${icon('pause')}${esc(tr('{other} のマージを待っています', { other }))}</b>
+      ${(h.files || []).length ? `<ul class="cf-files">${h.files.map((f) => `<li class="mono">${esc(f)}</li>`).join('')}</ul>` : ''}
+      <p class="muted small">${esc(h.stopped || (h.pending && h.pending.prompt) ? tr('{other} がマージされるか完了したら、自動で続きを動かします。', { other }) : tr('{other} がマージされるか完了したら、待つのをやめます。', { other }))}</p>
+      <div class="cf-actions"><button class="btn primary" data-cact="ovRelease">${icon('play')}${esc(tr('待つのをやめて続ける'))}</button>${o ? `<button class="btn ghost" data-cact="ovOpen" data-cid="${esc(o.id)}">${esc(tr('{other} を開く', { other }))}</button>` : ''}</div>
+    </div>`);
+  }
+  for (const x of activeOverlaps(c)) {
+    const o = card(x.with);
+    const other = overlapLabel(o);
+    const files = x.files.map((f) => `<li class="mono">${esc(f.file)}${f.funcs.length ? ` <span class="muted">${esc(f.funcs.map((n) => `${n}()`).join(', '))}</span>` : ''}</li>`).join('');
+    out.push(`<div class="cf-box ov-box">
+      <b>${icon('conflict')}${esc(overlapText(c, x))}</b>
+      <p class="muted small">${esc(tr('どちらも、マージ前のこのファイルを変えています（関数名は、両方で同じ関数を触っているもの）。このままだと、あとからマージする方でコンフリクトしやすくなります。'))}</p>
+      <ul class="cf-files">${files}</ul>
+      <div class="ov-row"><span class="muted small">${esc(tr('片方を待たせる'))}</span>${overlapWaitBtn(c, o, tr('このタスク'))}${overlapWaitBtn(o, c, other)}</div>
+      <div class="ov-row"><span class="muted small">${esc(tr('先に片方をマージ'))}</span>${overlapMergeBtn(c, tr('このタスク'))}${overlapMergeBtn(o, other)}</div>
+      <div class="cf-actions"><button class="btn ghost" data-cact="ovContinue" data-with="${esc(o.id)}" title="${esc(tr('今の重なりは知らせません。重なるファイルが増えたら、また知らせます'))}">${esc(tr('そのまま続ける'))}</button><button class="btn ghost" data-cact="ovOpen" data-cid="${esc(o.id)}">${esc(tr('{other} を開く', { other }))}</button></div>
+    </div>`);
+  }
+  const waiters = overlapWaiters(c);
+  if (waiters.length) {
+    const names = waiters.map((w) => overlapLabel(w)).join(tr('・'));
+    out.push(`<div class="cf-box ok ov-box">
+      <b>${icon('merge')}${esc(tr('{other} がこのタスクのマージを待っています', { other: names }))}</b>
+      <p class="muted small">${esc(tr('このタスクをマージ（または完了）すると、待っているタスクが自動で続きます。'))}</p>
+      <div class="cf-actions">${overlapMergeBtn(c, tr('このタスクをマージ'))}</div>
+    </div>`);
+  }
+  return out.join('');
+}
+async function overlapAction(c, act, el) {
+  const withId = el && el.dataset.with;
+  if (act === 'ovOpen') return card(c.id) && select(c.id);
+  if (act === 'ovMerge') {
+    if (state.selected !== c.id) await select(c.id);
+    return openMerge(c);
+  }
+  if (act === 'ovWait') {
+    const r = await run(() => api.waitForOverlap(c.id, withId));
+    if (r) toast(r.stopped ? tr('{task} を止めて、{other} のマージを待たせました', { task: overlapLabel(c), other: overlapLabel(card(withId)) }) : tr('{task} に {other} のマージを待たせました', { task: overlapLabel(c), other: overlapLabel(card(withId)) }), 'ok');
+    return;
+  }
+  if (act === 'ovRelease') return run(() => api.releaseOverlapHold(c.id));
+  if (act === 'ovContinue') return run(() => api.continueOverlap(c.id, withId));
+}
+
 // サブタスクを親のブランチにマージしたときのコンフリクト（親のカードに出す。サブタスクのカードにも、親を操作するボタンとして出す）
 function subConflictBoxHtml(c, files, busy, who) {
   const k = c.conflict;
@@ -615,7 +751,8 @@ function subtaskConflictHtml(k) {
   return box ? box.replace(/data-cact="openSub"[^>]*>[^<]*<\/button>/, `data-cact="openParent">${tr('親のタスクを開く')}</button>`).replace(/data-cact="/g, `data-cid="${esc(p.id)}" data-cact="`) : '';
 }
 
-async function conflictAction(c, act) {
+async function conflictAction(c, act, el) {
+  if (act.startsWith('ov')) return overlapAction(c, act, el);
   if (act === 'catchMerge' || act === 'catchRebase') {
     const mode = act === 'catchRebase' ? 'rebase' : 'merge';
     const base = (c.baseSync && c.baseSync.base) || c.baseBranch;
@@ -702,6 +839,7 @@ function cardHtml(c) {
       ${c.mergeQueueError && !c.mergeQueue && (c.status === 'review' || c.status === 'failed') ? `<div class="card-err" title="${esc(c.mergeQueueError)}">${icon('alert')}<span>${esc(tr('マージキューから外れました: {reason}', { reason: c.mergeQueueError.split('\n')[0] }))}</span></div>` : ''}
       ${showCardSprite(c) ? spriteCanvasHtml(c, 'mini') : ''}
       ${cardEtaHtml(c)}
+      ${cardChecklistHtml(c)}
       ${cardTestsHtml(c)}
       ${cardBgHtml(c)}
       ${isChat(c) && c.lastMessage && !waiting ? `<div class="card-msg">${esc(plainText(c.lastMessage))}</div>` : ''}
@@ -709,6 +847,8 @@ function cardHtml(c) {
       ${hasPlanPending(c) ? tr('<div class="card-msg card-spec">{v}実装の前の計画が出ています。開いて、OK・直す・やめるを選んでください</div>', { v: (icon('flag')) }) : ''}
       ${hasSubtaskProposal(c) ? tr('<div class="card-msg card-spec">{v}サブタスクに分けて進めることを提案しています。開いて、サブタスクでやるかを選んでください</div>', { v: (icon('branch')) }) : ''}
       ${baseSyncCardHtml(c)}
+      ${overlapCardHtml(c)}
+      ${cardRiskHtml(c)}
       ${subtasksRunning(c) ? `<div class="card-msg card-sub${subNeedsYou(c) ? ' card-act' : ''}">${icon('branch')}<span>${esc(subPhaseText(c))}</span></div>` : ''}
       ${c.budgetHold ? `<div class="card-msg card-act">${icon('pause')}<span>${esc(tr('予算の上限で止めました。開いて、続けるかを選んでください'))}</span></div>` : ''}
       ${isInterrupted(c) ? tr('<div class="int-quick"><button class="btn small primary" data-resume="{id}" title="中断したところから続けます">{v}再開</button></div>', { id: (c.id), v: (icon('play')) }) : ''}
@@ -720,6 +860,14 @@ function cardHtml(c) {
         ${c.costUsd ? `<span class="card-cost">$${c.costUsd.toFixed(2)}</span>` : ''}
       </div>
     </div>`;
+}
+
+// 差分の「危ないところ」（renderer/diff-risk.js。c.risk はアプリ本体がレビュー待ちの差分から作る）
+function cardRiskHtml(c) {
+  const r = c.risk;
+  if (!r || !r.reasons || !r.reasons.length || !(c.status === 'review' || c.status === 'failed')) return '';
+  const tip = [tr('注意して見るところ（差分のタブで印を付けています）'), ...DiffRisk.detailLines(r)].join('\n');
+  return `<div class="card-skill-row"><span class="risk-chip lvl-${esc(r.level)}" title="${esc(tip)}">${icon('alert')}${esc(DiffRisk.summary(r))}</span></div>`;
 }
 
 // 進捗の見える化（renderer/agent-sprite.js）: エージェントのロボットと TODO の進み具合を Canvas で動かす
@@ -987,6 +1135,7 @@ function renderRemoteInfo() {
 function applyView() {
   $('board').classList.toggle('hidden', state.view !== 'kanban');
   $('schedulerView').classList.toggle('hidden', state.view !== 'scheduler');
+  $('awayView').classList.toggle('hidden', state.view !== 'away');
   $('settingsView').classList.toggle('hidden', state.view !== 'settings');
   document.querySelectorAll('#navMenu [data-view]').forEach((b) => {
     const on = b.dataset.view === state.view;
@@ -1015,6 +1164,12 @@ function renderSchedulerView() {
   else $('schedulerView').innerHTML = tr('<div class="empty-state"><h2>タスクスケジューラを読み込めませんでした</h2><p>アプリを開き直しても直らないときは、最新の版に更新してください。</p></div>');
 }
 
+// 「留守のあいだ」の画面を描く。away-view.js が読み込めていなくても、ほかの画面は止めない
+function renderAwayView() {
+  if (typeof window.AwayView?.render === 'function') window.AwayView.render();
+  else $('awayView').innerHTML = tr('<div class="empty-state"><h2>「留守のあいだ」を読み込めませんでした</h2><p>アプリを開き直しても直らないときは、最新の版に更新してください。</p></div>');
+}
+
 // タスクの内容をコピーして、スケジュールの登録画面を開く
 function openScheduleEditor(c) {
   if (typeof window.SchedulerView?.openEditor !== 'function') return toast(tr('タスクスケジューラを読み込めませんでした'));
@@ -1028,12 +1183,15 @@ function renderBoard() {
   renderRemoteInfo();
   // Claude Code を使わない設定なら、Claude Code の会話の一覧は出さない
   $('sessionsBtn').classList.toggle('hidden', !enabledAgents(settings).includes('claude'));
+  $('digestBtn').classList.toggle('hidden', settings.digestEnabled !== true); // 日・週のまとめ（設定でオンのときだけ）
   // 会話は同時実行数に数えない
   const running = cards.filter((c) => c.status === 'running' && !isChat(c)).length;
   renderNotifications();
   renderChatBtn();
   $('runInfo').textContent = tr('実行中 {running}/{v}', { running, v: (settings.maxParallel || 1) });
+  window.AwayView?.renderBanner();
   if (state.view === 'scheduler') return renderSchedulerView();
+  if (state.view === 'away') return renderAwayView();
   if (state.view === 'settings') return renderSettingsViewIfStale();
 
   if (!settings.repoPath) {
@@ -1379,6 +1537,63 @@ function budgetBoxHtml(c) {
 }
 
 // タスクごとの上限を変えるダイアログ
+// ---- タスクの振り返り（GIF・スライド。src/recap.js） ----
+// 作業が終わった（レビュー待ち・完了・エラー）タスクだけ。会話は対象にしない
+function canRecap(c) {
+  return !!c && !isChat(c) && !!api.recap && ['review', 'done', 'failed'].includes(c.status);
+}
+const RECAP_HIDE_KEY = 'recapHide';
+function recapHidePrefs() {
+  try {
+    const v = JSON.parse(localStorage.getItem(RECAP_HIDE_KEY) || '{}');
+    return { hideCost: v.hideCost === true, hidePrompt: v.hidePrompt === true };
+  } catch {
+    return { hideCost: false, hidePrompt: false };
+  }
+}
+function openRecapDialog(c) {
+  const p = recapHidePrefs();
+  openModal(
+    `<h2>${icon('image')}${esc(tr('タスクの振り返り'))}</h2>
+     <p class="muted small">${esc(tr('指示 → 主な操作 → 画面の変化 → マージ を、GIF とスライドにまとめます。PR の説明やチームへの共有、SNS への投稿に使えます。画面の比較で撮った画像がないときは、画面の変化の代わりに変更の要約を入れます。'))}</p>
+     <label class="check"><input type="checkbox" id="rcHideCost" ${p.hideCost ? 'checked' : ''} /> ${esc(tr('費用を隠す'))}</label>
+     <label class="check"><input type="checkbox" id="rcHidePrompt" ${p.hidePrompt ? 'checked' : ''} /> ${esc(tr('指示の本文を隠す（タイトルだけにする）'))}</label>
+     <div id="rcPreview" class="recap-preview"></div>
+     <div class="modal-actions">
+       <button class="btn ghost" id="rcClose">${esc(tr('閉じる'))}</button>
+       <button class="btn" id="rcShow" hidden>${esc(tr('PNG のフォルダを開く'))}</button>
+       <button class="btn" id="rcSaveHtml" hidden>${esc(tr('スライドを保存…'))}</button>
+       <button class="btn" id="rcSaveGif" hidden>${esc(tr('GIF を保存…'))}</button>
+       <button class="btn primary" id="rcMake">${esc(tr('作る'))}</button>
+     </div>`,
+    () => {
+      const draw = (r) => {
+        const has = !!(r && r.gifUrl);
+        $('rcPreview').innerHTML = has
+          ? `<img src="${esc(r.gifUrl)}" alt="${esc(tr('振り返りの GIF'))}" /><div class="muted small">${esc(tr('GIF {size} · スライド {n} 枚 · {at}', { size: `${Math.max(1, Math.round(r.size / 1024))} KB`, n: r.slides.length, at: new Date(r.at).toLocaleString(I18n.locale()) }))}</div>`
+          : '';
+        for (const id of ['rcShow', 'rcSaveHtml', 'rcSaveGif']) $(id).hidden = !has;
+        $('rcMake').textContent = has ? tr('作り直す') : tr('作る');
+      };
+      api.recapResult(c.id).then(draw).catch(() => draw(null));
+      $('rcClose').onclick = closeModal;
+      $('rcMake').onclick = async () => {
+        const opts = { hideCost: $('rcHideCost').checked, hidePrompt: $('rcHidePrompt').checked };
+        localStorage.setItem(RECAP_HIDE_KEY, JSON.stringify(opts));
+        const r = await runBusy(tr('振り返りを作っています…'), () => api.recap(c.id, opts), tr('振り返りを作りました'));
+        if (r && $('rcPreview')) draw(r);
+      };
+      const save = async (kind) => {
+        const r = await run(() => api.recapSave(c.id, kind));
+        if (r && r.path) toast(tr('{file} に保存しました', { file: r.path }), 'ok');
+      };
+      $('rcSaveGif').onclick = () => save('gif');
+      $('rcSaveHtml').onclick = () => save('html');
+      $('rcShow').onclick = () => run(() => api.recapShow(c.id));
+    },
+  );
+}
+
 function openBudgetDialog(c) {
   const s = state.board.settings;
   const own = (k) => (c[k] === undefined || c[k] === null ? '' : String(c[k]));
@@ -1500,6 +1715,10 @@ function updateTabsFor(c) {
   $('subtasksTab').classList.toggle('hidden', !subs);
   // 「画面」タブは、画面の比較を ON にしたプロジェクトか、前に撮った結果があるタスクにだけ出す
   const vc = CompareView.visible(c, state.board.settings) && !hide.includes('worktree');
+  // 「動作確認」タブは、動作確認を ON にしたプロジェクトか、前に録画したタスクにだけ出す
+  const av = VerifyView.visible(c, state.board.settings) && !hide.includes('worktree');
+  $('verifyTab').classList.toggle('hidden', !av);
+  if (!av && state.tab === 'verify') setTab('chat');
   $('compareTab').classList.toggle('hidden', !vc);
   if (!vc && state.tab === 'compare') setTab('chat');
   if (!subs && state.tab === 'subtasks') setTab('progress');
@@ -2744,10 +2963,55 @@ function startTitleEdit(id) {
   input.onblur = () => finish(true);
 }
 
+// ---- エディタで開く（VS Code・Cursor・JetBrains） ----
+// 使えるエディタはこのマシンで探す（遠隔操作中にホストのタブを見ているときは、ホストのフォルダなので出さない）
+const EDITOR_PREF_KEY = 'wtk.preferredEditor';
+const editorUi = { list: null, loading: false, at: 0, preferred: localStorage.getItem(EDITOR_PREF_KEY) || '' };
+
+function loadEditors({ force = false } = {}) {
+  if (editorUi.loading || (!force && editorUi.list && Date.now() - editorUi.at < 60000)) return;
+  if (!api.listEditors) return;
+  editorUi.loading = true;
+  api.listEditors()
+    .then((list) => {
+      editorUi.list = Array.isArray(list) ? list : [];
+      editorUi.at = Date.now();
+    })
+    .catch(() => {})
+    .finally(() => {
+      editorUi.loading = false;
+      if (state.selected) renderDetailHead();
+    });
+}
+
+function preferredEditor() {
+  const list = editorUi.list || [];
+  return list.find((e) => e.id === editorUi.preferred) || list[0] || null;
+}
+
+function editorButtonHtml() {
+  if (viewingHost()) return '';
+  loadEditors();
+  const list = editorUi.list || [];
+  if (!list.length) return '';
+  const cur = preferredEditor();
+  const main = `<button class="btn ghost editor-open" data-act="editor" data-editor="${esc(cur.id)}" title="${esc(tr('この worktree を {name} で開きます。直したところは、次の追加指示でエージェントに伝えます', { name: cur.label }))}">${icon('code')}${esc(tr('{name} で開く', { name: cur.label }))}</button>`;
+  if (list.length < 2) return main;
+  const opts = list.map((e) => `<option value="${esc(e.id)}"${e.id === cur.id ? ' selected' : ''}>${esc(e.label)}</option>`).join('');
+  return `<span class="editor-split">${main}<select class="editor-pick" data-editor-pick title="${esc(tr('開くエディタを選ぶ'))}" aria-label="${esc(tr('開くエディタを選ぶ'))}">${opts}</select></span>`;
+}
+
+function openInEditor(c, id) {
+  if (!c || !id) return;
+  editorUi.preferred = id;
+  localStorage.setItem(EDITOR_PREF_KEY, id);
+  run(() => api.openInEditor(c.id, id));
+}
+
 function renderDetailHead() {
   const c = card(state.selected);
   if (!c) return closeDetailOrBack();
-  const sig = JSON.stringify([c.conflict, c.conflictResolved, c.baseSync, c.status, c.title, c.error, c.branch, c.worktreePath, c.costUsd, c.permissions, c.alwaysAllow, c.mergedInto, c.pushedTo, c.prUrl, c.prBase, c.prState, c.prMergeable, c.prChecks, c.ciFix, c.testReport && [c.testReport.script, c.testReport.ci].map((r) => r && [r.at, r.passed, r.failed, r.failedTests, r.newFailed]), c.testFix, c.prReview, c.reviewFix, state.board.settings.integration, c.sessionId, c.forkNext, c.sessions, c.questions, c.awaitingReply, c.specState, c.specQuestions, c.planGate, c.interrupted, c.agent, c.relay, c.compete, competitors(c).map((x) => [x.id, x.status, x.branch]), relayKidsSig(c), c.subtasks, c.subtaskProposal, c.subtaskOf, subKidsSig(c), c.cycleIds, state.board.cycles, c.mergeQueue, c.mergeQueueError, mergeQueuePos(c)]);
+  const sig = JSON.stringify([c.conflict, c.conflictResolved, c.baseSync, c.status, c.title, c.error, c.branch, c.worktreePath, c.costUsd, c.permissions, c.alwaysAllow, c.mergedInto, c.pushedTo, c.prUrl, c.prBase, c.prState, c.prMergeable, c.prChecks, c.ciFix, c.testReport && [c.testReport.script, c.testReport.ci].map((r) => r && [r.at, r.passed, r.failed, r.failedTests, r.newFailed]), c.testFix, c.doneChecklist && [c.doneChecklist.at, c.doneChecklist.items], c.prReview, c.reviewFix, state.board.settings.integration, c.sessionId, c.forkNext, c.sessions, c.questions, c.awaitingReply, c.specState, c.specQuestions, c.planGate, c.interrupted, c.agent, c.relay, c.compete, competitors(c).map((x) => [x.id, x.status, x.branch]), relayKidsSig(c), c.subtasks, c.subtaskProposal, c.subtaskOf, subKidsSig(c), c.cycleIds, state.board.cycles, c.mergeQueue, c.mergeQueueError, mergeQueuePos(c), editorUi.list, editorUi.preferred, viewingHost()]);
   if (sig === state.headSig) return;
   state.headSig = sig;
   const s = c.status;
@@ -2774,7 +3038,9 @@ function renderDetailHead() {
     // 完了したタスクは開き直さない。修正は別のタスクにする（このタスクのやりとりを引き継ぐ）
     s === 'done' && tr('<button class="btn" data-act="fixTask" title="このタスクのやりとり（完了後の会話も含む）を引き継いで、修正のための新しいタスクを作ります">{v}修正タスクを作る</button>', { v: (icon('wrench')) }),
     (c.worktreePath || isNoGit(c)) && tr('<button class="btn ghost" data-act="open">フォルダを開く</button>'),
+    (c.worktreePath || isNoGit(c)) && editorButtonHtml(),
     CycleView.detailButtonHtml(c),
+    canRecap(c) && `<button class="btn ghost" data-act="recap" title="${esc(tr('このタスクの流れ（指示 → 主な操作 → 画面の変化 → マージ）を、GIF とスライドにまとめます'))}">${icon('image')}${esc(tr('振り返り'))}</button>`,
     AppView.canSchedule(c) && tr('<button class="btn ghost" data-act="schedule" title="このタスクの内容をコピーして、スケジュールに登録します（添付ファイルはコピーしません）">{v}スケジュール登録</button>', { v: (icon('calendar')) }),
     // 完了したタスク（完了後の会話の途中も含む）は削除できない
     s !== 'done' && !c.afterDone && tr('<button class="btn danger" data-act="discard">破棄</button>'),
@@ -2814,7 +3080,7 @@ function renderDetailHead() {
 function detailMetaHtml(c) {
   const s = c.status;
   const chat = isChat(c);
-  return testsDetailHtml(c) + tr('<dl class="d-meta">\n      {v}\n      {v2}\n      <dt>モデル</dt><dd>{v3}</dd>\n      {v4}\n      {v5}\n      {v6}\n      {v7}\n      {v8}\n      {v9}\n      {v10}\n      {v11}\n      {v12}\n      {v13}\n    </dl>', { v: (c.issue ? `<dt>Issue</dt><dd><a class="issue-chip" data-url="${esc(c.issue.url)}">${esc(IssueRef.keyOf(c.issue))}</a> ${esc(c.issue.url)}</dd>` : ''), v2: (!chat || c.persona ? tr('<dt>エージェント</dt><dd>{v}{v2}{v3}</dd>', { v: (personaIcon(c.persona, agentOf(c))), v2: (esc(whoLabel(agentOf(c), c.persona))), v3: (c.persona && c.persona.description ? ` <span class="muted small">${esc(c.persona.description)}</span>` : '') }) : ''), v3: (c.model ? esc(c.model) : settingsModel(agentOf(c)) ? tr('{v} <span class="muted small">（設定の既定）</span>', { v: (esc(settingsModel(agentOf(c)))) }) : tr('<span class="muted small">CLI の既定</span>')), v4: (sessionRowHtml(c)), v5: (chat ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（worktree は作りません）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v6: (!chat && c.readOnly ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（ソースを変更しないタスク。worktree は作らず、ファイルを書き換えるツールを止めて、このフォルダで動かします。作ったものはチャットに出ます）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v7: (!chat && isNoGit(c) && !c.readOnly ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（git で管理していないフォルダ。worktree は作らず、このフォルダで直接動かします）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v8: (c.branch ? tr('<dt>ブランチ</dt><dd>{branch} ← {baseBranch}</dd>', { branch: (esc(c.branch)), baseBranch: (esc(c.baseBranch)) }) : ''), v9: (c.worktreePath ? `<dt>worktree</dt><dd class="mono">${esc(c.worktreePath)}</dd>` : ''), v10: (c.prUrl ? `<dt>${prTr(c, 'PR')}</dt><dd><a class="issue-chip" data-url="${esc(c.prUrl)}">${esc(c.prUrl)}</a>${c.prBase ? ` → ${esc(c.prBase)}` : ''}${c.prState === 'MERGED' ? tr('（マージ済み）') : c.prState === 'CLOSED' ? tr('（閉じられました）') : ''}${c.prState === 'OPEN' && c.prMergeable === 'CONFLICTING' ? tr(' <span class="badge b-conflict">コンフリクト</span>{v}', { v: (c.worktreePath && !c.conflict && (s === 'review' || s === 'failed') ? tr(' <button class="btn small" data-act="prConflict">解消する</button>') : '') }) : ''}${ciBadgeHtml(c, s)}${reviewBadgeHtml(c, s)}</dd>` : ''), v11: ((c.mergedInto || []).length ? tr('<dt>マージ済み</dt><dd>{v}</dd>', { v: (c.mergedInto.map((b) => esc(b) + ((c.pushedTo || []).includes(b) ? tr('（origin にも push 済み）') : '')).join(', ')) }) : ''), v12: (c.costUsd ? tr('<dt>コスト</dt><dd>${v}</dd>', { v: (c.costUsd.toFixed(3)) }) : ''), v13: ((c.alwaysAllow || []).length ? tr('<dt>常に許可</dt><dd>{v}</dd>', { v: (c.alwaysAllow.map(esc).join(', ')) }) : '') });
+  return checklistDetailHtml(c) + testsDetailHtml(c) + tr('<dl class="d-meta">\n      {v}\n      {v2}\n      <dt>モデル</dt><dd>{v3}</dd>\n      {v4}\n      {v5}\n      {v6}\n      {v7}\n      {v8}\n      {v9}\n      {v10}\n      {v11}\n      {v12}\n      {v13}\n    </dl>', { v: (c.issue ? `<dt>Issue</dt><dd><a class="issue-chip" data-url="${esc(c.issue.url)}">${esc(IssueRef.keyOf(c.issue))}</a> ${esc(c.issue.url)}</dd>` : ''), v2: (!chat || c.persona ? tr('<dt>エージェント</dt><dd>{v}{v2}{v3}</dd>', { v: (personaIcon(c.persona, agentOf(c))), v2: (esc(whoLabel(agentOf(c), c.persona))), v3: (c.persona && c.persona.description ? ` <span class="muted small">${esc(c.persona.description)}</span>` : '') }) : ''), v3: (c.model ? esc(c.model) : settingsModel(agentOf(c)) ? tr('{v} <span class="muted small">（設定の既定）</span>', { v: (esc(settingsModel(agentOf(c)))) }) : tr('<span class="muted small">CLI の既定</span>')), v4: (sessionRowHtml(c)), v5: (chat ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（worktree は作りません）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v6: (!chat && c.readOnly ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（ソースを変更しないタスク。worktree は作らず、ファイルを書き換えるツールを止めて、このフォルダで動かします。作ったものはチャットに出ます）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v7: (!chat && isNoGit(c) && !c.readOnly ? tr('<dt>場所</dt><dd class="mono">{repoPath} <span class="muted small">（git で管理していないフォルダ。worktree は作らず、このフォルダで直接動かします）</span></dd>', { repoPath: (esc(c.repoPath)) }) : ''), v8: (c.branch ? tr('<dt>ブランチ</dt><dd>{branch} ← {baseBranch}</dd>', { branch: (esc(c.branch)), baseBranch: (esc(c.baseBranch)) }) : ''), v9: (c.worktreePath ? `<dt>worktree</dt><dd class="mono">${esc(c.worktreePath)}</dd>` : ''), v10: (c.prUrl ? `<dt>${prTr(c, 'PR')}</dt><dd><a class="issue-chip" data-url="${esc(c.prUrl)}">${esc(c.prUrl)}</a>${c.prBase ? ` → ${esc(c.prBase)}` : ''}${c.prState === 'MERGED' ? tr('（マージ済み）') : c.prState === 'CLOSED' ? tr('（閉じられました）') : ''}${c.prState === 'OPEN' && c.prMergeable === 'CONFLICTING' ? tr(' <span class="badge b-conflict">コンフリクト</span>{v}', { v: (c.worktreePath && !c.conflict && (s === 'review' || s === 'failed') ? tr(' <button class="btn small" data-act="prConflict">解消する</button>') : '') }) : ''}${ciBadgeHtml(c, s)}${reviewBadgeHtml(c, s)}</dd>` : ''), v11: ((c.mergedInto || []).length ? tr('<dt>マージ済み</dt><dd>{v}</dd>', { v: (c.mergedInto.map((b) => esc(b) + ((c.pushedTo || []).includes(b) ? tr('（origin にも push 済み）') : '')).join(', ')) }) : ''), v12: (c.costUsd ? tr('<dt>コスト</dt><dd>${v}</dd>', { v: (c.costUsd.toFixed(3)) }) : ''), v13: ((c.alwaysAllow || []).length ? tr('<dt>常に許可</dt><dd>{v}</dd>', { v: (c.alwaysAllow.map(esc).join(', ')) }) : '') });
 }
 
 function renderInfo(c) {
@@ -2930,6 +3196,14 @@ function logActionClick(e) {
   if (e.target.closest('[data-act], [data-goto], [data-cact]')) detailAction(e);
 }
 $('detailHead').addEventListener('click', (e) => detailAction(e));
+// エディタを選び直したら、そのエディタで開く（次からはそれを使う）
+$('detailHead').addEventListener('change', (e) => {
+  const pick = e.target.closest('[data-editor-pick]');
+  if (!pick) return;
+  state.headSig = '';
+  openInEditor(card(state.selected), pick.value);
+  renderDetailHead();
+});
 // 詳細のボタン（上の段・チャットの最後・進捗タブ）
 async function detailAction(e) {
   const sa = e.target.closest('[data-sact]');
@@ -2941,7 +3215,7 @@ async function detailAction(e) {
   const ca = e.target.closest('[data-cact]');
   if (ca) {
     const c = card(ca.dataset.cid || state.selected); // サブタスクのカードに出した親のコンフリクトは、親のカードを操作する
-    if (c) conflictAction(c, ca.dataset.cact);
+    if (c) conflictAction(c, ca.dataset.cact, ca);
     return;
   }
   const chip = e.target.closest('.issue-chip');
@@ -2967,6 +3241,7 @@ async function detailAction(e) {
   if (act === 'dismissBudget') run(() => api.dismissBudget(c.id));
   if (act === 'stop') runBusy(tr('停止しています…'), () => api.stop(c.id));
   if (act === 'open') run(() => api.open(c.id));
+  if (act === 'editor') openInEditor(c, btn.dataset.editor);
   if (act === 'merge') openMerge(c);
   if (act === 'unqueueMerge') {
     const running = c.mergeQueue && c.mergeQueue.state === 'running';
@@ -2999,6 +3274,7 @@ async function detailAction(e) {
     return;
   }
   if (act === 'schedule') return openScheduleEditor(c);
+  if (act === 'recap') return openRecapDialog(c);
   if (act === 'cycles') return CycleView.openCardCycles(c);
   if (act === 'discard' && isChat(c)) {
     if (confirm(tr('会話「{title}」をボードから削除しますか？\n{v}', { title: (c.title), v: (agentOf(c) === 'claude' ? tr('（Claude Code の会話の記録は残るので、あとで「既存の会話」から引き継げます）') : '') }))) {
@@ -3140,6 +3416,7 @@ function chatActionsHtml(c) {
     conflictBoxHtml(c),
     subtaskConflictHtml(c),
     catchUpBoxHtml(c),
+    overlapBoxHtml(c),
     subtaskApproveHtml(c),
     subtaskChatBoxHtml(c),
     questionFormHtml(c),
@@ -3274,7 +3551,7 @@ function chatPending(c) {
   return !!(c && ((c.questions || []).length || isSpecPending(c) || hasPlanPending(c) || hasSubtaskProposal(c) || (c.awaitingReply && (c.status === 'review' || c.status === 'failed'))));
 }
 function hasChatActions(c) {
-  return !!(c && (chatPending(c) || isInterrupted(c) || budgetBoxHtml(c) || conflictBoxHtml(c) || subtaskConflictHtml(c) || subtaskNeedsCheck(c) || pendingLearnings(c).length));
+  return !!(c && (chatPending(c) || isInterrupted(c) || budgetBoxHtml(c) || conflictBoxHtml(c) || subtaskConflictHtml(c) || subtaskNeedsCheck(c) || pendingLearnings(c).length || activeOverlaps(c).length));
 }
 // 中身が変わったときだけ描き直す（選びかけのラジオや入力中の文字を消さない）
 function drawLogActions(c, force) {
@@ -3430,7 +3707,7 @@ const DIFF_BIG = 600; // これより行数が多いファイルは最初は折�
 // 折りたたみ・表示状態（更新しても保つ）
 // split: 左右に並べて表示する（次に開いたときも同じ表示にする）。full: 画面に大きくモーダルで出す
 const DIFF_SPLIT_KEY = 'agent-kanban.diffSplit';
-const diffUi = { cardId: null, collapsedDirs: new Set(), collapsedFiles: new Set(), openedBig: new Set(), tree: true, active: null, split: localStorage.getItem(DIFF_SPLIT_KEY) === '1', full: false, files: [], comments: new Map(), form: null, nextComment: 1, sending: false };
+const diffUi = { cardId: null, collapsedDirs: new Set(), collapsedFiles: new Set(), openedBig: new Set(), tree: true, active: null, split: localStorage.getItem(DIFF_SPLIT_KEY) === '1', full: false, files: [], risk: null, comments: new Map(), form: null, nextComment: 1, sending: false, asking: false, tourOn: true, step: 0, tourSig: '', qsig: '', redraw: null };
 
 function diffTreeHtml(node, depth) {
   const pad = (d) => `style="padding-left:${8 + d * 14}px"`;
@@ -3443,29 +3720,58 @@ function diffTreeHtml(node, depth) {
   for (const f of node.files) {
     const [, cls] = DIFF_STATUS[f.file.status] || ['', 'fm'];
     const nums = f.file.binary ? '' : `<span class="dv-n"><span class="add">+${f.file.add}</span> <span class="del">-${f.file.del}</span></span>`;
-    html += `<li><div class="dv-row dv-file ${diffUi.active === f.file.path ? 'active' : ''}" data-file="${f.index}" ${pad(depth)} title="${esc(f.file.path)}"><span class="dv-dot ${cls}"></span><span class="dv-name">${esc(f.name)}</span>${nums}</div></li>`;
+    html += `<li><div class="dv-row dv-file ${diffUi.active === f.file.path ? 'active' : ''}" data-file="${f.index}" ${pad(depth)} title="${esc(f.file.path)}"><span class="dv-dot ${cls}"></span><span class="dv-name">${esc(f.name)}</span>${diffRiskMark(f.file.path)}${nums}</div></li>`;
   }
   return html;
 }
 
 // 左右に並べた表示（左が元、右が変更後）
 // ---- 行コメント: カードごとの下書き。送るまで貯めて、まとめて追加指示にする（アプリを閉じると消える） ----
-// form: 今開いている入力欄（{ path, side, line, code, id, text }。id があれば既存のコメントの編集）
+// form: 今開いている入力欄（{ path, side, line, code, id, text, mode, qa }。id があれば既存のコメントの編集）
+// mode: 'fix' は「直させる」コメント（貯めて送る）、'ask' は「質問」（コードを変えずに、すぐ聞いて答えを行の横に出す）
+// qa: 質問から「直させる」に切り替えたときの、前の質問と答え（送る指示に添える）
 const diffComments = () => diffUi.comments.get(diffUi.cardId) || [];
+// 質問と答えはカードに入っている（答えはメインプロセスで作るので、アプリを開き直しても残る）
+const diffQuestions = () => (card(diffUi.cardId) || {}).diffQuestions || [];
+const diffQuestionSig = () => diffQuestions().map((q) => `${q.id}:${q.state}`).join(',');
 
 function diffCommentBtn(l) {
   const { side, line } = DiffComments.lineRef(l);
-  return `<button class="dv-cadd" type="button" data-side="${side}" data-line="${line}" title="${tr('この行にコメント')}" aria-label="${tr('この行にコメント')}">+</button>`;
+  return `<button class="dv-cadd" type="button" data-side="${side}" data-line="${line}" title="${tr('この行にコメント・質問')}" aria-label="${tr('この行にコメント・質問')}">+</button>`;
 }
 
 function diffCommentFormHtml(f) {
-  return `<div class="dv-cbox dv-cform"><textarea id="diffCommentInput" rows="3" placeholder="${tr('コメントを書く（Ctrl/⌘ + Enter で追加）')}">${esc(f.text)}</textarea>
-    <div class="dv-cacts"><button class="btn small ghost" type="button" data-dc="cancel">${tr('キャンセル')}</button><button class="btn small primary" type="button" data-dc="save">${f.id ? tr('保存') : tr('コメントを追加')}</button></div></div>`;
+  const ask = f.mode === 'ask';
+  // 新しく書くときだけ「直させる」と「質問する」を選べる（書いたコメントの編集は「直させる」のまま）
+  const modes = f.id
+    ? ''
+    : `<div class="dv-cmode" role="group" aria-label="${tr('コメントの種類')}"><button class="btn small ghost ${ask ? '' : 'on'}" type="button" data-dc="mode" data-mode="fix" title="${tr('直してほしいことを書きます。貯めておいて、まとめてエージェントに送ります')}">${tr('直させる')}</button><button class="btn small ghost ${ask ? 'on' : ''}" type="button" data-dc="mode" data-mode="ask" title="${tr('コードは変えずに、なぜこうしたのかを聞きます。答えはこの行の下に出ます')}">${tr('質問する')}</button></div>`;
+  const qa = !ask && f.qa && f.qa.answer ? `<div class="dv-cqa muted">${tr('前の質問と答えも一緒に送ります')}</div>` : '';
+  const ph = ask ? tr('なぜこうしたのかを聞く（コードは変えません。Ctrl/⌘ + Enter で質問）') : tr('コメントを書く（Ctrl/⌘ + Enter で追加）');
+  const label = ask ? tr('質問する') : f.id ? tr('保存') : tr('コメントを追加');
+  return `<div class="dv-cbox dv-cform ${ask ? 'ask' : ''}">${modes}<textarea id="diffCommentInput" rows="3" placeholder="${ph}">${esc(f.text)}</textarea>${qa}
+    <div class="dv-cacts"><button class="btn small ghost" type="button" data-dc="cancel">${tr('キャンセル')}</button><button class="btn small primary" type="button" data-dc="save" ${ask && diffUi.asking ? 'disabled' : ''}>${label}</button></div></div>`;
 }
 
 function diffCommentBoxHtml(x) {
-  return `<div class="dv-cbox" data-cid="${x.id}"><div class="dv-ctext">${esc(x.text)}</div>
+  const qa = x.qa && x.qa.answer ? `<div class="dv-cqa muted">${tr('質問から切り替えたコメント（前の質問と答えも一緒に送ります）')}</div>` : '';
+  return `<div class="dv-cbox" data-cid="${x.id}"><div class="dv-ctext">${esc(x.text)}</div>${qa}
     <div class="dv-cacts"><button class="btn small ghost" type="button" data-dc="edit">${tr('編集')}</button><button class="btn small ghost" type="button" data-dc="delete">${tr('削除')}</button></div></div>`;
+}
+
+function diffQuestionBoxHtml(q) {
+  const who = q.agent ? agentLabel(q.agent) : '';
+  let answer;
+  if (q.state === 'running') answer = `<div class="dv-qwait"><span class="spinner"></span><span>${tr('答えを考えています…（コードは変えません）')}</span></div>`;
+  else if (q.state === 'error') answer = `<div class="dv-qerr">${tr('答えを出せませんでした: {error}', { error: esc(q.error || '') })}</div>`;
+  else answer = `<div class="dv-qans">${who ? `<div class="dv-qwho">${esc(who)}</div>` : ''}<div class="dv-ctext">${esc(q.answer)}</div></div>`;
+  const acts = [
+    q.state === 'error' ? `<button class="btn small ghost" type="button" data-dq="retry">${tr('もう一度聞く')}</button>` : '',
+    q.state === 'done' ? `<button class="btn small" type="button" data-dq="fix" title="${tr('この質問を「直させる」コメントにします（前の質問と答えも一緒に送ります）')}">${tr('直させる')}</button>` : '',
+    `<button class="btn small ghost" type="button" data-dq="delete">${tr('削除')}</button>`,
+  ].join('');
+  return `<div class="dv-cbox dv-qbox" data-qid="${esc(q.id)}"><div class="dv-qq"><span class="dv-qtag">${tr('質問')}</span><span class="dv-ctext">${esc(q.question)}</span></div>${answer}
+    <div class="dv-cacts">${acts}</div></div>`;
 }
 
 // その行の下に出す行（書いたコメントと、開いている入力欄）
@@ -3473,10 +3779,14 @@ function diffCommentRows(path, l, colspan) {
   const key = DiffComments.keyOf(path, DiffComments.lineRef(l));
   const f = diffUi.form;
   const here = f && DiffComments.keyOf(f.path, f) === key ? f : null;
+  const asked = diffQuestions()
+    .filter((q) => DiffComments.keyOf(q.path, q) === key && q.code === l.text)
+    .map(diffQuestionBoxHtml);
   const boxes = diffComments()
     .filter((x) => DiffComments.keyOf(x.path, x) === key && x.code === l.text)
     .map((x) => (here && here.id === x.id ? diffCommentFormHtml(here) : diffCommentBoxHtml(x)));
   if (here && !here.id) boxes.push(diffCommentFormHtml(here));
+  boxes.unshift(...asked);
   return boxes.length ? `<tr class="dv-crow"><td colspan="${colspan}">${boxes.join('')}</td></tr>` : '';
 }
 
@@ -3484,9 +3794,20 @@ function drawDiffCommentBar(c) {
   const bar = $('diffCommentBar');
   if (!bar) return;
   const list = diffComments();
-  bar.classList.toggle('hidden', !list.length);
-  if (!list.length) {
+  // 差分が変わって、もう行に出せない質問（答えは読めるように、ここに出す）
+  const lostQ = DiffComments.orphans(diffUi.files, diffQuestions());
+  bar.classList.toggle('hidden', !list.length && !lostQ.length);
+  if (!list.length && !lostQ.length) {
     bar.innerHTML = '';
+    return;
+  }
+  const lostQHtml = lostQ.length
+    ? `<div class="dv-corphans"><b>${tr('差分から消えた行への質問')}</b>${lostQ
+        .map((q) => `<div class="dv-corphan dv-qorphan" data-qid="${esc(q.id)}"><code>${esc(`${q.path}:${q.line}`)}</code><span title="${esc(q.answer || q.error || '')}">${esc(q.question)}</span><button class="btn small ghost" type="button" data-dq="delete">${tr('削除')}</button></div>`)
+        .join('')}</div>`
+    : '';
+  if (!list.length) {
+    bar.innerHTML = lostQHtml;
     return;
   }
   const can = canSendFollow(c);
@@ -3497,7 +3818,7 @@ function drawDiffCommentBar(c) {
         .join('')}</div>`
     : '';
   bar.innerHTML = `<div class="dv-cbar-row"><span>${tr('コメント {n} 件', { n: list.length })}</span>${can ? '' : `<small class="muted">${tr('エージェントの作業中は送れません')}</small>`}<span class="spacer"></span>
-    <button class="btn small primary" type="button" data-dc="send" ${can ? '' : 'disabled'}>${icon('send')}${tr('エージェントに送る')}</button></div>${lostHtml}`;
+    <button class="btn small primary" type="button" data-dc="send" ${can ? '' : 'disabled'}>${icon('send')}${tr('エージェントに送る')}</button></div>${lostHtml}${lostQHtml}`;
 }
 
 async function sendDiffComments(c, rerender) {
@@ -3515,14 +3836,47 @@ async function sendDiffComments(c, rerender) {
 function saveDiffCommentForm(rerender) {
   const f = diffUi.form;
   if (!f || !f.text.trim()) return;
+  if (f.mode === 'ask' && !f.id) return askDiffQuestion(f, rerender);
   const list = diffComments();
   const text = f.text.trim();
+  const qa = f.qa && f.qa.answer ? { qa: f.qa } : {};
   const next = f.id
     ? list.map((x) => (x.id === f.id ? { ...x, text } : x))
-    : [...list, { id: diffUi.nextComment++, path: f.path, side: f.side, line: f.line, code: f.code, text }];
+    : [...list, { id: diffUi.nextComment++, path: f.path, side: f.side, line: f.line, code: f.code, text, ...qa }];
   diffUi.comments.set(diffUi.cardId, next);
   diffUi.form = null;
   rerender();
+}
+
+// 質問を送る（答えはカードの diffQuestions に入り、届いたら描き直す）
+async function askDiffQuestion(f, rerender) {
+  if (diffUi.asking) return;
+  const cardId = diffUi.cardId;
+  diffUi.asking = true;
+  const ok = await run(() => api.askDiff(cardId, { path: f.path, side: f.side, line: f.line, code: f.code, question: f.text.trim() }).then(() => true));
+  diffUi.asking = false;
+  if (!ok) return; // 聞けなかったら、書いた質問は残す
+  if (diffUi.form === f) diffUi.form = null;
+  if (diffUi.cardId === cardId && state.tab === 'diff') rerender();
+}
+
+// 質問の箱のボタン（直させる・もう一度聞く・削除）
+async function onDiffQuestionAct(act, qid, c, rerender) {
+  const q = diffQuestions().find((x) => x.id === qid);
+  if (!q) return;
+  if (act === 'fix') {
+    // 書きかけの入力欄があるときは、消さずにそちらへ戻す
+    if (diffUi.form && diffUi.form.text.trim()) return focusDiffCommentForm();
+    diffUi.form = { path: q.path, side: q.side, line: q.line, code: q.code, id: 0, text: DiffQuestion.fixDraft(q), mode: 'fix', qa: DiffQuestion.qaContext(q) };
+    rerender();
+    return focusDiffCommentForm();
+  }
+  if (act === 'retry') {
+    const ok = await run(() => api.askDiff(c.id, { path: q.path, side: q.side, line: q.line, code: q.code, question: q.question }).then(() => true));
+    if (ok) await run(() => api.deleteDiffQuestion(c.id, q.id));
+    return;
+  }
+  if (act === 'delete') await run(() => api.deleteDiffQuestion(c.id, q.id));
 }
 
 function focusDiffCommentForm() {
@@ -3541,12 +3895,20 @@ function onDiffCommentClick(e, c, files, rerender) {
     const ref = { side: add.dataset.side, line: Number(add.dataset.line) };
     const l = DiffComments.findLine(files.find((f) => f.path === path), ref);
     if (!l) return;
-    diffUi.form = { path, ...ref, code: l.text, id: 0, text: '' };
+    diffUi.form = { path, ...ref, code: l.text, id: 0, text: '', mode: diffUi.lastMode || 'fix' };
     rerender();
     return focusDiffCommentForm();
   }
+  const qact = e.target.closest('[data-dq]')?.dataset.dq;
+  if (qact) return onDiffQuestionAct(qact, e.target.closest('[data-qid]')?.dataset.qid, c, rerender);
   const act = e.target.closest('[data-dc]')?.dataset.dc;
   if (!act) return;
+  if (act === 'mode') {
+    if (!diffUi.form) return;
+    diffUi.form.mode = diffUi.lastMode = e.target.closest('[data-mode]').dataset.mode === 'ask' ? 'ask' : 'fix';
+    rerender();
+    return focusDiffCommentForm();
+  }
   const id = Number(e.target.closest('[data-cid]')?.dataset.cid);
   if (act === 'send') return sendDiffComments(c, rerender);
   if (act === 'save') return saveDiffCommentForm(rerender);
@@ -3608,7 +3970,33 @@ function diffLinesHtml(file) {
   return `<table class="dv-tbl"><tbody>${rows.join('')}</tbody></table>`;
 }
 
-function diffFileHtml(file, index) {
+// 差分のファイルに付ける「危ないところ」の印（diffUi.risk は今の差分から作る）
+function diffRiskMark(path, withText) {
+  const rs = DiffRisk.reasonsForFile(diffUi.risk, path);
+  if (!rs.length) return '';
+  const level = rs[0].level;
+  const names = rs.map((r) => DiffRisk.labelOf(r.kind)).join(tr('・'));
+  const tip = tr('注意: {names}', { names });
+  return withText
+    ? `<span class="risk-chip lvl-${level}" title="${esc(tip)}">${icon('alert')}${esc(names)}</span>`
+    : `<span class="dv-risk-dot lvl-${level}" title="${esc(tip)}"></span>`;
+}
+
+// 差分の上に出す「どこから読むか」: 度合いの高い順に、理由と当てはまったファイル
+function diffRiskHtml(files) {
+  const r = diffUi.risk;
+  if (!r || !r.reasons.length) return '';
+  const indexOf = new Map(files.map((f, i) => [f.path, i]));
+  const rows = r.reasons.map((x) => {
+    const links = x.files.map((p) => `<button class="dv-risk-file" data-risk-file="${indexOf.get(p)}" title="${esc(p)}">${esc(p.split('/').pop())}</button>`).join('');
+    const more = x.count > x.files.length ? `<span class="muted">${esc(tr('ほか {n} ファイル', { n: x.count - x.files.length }))}</span>` : '';
+    const lines = x.kind === 'large' ? `<span class="muted">${esc(tr('{n} 行', { n: r.lines }))}</span>` : '';
+    return `<li><span class="risk-chip lvl-${x.level}">${esc(DiffRisk.levelLabel(x.level))}</span><b>${esc(DiffRisk.labelOf(x.kind))}</b>${links}${more}${lines}</li>`;
+  });
+  return `<div class="dv-risk lvl-${r.level}"><div class="dv-risk-head">${icon('alert')}<b>${esc(DiffRisk.summary(r))}</b><span class="muted">${esc(tr('注意して見るところです。ファイル名を押すと、その差分へ移ります'))}</span></div><ul>${rows.join('')}</ul></div>`;
+}
+
+function diffFileHtml(file, index, step = 0, note = '') {
   const [label, cls] = DIFF_STATUS[file.status] || [file.status, 'fm'];
   const lines = file.hunks.reduce((n, h) => n + h.lines.length, 0);
   const big = lines > DIFF_BIG && !diffUi.openedBig.has(file.path);
@@ -3619,17 +4007,63 @@ function diffFileHtml(file, index) {
     ? tr('<div class="dv-note">差分が大きいので折りたたんでいます（{lines} 行）<button class="btn small ghost" data-open-big="{index}">表示する</button></div>', { lines, index })
     : diffLinesHtml(file);
   return `<section class="dv-fileblock ${collapsed ? 'collapsed' : ''}" id="dvf-${index}" data-path="${esc(file.path)}">
-    <header class="dv-fhead" data-toggle="${index}"><span class="dv-caret">▾</span><span class="wt-fs ${cls}">${label}</span><span class="dv-fpath" title="${esc(file.path)}">${name}</span><span class="dv-fnums">${nums}</span>${changeBar(file.add, file.del, Math.max(file.add + file.del, 1))}</header>
-    <div class="dv-fbody">${body}</div></section>`;
+    <header class="dv-fhead" data-toggle="${index}"><span class="dv-caret">▾</span>${step ? `<span class="dv-stepno">${step}</span>` : ''}<span class="wt-fs ${cls}">${label}</span><span class="dv-fpath" title="${esc(file.path)}">${name}</span>${diffRiskMark(file.path, true)}<span class="dv-fnums">${nums}</span>${changeBar(file.add, file.del, Math.max(file.add + file.del, 1))}</header>
+    ${note ? `<div class="dv-tnote">${esc(note)}</div>` : ''}<div class="dv-fbody">${body}</div></section>`;
 }
 
-function diffHtml(text, files) {
+// ---- 変更の説明ツアー（読む順に並べ、ファイルごとの説明を付けて「次へ」で見ていく） ----
+
+// 並べ替えに使えるツアー（作り直している途中・失敗したときも、前にできたものを使う）
+function usableTour(c) {
+  const t = c && c.diffTour;
+  return t && Array.isArray(t.steps) && t.steps.length ? t : null;
+}
+
+const touring = (c) => !!(diffUi.tourOn && usableTour(c));
+
+function diffTourListHtml(files, order, tour) {
+  return order
+    .map((i, n) => {
+      const f = files[i];
+      const [, cls] = DIFF_STATUS[f.status] || [f.status, 'fm'];
+      const note = DiffTour.noteFor(tour, f.path);
+      return `<li><div class="dv-row dv-file dv-step ${diffUi.active === f.path ? 'active' : ''}" data-file="${i}" data-step="${n}" title="${esc(f.path)}"><span class="dv-stepno">${n + 1}</span><span class="dv-dot ${cls}"></span><span class="dv-sbody"><span class="dv-name">${esc(f.path)}</span>${note ? `<span class="dv-snote">${esc(note)}</span>` : ''}</span></div></li>`;
+    })
+    .join('');
+}
+
+function diffTourBtnHtml(c) {
+  const t = c.diffTour;
+  if (t && t.state === 'running') return `<button class="btn small ghost" id="diffTourBtn" disabled>${tr('説明ツアーを作っています…')}</button>`;
+  if (usableTour(c)) return `<button class="btn small ghost ${diffUi.tourOn ? 'on' : ''}" id="diffTourBtn" data-tour="toggle" title="${tr('読む順に並べ、ファイルごとの説明を付けて表示します')}">${tr('説明ツアー')}</button>`;
+  return `<button class="btn small ghost" id="diffTourBtn" data-tour="make" title="${tr('エージェントに、変更を読む順に並べ直し、ファイルごとに1〜2行の説明を付けてもらいます')}">${tr('説明ツアーを作る')}</button>`;
+}
+
+function diffTourBarHtml(c, files, order) {
+  const t = c.diffTour;
+  const tour = usableTour(c);
+  const err = t && t.state === 'error' && t.error ? `<div class="dv-tour-err">${tr('説明ツアーを作れませんでした: {message}', { message: esc(t.error) })} <button class="btn small ghost" data-tour="make">${tr('もう一度')}</button></div>` : '';
+  if (!tour || !diffUi.tourOn) return err ? `<div class="dv-tour">${err}</div>` : '';
+  const n = order.length;
+  const step = Math.min(Math.max(diffUi.step, 0), n - 1);
+  const f = files[order[step]];
+  const note = DiffTour.noteFor(tour, f.path);
+  const stale = tour.key && tour.key !== DiffTour.tourKey(files) ? `<div class="dv-tour-stale">${tr('ツアーを作ったあとで差分が変わりました。')} <button class="btn small ghost" data-tour="make">${tr('作り直す')}</button></div>` : '';
+  return `<div class="dv-tour">${tour.summary ? `<div class="dv-tour-sum">${esc(tour.summary)}</div>` : ''}${stale}${err}
+    <div class="dv-tour-row"><button class="btn small ghost" data-tour="prev" ${step <= 0 ? 'disabled' : ''}>${tr('← 前へ')}</button><span class="dv-tour-pos">${step + 1} / ${n}</span><button class="btn small" data-tour="next" ${step >= n - 1 ? 'disabled' : ''}>${tr('次へ →')}</button>
+    <span class="dv-tour-cur"><code>${esc(f.path)}</code>${note ? ` — ${esc(note)}` : ''}</span>
+    ${stale || (t && t.state === 'running') ? '' : `<button class="btn small ghost" data-tour="make" title="${tr('今の差分で、説明ツアーを作り直します')}">${tr('作り直す')}</button>`}</div></div>`;
+}
+
+function diffHtml(text, files, c) {
   if (!text.trim() || !files.length) return tr('<div class="muted pad">まだ変更はありません</div>');
+  diffUi.risk = DiffRisk.analyze(files);
   const tree = DiffParse.buildTree(files);
-  const order = DiffParse.treeOrder(tree);
+  const tour = touring(c) ? usableTour(c) : null;
+  const order = tour ? DiffTour.tourOrder(files, tour) : DiffParse.treeOrder(tree);
   const add = files.reduce((n, f) => n + f.add, 0);
   const del = files.reduce((n, f) => n + f.del, 0);
-  return tr('<div class="dv {v}">\n    <div class="diff-stat"><button class="btn small ghost" id="toggleDiffTree" title="ファイルツリーの表示を切り替えます">{v2}</button>\n      <span><b>{length}</b> ファイル <span class="add">+{add}</span> <span class="del">-{del}</span></span>\n      <span class="spacer"></span>\n      <span class="dv-mode" role="group" aria-label="差分の並べ方"><button class="btn small ghost {v3}" data-diff-mode="unified" title="変更前と変更後を上下に並べます">上下</button><button class="btn small ghost {v4}" data-diff-mode="split" title="変更前を左、変更後を右に並べます">左右</button></span>\n      <button class="btn small ghost" id="diffExpandAll">すべて開く</button><button class="btn small ghost" id="diffCollapseAll">すべて閉じる</button>\n      <button class="btn small ghost" id="refreshDiff">更新</button>\n      <button class="btn small ghost" id="toggleDiffFull" title="{v5}">{v6}</button></div>\n    <div class="dv-main">\n      <nav class="dv-tree" id="diffTree"><ul>{v7}</ul></nav>\n      <div class="dv-files" id="diffFiles">{v8}</div>\n    </div></div>', { v: (diffUi.tree ? '' : 'no-tree'), v2: (icon('sidebar')), length: (files.length), add, del, v3: (diffUi.split ? '' : 'on'), v4: (diffUi.split ? 'on' : ''), v5: (diffUi.full ? tr('大きな表示を閉じます（Esc）') : tr('画面に大きく表示します')), v6: (diffUi.full ? icon('minimize') : icon('maximize')), v7: (diffTreeHtml(tree, 0)), v8: (order.map((i) => diffFileHtml(files[i], i)).join('')) });
+  return tr('<div class="dv {v}">\n    <div class="diff-stat"><button class="btn small ghost" id="toggleDiffTree" title="ファイルツリーの表示を切り替えます">{v2}</button>\n      <span><b>{length}</b> ファイル <span class="add">+{add}</span> <span class="del">-{del}</span></span>\n      <span class="spacer"></span>\n      <span class="dv-mode" role="group" aria-label="差分の並べ方"><button class="btn small ghost {v3}" data-diff-mode="unified" title="変更前と変更後を上下に並べます">上下</button><button class="btn small ghost {v4}" data-diff-mode="split" title="変更前を左、変更後を右に並べます">左右</button></span>\n      <button class="btn small ghost" id="diffExpandAll">すべて開く</button><button class="btn small ghost" id="diffCollapseAll">すべて閉じる</button>\n      <button class="btn small ghost" id="refreshDiff">更新</button>\n      <button class="btn small ghost" id="toggleDiffFull" title="{v5}">{v6}</button></div>\n    <div class="dv-main">\n      <nav class="dv-tree" id="diffTree"><ul>{v7}</ul></nav>\n      <div class="dv-files" id="diffFiles">{v8}</div>\n    </div></div>', { v: (diffUi.tree ? '' : 'no-tree'), v2: (icon('sidebar')), length: (files.length), add, del, v3: (diffUi.split ? '' : 'on'), v4: (diffUi.split ? 'on' : ''), v5: (diffUi.full ? tr('大きな表示を閉じます（Esc）') : tr('画面に大きく表示します')), v6: (diffUi.full ? icon('minimize') : icon('maximize')), v7: (tour ? diffTourListHtml(files, order, tour) : diffTreeHtml(tree, 0)), v8: (order.map((i, n) => (tour ? diffFileHtml(files[i], i, n + 1, DiffTour.noteFor(tour, files[i].path)) : diffFileHtml(files[i], i))).join('')) });
 }
 
 function bindDiff(body, c, files, rerender) {
@@ -3688,6 +4122,17 @@ function bindDiff(body, c, files, rerender) {
       filesEl.scrollTop = Math.max(0, sec.offsetTop - 10);
     };
   });
+  body.querySelectorAll('[data-risk-file]').forEach((el) => {
+    el.onclick = () => {
+      const i = el.dataset.riskFile;
+      const f = files[i];
+      const sec = $(`dvf-${i}`);
+      if (!f || !sec) return;
+      if (diffUi.collapsedFiles.delete(f.path)) sec.classList.remove('collapsed');
+      setActive(f.path);
+      filesEl.scrollTop = Math.max(0, sec.offsetTop - 10);
+    };
+  });
   body.querySelectorAll('.dv-fhead').forEach((el) => {
     el.onclick = () => {
       const f = files[el.dataset.toggle];
@@ -3726,6 +4171,8 @@ async function renderDiff(c) {
     diffUi.openedBig.clear();
     diffUi.form = null;
   }
+  diffUi.redraw = null; // 読み込み中は、前の描き方（別のタスクのことがある）で描き直さない
+  if (!same) diffUi.step = 0;
   const prev = same ? $('diffFiles') : null;
   if (!prev) diffUi.full = false; // 別のタスク・別のタブから来たときは、普通の表示で開く
   const top = prev ? prev.scrollTop : 0;
@@ -3739,17 +4186,92 @@ async function renderDiff(c) {
   const draw = () => {
     const keep = first || !$('diffFiles') ? top : $('diffFiles').scrollTop;
     first = false;
-    body.innerHTML = diffHtml(text, files);
+    diffUi.redraw = draw;
+    diffUi.qsig = diffQuestionSig();
+    const cur = card(c.id) || c;
+    diffUi.tourSig = diffTourSig(cur);
+    body.innerHTML = diffHtml(text, files, cur);
     applyDiffFull(body, draw);
     const r = $('refreshDiff');
     if (r) r.onclick = () => renderDiff(card(c.id) || c);
     const stat = body.querySelector('.diff-stat');
-    if (stat) stat.insertAdjacentHTML('afterend', '<div class="dv-cbar hidden" id="diffCommentBar"></div>');
+    if (stat) {
+      stat.querySelector('.spacer').insertAdjacentHTML('afterend', diffTourBtnHtml(cur));
+      const order = touring(cur) ? DiffTour.tourOrder(files, usableTour(cur)) : [];
+      stat.insertAdjacentHTML('afterend', `${diffTourBarHtml(cur, files, order)}<div class="dv-cbar hidden" id="diffCommentBar"></div>${diffRiskHtml(files)}`);
+      bindDiffTour(body, cur, files, order, draw);
+    }
     bindDiff(body, c, files, draw);
     drawDiffCommentBar(card(c.id) || c);
     if ($('diffFiles')) $('diffFiles').scrollTop = keep;
   };
+  diffUi.redraw = draw;
   draw();
+}
+
+// 差分を描き直す。書きかけの入力欄にカーソルがあったら、描き直したあとも同じ所に戻す
+function redrawDiffKeepingInput() {
+  const input = $('diffCommentInput');
+  const focused = input && document.activeElement === input;
+  const sel = focused ? [input.selectionStart, input.selectionEnd] : null;
+  diffUi.redraw();
+  const next = $('diffCommentInput');
+  if (focused && next) {
+    next.focus({ preventScroll: true });
+    next.setSelectionRange(sel[0], sel[1]);
+  }
+}
+
+// 画面の描き直しが要るツアーの変化（作り始めた・できた・失敗した）
+function diffTourSig(c) {
+  const t = c && c.diffTour;
+  return t ? `${c.id}:${t.state}:${t.at || 0}:${t.error || ''}` : `${c ? c.id : ''}:`;
+}
+
+function bindDiffTour(body, c, files, order, rerender) {
+  const go = (step) => {
+    diffUi.step = Math.min(Math.max(step, 0), order.length - 1);
+    const i = order[diffUi.step];
+    diffUi.active = files[i].path;
+    diffUi.collapsedFiles.delete(files[i].path);
+    rerender();
+    const filesEl = $('diffFiles');
+    const sec = $(`dvf-${i}`);
+    if (filesEl && sec) filesEl.scrollTop = Math.max(0, sec.offsetTop - 10);
+  };
+  const bindButtons = (scope) => {
+    scope.querySelectorAll('[data-tour]').forEach((b) => {
+      b.onclick = async () => {
+        const act = b.dataset.tour;
+        if (act === 'toggle') {
+          diffUi.tourOn = !diffUi.tourOn;
+          return rerender();
+        }
+        if (act === 'make') {
+          diffUi.tourOn = true;
+          b.disabled = true;
+          await run(() => api.diffTour(c.id));
+          return;
+        }
+        if (act === 'prev') return go(diffUi.step - 1);
+        if (act === 'next') return go(diffUi.step + 1);
+      };
+    });
+  };
+  bindButtons(body);
+  // 左の一覧で選んだファイルを、今のステップにする（ファイルへの移動は bindDiff が行う）
+  body.querySelectorAll('.dv-step').forEach((el) => {
+    el.addEventListener('click', () => {
+      diffUi.step = Number(el.dataset.step) || 0;
+      const bar = body.querySelector('.dv-tour');
+      if (!bar) return;
+      const fresh = document.createElement('div');
+      fresh.innerHTML = diffTourBarHtml(c, files, order);
+      const next = fresh.firstElementChild;
+      bar.replaceWith(next);
+      bindButtons(next);
+    });
+  });
 }
 
 // 差分を画面に大きくモーダルで出す（.dv をそのまま画面いっぱいに広げ、後ろを暗くする）
@@ -4046,6 +4568,8 @@ async function renderDetailBody() {
     await renderWorktree(c);
   } else if (state.tab === 'compare') {
     await CompareView.render(c, body);
+  } else if (state.tab === 'verify') {
+    await VerifyView.render(c, body);
   } else if (state.tab === 'browser') {
     BrowserView.show(true);
     BrowserView.render(c);
@@ -4335,6 +4859,7 @@ onSendKey($('followInput'), sendFollow);
 // 詳細の「ブラウザ」タブ（内蔵ブラウザとデザインモード）
 BrowserView.init({ api, icon, esc, toast, run, card, canSendFollow, viewingHost, newTask: (o) => newTask(o), openModal, closeModal });
 CompareView.init({ api, icon, esc, run, settings: () => state.board.settings || {} });
+VerifyView.init({ api, esc, settings: () => state.board.settings || {} });
 
 // ---------------- モーダル ----------------
 
@@ -4580,7 +5105,8 @@ function newTask(opts = {}) {
      : from ? `<p class="muted small">${tr('会話「{title}」の続きとして、タスクを始めます（会話の内容をエージェントが引き継ぎます。会話そのものはそのまま残ります）。', { title: esc(from.title) })}</p>` : ''}
      <label class="field"><span>${tr('タイトル（省略すると指示の1行目）')}</span><input id="nTitle" placeholder="${esc(tr('例: ログイン画面にパスワード表示ボタンを追加'))}" /></label>
      ${agentFieldHtml('n', from && from.persona && findCustomAgent(from.persona.id) && !from.relay ? CUSTOM_PREFIX + from.persona.id : from && enabledAgents().includes(agentOf(from)) ? agentOf(from) : undefined)}
-     <div class="field"><span>${tr('エージェントへの指示')}</span><div id="nSkill" class="skill-slot"></div><textarea id="nPrompt" rows="10" placeholder="${esc(tr('やってほしいことを具体的に書いてください。テストの実行方法なども書いておくと確実です。画像やファイルは貼り付け・ドラッグ＆ドロップでも添付できます。'))}"></textarea><div id="nAttach" class="attach-bar"></div><div id="nLint" class="prompt-lint hidden" aria-live="polite"></div></div>
+     <div class="field"><span>${tr('エージェントへの指示')}</span><div id="nSkill" class="skill-slot"></div><textarea id="nPrompt" rows="10" placeholder="${esc(tr('やってほしいことを具体的に書いてください。テストの実行方法なども書いておくと確実です。画像やファイルは貼り付け・ドラッグ＆ドロップでも添付できます。'))}"></textarea><div id="nAttach" class="attach-bar"></div><div id="nVoice" class="voice-slot"></div><div id="nLint" class="prompt-lint hidden" aria-live="polite"></div></div>
+     <div id="nEstimate" class="estimate hidden" aria-live="polite"></div>
      <details class="more-opts" id="nMore">
        <summary>${icon('settings')}<span>${tr('詳しい設定')}</span><small class="muted">${tr('モデル・引き継ぐ会話・スプリント・ソースを変えないタスク')}</small></summary>
        ${modelFieldHtml('n', from && enabledAgents().includes(agentOf(from)) ? from.model || '' : '')}
@@ -4615,7 +5141,9 @@ function newTask(opts = {}) {
       drawSkill();
       $('nAgent').addEventListener('change', drawSkill);
       const att = attachField({ box: $('nAttach'), input: $('nPrompt'), drop: $('nPrompt').closest('.field'), initial: opts.attachments });
+      bindEstimate();
       bindPromptLint({ box: $('nLint'), input: $('nPrompt'), titleInput: $('nTitle'), exclude: from ? from.id : null });
+      bindVoiceInput({ slot: $('nVoice'), input: $('nPrompt') });
       const submit = async () => {
         const files = att.list();
         const id = await runBusy(tr('タスクを作成しています…'), () => api.createCard({ title: $('nTitle').value, prompt: $('nPrompt').value, autoStart: $('nStart').checked, session: readSessionField('n'), skill: skillsOnFor(skillAgentOf($('nAgent').value)) ? skill : null, agent: $('nAgent').value, model: readModelField('n', $('nAgent').value), fromChat: from ? from.id : undefined, attachments: files.length ? files : undefined, readOnly: $('nReadOnly').checked || undefined, planReview: ($('nPlanReview') && $('nPlanReview').checked) || undefined, cycleIds: CycleView.readField('n') }));
@@ -4634,6 +5162,79 @@ function newTask(opts = {}) {
   );
 }
 
+// 始める前の見積もり。前に完了した似たタスクから「だいたい 15 分・$0.8・差し戻し率 30%」を出す
+// 大きいときは、サブタスクに分ける（指示に一言足す）・より強いモデルを使う（詳しい設定のモデルの欄を開く）を勧める
+const splitNote = () => tr('大きな作業なので、独立した作業ごとにサブタスクに分けて進めてください。');
+function estimateSummary(e) {
+  const parts = [];
+  if (e.minutes != null) parts.push(tr('約 {n} 分', { n: e.minutes }));
+  if (e.usd != null) parts.push(`$${e.usd}`);
+  if (e.sendBackRate != null) parts.push(tr('差し戻し率 {n}%', { n: Math.round(e.sendBackRate * 100) }));
+  return parts.join(' · ');
+}
+function estimateHtml(e, { canModel = true, splitAdded = false } = {}) {
+  const sum = estimateSummary(e);
+  if (!sum) return '';
+  const names = e.similar.map((x) => `「${esc(x.title)}」`).join(tr('、'));
+  const tips = [];
+  if (e.suggestSplit) tips.push(tr('大きな作業になりそうです。サブタスクに分けると、速く・確実に進められます。'));
+  if (e.suggestStrongerModel && canModel) tips.push(e.suggestSplit ? tr('より強いモデルを使うのもおすすめです。') : tr('似たタスクは差し戻しが多めでした。より強いモデルを使うのがおすすめです。'));
+  const btns = [
+    e.suggestSplit && !splitAdded ? `<button class="btn small" data-est="split">${tr('サブタスクに分けるよう指示に足す')}</button>` : '',
+    e.suggestStrongerModel && canModel ? `<button class="btn small" data-est="model">${tr('モデルを選ぶ')}</button>` : '',
+  ].join('');
+  return `<div class="est-head">${icon('clock')}<b>${tr('見積もり: {sum}', { sum: esc(sum) })}</b></div>
+    <small class="muted">${tr('前に完了した似たタスク {n} 件から（{names}）', { n: e.count, names })}</small>
+    ${tips.length ? `<div class="est-tip${e.suggestSplit ? ' big' : ''}">${tips.join(' ')}</div>` : ''}
+    ${btns ? `<div class="est-actions">${btns}</div>` : ''}`;
+}
+// 作る画面のタイトル・指示が変わったら、少し待ってから見積もり直す
+function bindEstimate() {
+  const box = $('nEstimate');
+  if (!box || !api.estimateTask) return;
+  let timer = null;
+  let seq = 0;
+  let last = null;
+  const draw = () => {
+    const html = last ? estimateHtml(last, { canModel: !!readModelFieldVisible('n'), splitAdded: $('nPrompt').value.includes(splitNote()) }) : '';
+    box.innerHTML = html;
+    box.classList.toggle('hidden', !html);
+  };
+  const run = async () => {
+    const my = ++seq;
+    let e = null;
+    try {
+      e = await api.estimateTask({ title: $('nTitle').value, prompt: $('nPrompt').value });
+    } catch {
+      e = null; // 古い版のホストなど、見積もりを出せないときは出さない
+    }
+    if (my !== seq || !$('nEstimate')) return;
+    last = e;
+    draw();
+  };
+  const later = () => {
+    clearTimeout(timer);
+    timer = setTimeout(run, 400);
+  };
+  $('nTitle').addEventListener('input', later);
+  $('nPrompt').addEventListener('input', later);
+  $('nAgent')?.addEventListener('change', draw);
+  box.addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-est]');
+    if (!b) return;
+    if (b.dataset.est === 'split') {
+      const p = $('nPrompt');
+      p.value = `${p.value.replace(/\s+$/, '')}\n\n${splitNote()}`;
+      draw();
+    } else if (b.dataset.est === 'model') {
+      $('nMore').open = true;
+      $('nModel')?.focus();
+    }
+  });
+  if ($('nTitle').value || $('nPrompt').value) run();
+}
+// モデルの欄を出しているか（Pipeline・競争・カスタムエージェントのときは隠している）
+const readModelFieldVisible = (idp) => $(`${idp}Model`) && !$(`${idp}Model`).closest('.field').classList.contains('hidden');
 // 指示の点検: 書いているあいだに、足りない点（完了の条件・対象・あいまいな言葉）を軽く指摘し、
 // 似た過去のタスクの指示から書き足す案を出す（判断は renderer/prompt-lint.js）。
 // 打つたびではなく、手を止めたときに出す。「×」で閉じたら、このダイアログではもう出さない。設定で止められる
@@ -4686,6 +5287,126 @@ function bindPromptLint({ box, input, titleInput, exclude }) {
     draw();
   });
 }
+
+// 音声で指示する（PC）: マイクのボタンで録音し、この PC の Whisper で文字にして（main の voice:transcribe）、
+// 手元で整えて（renderer/voice-text.js）指示の欄の最後に足す。足したら input を起こすので、指示の点検がそのまま動く。
+// Whisper が見つからないときはマイクのボタンを出さず、OS の音声入力の使い方を案内する
+const VOICE_MAX_MS = 5 * 60 * 1000; // 録音はこの長さで自動で止める
+function voiceUnavailableText(st) {
+  const os = st && st.platform === 'darwin' ? tr('Mac は fn キー（地球儀キー）を2回押すと、OS の音声入力で指示の欄に話せます。') : st && st.platform === 'win32' ? tr('Windows は Win + H キーで、OS の音声入力で指示の欄に話せます。') : tr('OS の音声入力が使えるときは、それで指示の欄に話せます。');
+  const why =
+    st && st.reason === 'model'
+      ? tr('whisper.cpp は見つかりましたが、モデル（ggml-*.bin）が見つかりません。設定の「全般」の「音声入力」でモデルの場所を入れてください。')
+      : st && st.reason === 'ffmpeg'
+        ? tr('Whisper は見つかりましたが、録音を変換する ffmpeg が見つかりません。ffmpeg を入れてください。')
+        : tr('この PC で声を文字にするには、Whisper（whisper.cpp の whisper-cli か、Python の whisper）と ffmpeg を入れてください。入れると、ここにマイクのボタンが出ます。');
+  return `${os} ${why}`;
+}
+function bindVoiceInput({ slot, input }) {
+  if (!slot || !input || !api.voiceStatus || typeof VoiceText === 'undefined') return;
+  api
+    .voiceStatus()
+    .then((st) => {
+      if (!slot.isConnected) return;
+      if (!st || !st.available || !navigator.mediaDevices || typeof MediaRecorder === 'undefined') {
+        slot.innerHTML = `<button type="button" class="voice-btn ghost" data-voice-help title="${esc(tr('音声で入力するには'))}">${icon('mic')}<span>${tr('音声で入力するには')}</span></button><div class="voice-help muted small hidden">${esc(voiceUnavailableText(st))}</div>`;
+        slot.querySelector('[data-voice-help]').onclick = () => slot.querySelector('.voice-help').classList.toggle('hidden');
+        return;
+      }
+      drawVoiceRecorder(slot, input);
+    })
+    .catch(() => {});
+}
+function drawVoiceRecorder(slot, input) {
+  slot.innerHTML = `<button type="button" class="voice-btn" data-voice title="${esc(tr('話した内容を、この PC の Whisper で文字にして指示に足します'))}">${icon('mic')}<span class="voice-label">${tr('音声で入力')}</span></button><span class="voice-status muted small" aria-live="polite"></span>`;
+  const btn = slot.querySelector('[data-voice]');
+  const label = slot.querySelector('.voice-label');
+  const status = slot.querySelector('.voice-status');
+  let rec = null;
+  let stream = null;
+  let chunks = [];
+  let timer = null;
+  let tick = null;
+  let busy = false;
+  const setState = (mode, text = '') => {
+    btn.classList.toggle('recording', mode === 'rec');
+    btn.disabled = mode === 'busy';
+    label.textContent = mode === 'rec' ? tr('止めて文字にする') : tr('音声で入力');
+    status.textContent = text;
+  };
+  const stopTracks = () => {
+    clearTimeout(timer);
+    clearInterval(tick);
+    if (stream) for (const t of stream.getTracks()) t.stop();
+    stream = null;
+  };
+  const finish = async (mime) => {
+    stopTracks();
+    const blob = new Blob(chunks, { type: mime || 'audio/webm' });
+    chunks = [];
+    rec = null;
+    if (!blob.size || !slot.isConnected) return setState('idle');
+    busy = true;
+    setState('busy', tr('文字にしています…'));
+    try {
+      const text = await api.transcribe(await blob.arrayBuffer());
+      if (!slot.isConnected) return;
+      const next = VoiceText.append(input.value, text);
+      if (next === input.value) {
+        setState('idle', tr('声が聞き取れませんでした'));
+        return;
+      }
+      input.value = next;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+      input.scrollTop = input.scrollHeight;
+      setState('idle', tr('指示に足しました。見直してから作成してください'));
+    } catch (err) {
+      if (slot.isConnected) setState('idle', tr('文字にできませんでした: {message}', { message: (err && err.message) || String(err) }));
+    } finally {
+      busy = false;
+    }
+  };
+  const start = async () => {
+    try {
+      if (api.askMic && (await api.askMic()) === false) {
+        setState('idle', tr('マイクが許可されていません。OS の設定でこのアプリにマイクを許可してください'));
+        return;
+      }
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      stopTracks();
+      setState('idle', tr('マイクが使えません。OS の設定でこのアプリにマイクを許可してください'));
+      return;
+    }
+    if (!slot.isConnected) return stopTracks();
+    chunks = [];
+    rec = new MediaRecorder(stream);
+    rec.ondataavailable = (e) => e.data && e.data.size && chunks.push(e.data);
+    rec.onstop = () => finish(rec && rec.mimeType);
+    rec.start();
+    const t0 = Date.now();
+    setState('rec', tr('録音しています… もう一度押すと止めます'));
+    tick = setInterval(() => {
+      if (!slot.isConnected) {
+        if (rec && rec.state !== 'inactive') rec.stop();
+        return;
+      }
+      status.textContent = `${tr('録音しています… もう一度押すと止めます')} ${fmtVoiceTime(Date.now() - t0)}`;
+    }, 500);
+    timer = setTimeout(() => rec && rec.state !== 'inactive' && rec.stop(), VOICE_MAX_MS);
+  };
+  btn.onclick = () => {
+    if (busy) return;
+    if (rec && rec.state !== 'inactive') rec.stop();
+    else start();
+  };
+}
+const fmtVoiceTime = (ms) => {
+  const s = Math.floor(ms / 1000);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+};
 
 // カードのコードのホスト。MR を作ったあとは URL で、作る前はプロジェクトの設定で決める
 const reviewHostOfCard = (c) => (c && c.prUrl ? IssueRef.reviewHostOf(c.prUrl) : state.board.settings.codeHost) || '';
@@ -5072,6 +5793,80 @@ const WT_KIND_LABEL = {
 };
 
 // 完了・放置・持ち主のいない worktree を、大きさ（node_modules を含む）と一緒に一覧して、まとめて消す
+// ---------------- リポジトリの地図 ----------------
+// 構成・主なモジュール・動かし方・テストのやり方をまとめた .worktree-kanban/map.md。
+// 初めて開いたリポジトリでエージェントが作り、新しいタスクの最初の指示に添えて渡す。人には新しく入った人向けの説明として見せる
+
+let repoMapDialogRedraw = null;
+const repoMapKey = (m) => (m ? `${m.running ? 1 : 0}:${m.updatedAt || 0}:${m.error || ''}` : '');
+
+function openRepoMap() {
+  if (!state.board?.settings?.repoPath) return toast(tr('リポジトリを開いていません'));
+  openModal(
+    `<h2>${tr('リポジトリの地図')}</h2>
+     <small class="muted s-note">${tr('このリポジトリの構成・主なモジュール・動かし方・テストのやり方をまとめたものです。新しいタスクの最初の指示に添えて、エージェントに前提として渡します。新しく入った人への説明にも使えます。')}</small>
+     <div id="rmBox" class="rm-box">${tr('読み込み中…')}</div>
+     <div class="modal-actions"><span id="rmMeta" class="muted small sm-count"></span><span id="rmActions"></span><button class="btn primary" id="rmClose">${tr('閉じる')}</button></div>`,
+    () => {
+      let data = null;
+      let editing = false;
+      let shownKey = '';
+      const file = () => `<code>${esc((data && data.file) || '.worktree-kanban/map.md')}</code>`;
+      const draw = () => {
+        const box = $('rmBox');
+        if (!box || !data) return;
+        shownKey = repoMapKey(data);
+        const fmt = (t) => new Date(t).toLocaleString(I18n.locale());
+        $('rmMeta').innerHTML = data.exists && !editing ? tr('{file}・{at} に更新', { file: file(), at: esc(fmt(data.updatedAt)) }) : '';
+        let body;
+        if (data.noGit) body = `<p class="muted small">${tr('git で管理していないフォルダでは、リポジトリの地図は作れません')}</p>`;
+        else if (editing) body = `<textarea id="rmText" class="rm-text" rows="22" spellcheck="false">${esc(data.text || '')}</textarea>`;
+        else if (data.running) body = `<p class="rm-running">${tr('エージェントがリポジトリを読んで、地図を作っています…（数分かかることがあります。閉じても裏で続きます）')}</p>${data.text ? mdHtml(data.text) : ''}`;
+        else if (data.text) body = mdHtml(data.text);
+        else body = `<p class="muted small">${tr('まだ地図がありません。「地図を作る」を押すと、エージェントがリポジトリを読んでまとめ、{file} に保存します。', { file: file() })}</p>`;
+        if (data.error && !data.running && !editing) body = `<p class="rm-error">${tr('地図を作れませんでした: {message}', { message: esc(data.error) })}</p>${body}`;
+        if (!data.enabled && !data.noGit && !editing) body += `<p class="muted small">${tr('プロジェクトの設定で地図を使わないようにしているので、タスクには渡していません。')}</p>`;
+        box.innerHTML = body;
+        const acts = [];
+        if (!data.noGit && editing) acts.push(`<button class="btn ghost" id="rmCancel">${tr('やめる')}</button>`, `<button class="btn" id="rmSave">${tr('保存')}</button>`);
+        else if (!data.noGit && !data.running) {
+          if (data.text) acts.push(`<button class="btn ghost" id="rmEdit">${tr('直す')}</button>`);
+          acts.push(`<button class="btn" id="rmGen" title="${esc(tr('エージェントにリポジトリを読んでもらい、今のコードに合わせて地図を書いてもらいます（少しトークンを使います）'))}">${data.text ? tr('作り直す') : tr('地図を作る')}</button>`);
+        }
+        $('rmActions').innerHTML = acts.join('');
+        if ($('rmEdit')) $('rmEdit').onclick = () => { editing = true; draw(); $('rmText')?.focus(); };
+        if ($('rmCancel')) $('rmCancel').onclick = () => { editing = false; draw(); };
+        if ($('rmSave')) $('rmSave').onclick = async () => {
+          const r = await run(() => api.saveRepoMap($('rmText').value), tr('地図を保存しました'));
+          if (!r) return;
+          data = r;
+          editing = false;
+          draw();
+        };
+        if ($('rmGen')) $('rmGen').onclick = async () => {
+          $('rmGen').disabled = true;
+          const st = await run(() => api.generateRepoMap());
+          if (st) data = { ...data, ...st, running: true, error: '' };
+          draw();
+        };
+      };
+      const load = async () => {
+        const r = await run(() => api.getRepoMap());
+        if (!r || !$('rmBox')) return;
+        data = r;
+        draw();
+      };
+      // 作り終わった・失敗したら読み直す（編集中は読み直さない）
+      repoMapDialogRedraw = (m) => {
+        if (!$('rmBox')) return void (repoMapDialogRedraw = null);
+        if (!editing && m && repoMapKey(m) !== shownKey) load();
+      };
+      $('rmClose').onclick = closeModal;
+      load();
+    },
+  );
+}
+
 function openWorktreeCleanup() {
   openModal(
     `<h2>${tr('worktree の片付け')}</h2>
@@ -5967,13 +6762,25 @@ function renderSettingsView() {
         <select id="sProgressScene">${PROGRESS_SCENES.map(([v, l]) => `<option value="${v}" ${AgentSprite.cleanScene(s.progressScene) === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
         <small>${tr('ボードのカードと「進捗」タブで、エージェントが動くアニメーションです。「ランダム」にすると、タスクごとにどれかを選びます（同じタスクはいつも同じ）。')}</small></label>
       <label class="check"><input type="checkbox" id="sPromptLint" ${s.promptLint !== false ? 'checked' : ''} /> ${tr('新しいタスクの指示を書いているあいだに、足りない点（完了の条件・対象のファイルなど）を指摘し、似た過去のタスクから書き足す案を出す')}</label>
+      <div class="field voice-settings" id="sVoiceBox">
+        <span>${tr('音声入力（この PC の Whisper）')}</span>
+        <small class="muted" id="sVoiceState"></small>
+        <div class="row">
+          <label class="field"><span>${tr('Whisper のコマンド（空なら whisper-cli・whisper-cpp・whisper を探す）')}</span><input id="sWhisperPath" class="mono" spellcheck="false" placeholder="whisper-cli" /></label>
+          <label class="field"><span>${tr('モデル（whisper.cpp は ggml-*.bin の場所、Python の whisper はモデルの名前）')}</span><input id="sWhisperModel" class="mono" spellcheck="false" placeholder="~/models/ggml-small.bin" /></label>
+        </div>
+        <small>${tr('「新しいタスク」のマイクのボタンで録音した声を、この PC の Whisper で文字にします。声は PC の外に送りません。録音の変換に ffmpeg も使います。この設定はこのマシンだけのものです。')}</small>
+      </div>
       <label class="check"><input type="checkbox" id="sSuggestSkills" ${s.suggestSkillsOnDone !== false ? 'checked' : ''} /> ${tr('タスクが完了したとき、前に完了したタスクと似た作業が続いていたら、スキルにしないか通知で聞く（右上のベル）')}</label>
-      <label class="check"><input type="checkbox" id="sDeleteSessions" ${s.deleteSessionsOnMerge !== false ? 'checked' : ''} /> ${tr('マージして完了したら、そのタスクの作業に使った Claude Code の会話（セッション）を消す（引き継いだ元の会話は残します）')}</label>`,
+      <label class="check"><input type="checkbox" id="sDeleteSessions" ${s.deleteSessionsOnMerge !== false ? 'checked' : ''} /> ${tr('マージして完了したら、そのタスクの作業に使った Claude Code の会話（セッション）を消す（引き継いだ元の会話は残します）')}</label>
+      <label class="check"><input type="checkbox" id="sDigest" ${s.digestEnabled === true ? 'checked' : ''} /> ${tr('日・週のまとめを使う（今日マージしたもの・レビュー待ち・止まっているもの・使った金額を文章にして、コピー・Slack・Notion に投稿する。タスクスケジューラで毎日決まった時刻にも動かせる）')}</label>`,
     update: `<div id="updPanel" class="gh-panel upd-panel">${updatePanelHtml(state.update)}</div>`,
     integrations: `<small class="muted s-note">${tr('トークンは OS の安全な保存先の鍵で暗号化して保存し、保存したあとは画面に出しません。')}</small>
       <div id="sTrackers" class="tracker-list">${tr('連携先を確かめています…')}</div>`,
     cli: `<small class="muted s-note">${tr('エージェントや外のスクリプトから、タスクを作る・状態を見る・操作する（開始・承認・マージ・削除・Pipeline の起動など）ためのコマンド（wtk）と MCP サーバーです。')}</small>
       <div id="sCli" class="remote-box">${tr('状態を読み込み中…')}</div>`,
+    hooks: `<small class="muted s-note">${tr('タスクが完了したとき・マージしたとき・承認待ちになったときなどに、自分で書いたコマンドや Webhook を呼びます。社内のチャットへの投稿・デプロイの開始・ランプを光らせる、などに使えます。この PC だけの設定で、リポジトリの共有の設定・遠隔操作・スマホからは変えられません。')}</small>
+      <div id="sHooks">${tr('状態を読み込み中…')}</div>`,
     branch: `<label class="field">${tr('<span>ベースブランチ（worktree の作成元・マージ先）</span>')}
         <select id="sBase">${baseOptions({ branches: [], current: '' })}</select></label>
       <label class="field">${tr('<span>レビュー後の取り込み方</span>')}
@@ -6025,7 +6832,17 @@ function renderSettingsView() {
           </div>
           <div class="vc-pw-row"><small id="sVcPwState" class="muted"></small> <button class="btn small ghost" type="button" id="sVcPwClear" hidden>${tr('パスワードを消す')}</button></div>
           <small>${tr('アカウントとパスワードは、画面を撮る前のログインと、内蔵ブラウザでこのプロジェクトの開発サーバーを開いたときの自動ログインに使います。パスワードは OS の安全な保存先の鍵で暗号化して、この PC にだけ保存します（チームで共有するファイルには入れません）。')}</small>
+          <div class="row">
+            <label class="field">${tr('<span>「デザインと一致」とみなす違い（%以下）</span>')}<input id="sVcDesignMax" type="number" min="0.1" max="100" step="0.1" value="${esc(s.visualCompareDesignMax || 10)}" /></label>
+            <label class="field">${tr('<span>Figma のアクセストークン（全プロジェクト共通）</span>')}<input id="sFigmaToken" type="password" autocomplete="new-password" value="" /></label>
+          </div>
+          <div class="vc-pw-row"><small id="sFigmaState" class="muted"></small> <button class="btn small ghost" type="button" id="sFigmaClear" hidden>${tr('トークンを消す')}</button></div>
+          <small>${tr('指示にデザインの画像や Figma のリンクを付けたタスクでは、デザインと「できた画面」も並べて、違うところに色を付けます。違いがこの割合以下なら、完了の条件の「デザインと一致」を満たしたことにします。Figma のフレームを画像にするには、Figma の個人のアクセストークン（File content の読み取り）が要ります。トークンは OS の安全な保存先に暗号化して保存します。')}</small>
         </div>
+      </div>
+      <div class="field">
+        <label class="check"><input type="checkbox" id="sAgentVerify" ${s.agentVerify === true ? 'checked' : ''} /> ${tr('エージェントが内蔵ブラウザで動作確認して、録画をカードに残す（Claude Code）')}</label>
+        <small>${tr('エージェントに、タスクの開発サーバーを内蔵ブラウザで開いてクリック・入力するツールを渡し、画面に関わる変更をしたら実際に操作して確かめてもらいます。操作は録画して GIF にし、詳細の「動作確認」タブに残します。開発サーバーが動いていなければ実行スクリプトで立ち上げます（PORT のポートで待つ必要があります）。')}</small>
       </div>
       <small class="muted s-note">${tr('スクリプトは macOS・Linux・WSL では sh / bash で動き、途中の行が失敗するとそこで止まります。Windows では各行を && でつないで cmd で動かします。環境変数 WORKTREE_KANBAN_ROOT（リポジトリ）、WORKTREE_KANBAN_WORKTREE、WORKTREE_KANBAN_BRANCH、WORKTREE_KANBAN_BASE_BRANCH、WORKTREE_KANBAN_TASK_ID が使えます。WORKTREE_KANBAN_PORT と PORT にはタスクごとに分けたポートが入り、そこから連続する10個を使えます（並列で動かしてもぶつかりません）。')}</small>
       <small class="muted s-note">${tr('ポートの数を変えたときは、そこから連続する、設定した数のポートを使えます（WORKTREE_KANBAN_PORT_COUNT にも入ります）。')}</small>`,
@@ -6067,8 +6884,13 @@ function renderSettingsView() {
       <label class="field">${tr('<span>実装の前に計画を見る（計画を挟む条件）</span>')}<select id="sPlanGate">${[['off', tr('挟まない')], ['always', tr('毎回挟む')], ['risky', tr('リスクが高そうなタスクだけ')], ['flagged', tr('カードで印を付けたタスクだけ')]].map(([v, l]) => `<option value="${v}"${(s.planGate || 'off') === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
         <small>${tr('挟むタスクでは、コードを書き始める前にエージェントが「変えるファイル・やり方・確かめ方・完了の条件」の計画を出して止まります。OK・直す（指摘を書いて作り直してもらう、または計画を直接書き換える）・やめるを選ぶと進みます。「リスクが高そう」は、指示の文に認証・お金・データの削除・マイグレーション・秘密情報にかかわる言葉があるものです。「カードで印を付けた」は、新しいタスクの「計画を見てから実装する」に印を付けたものです。予約で自動で始めるタスク・ソースを変えないタスク・Pipeline・競争には挟みません。')}</small></label>
       <small class="muted s-note">${tr('仕様を詰めるときに、分けたほうがよい大きなタスクなら、エージェントがサブタスクに分けることを提案します（「サブタスクでやる」と答えたら分けます）。開始前のタスクには、進捗タブから手動でサブタスクを足せます（足したあとは「サブタスク」タブで見られます）。')}</small>
+      <label class="check"><input type="checkbox" id="sAutoModel" ${s.autoModel === true ? 'checked' : ''} /> ${tr('タスクに合わせてモデルを選ぶ（小さな直しは安いモデル、設計を伴うものは強いモデル）')}</label>
+      <small class="muted s-note">${tr('タスクを作るときにモデルを選ばなかったら、仕様の確認のときにエージェントに作業の種類（小さな直し・ふつう・設計を伴う）を答えてもらい、その種類に合うモデルに替えてから開発を始めます（仕様の確認がオンのときだけ）。完了したタスクの種類・モデル・差し戻しの数を .worktree-kanban/model-stats.json に記録し、安いほうのモデルで差し戻しが続いた種類は、1段上のモデルにします。モデルの段階は「エージェント」の設定で確かめられます。')}</small>
+      <div class="field model-stats-field"><span>${tr('このリポジトリでのモデルの振り分けの記録')}</span><div id="sModelStats" class="model-stats"><small class="muted">${tr('読み込んでいます…')}</small></div></div>
       <label class="check"><input type="checkbox" id="sLearnNotes" ${s.learnNotes !== false ? 'checked' : ''} /> ${tr('タスクが完了・差し戻されたときに、このリポジトリでのはまりどころをエージェントに書き残してもらう')}</label>
       <small class="muted s-note">${tr('提案はタスクのチャットの最後に出ます。承認したものだけを .worktree-kanban/notes.md に足し、次からのタスクの最初の指示に添えて渡します（コミットすると、チームで同じメモを使えます）。提案を書いてもらう分だけ、少しトークンを使います。')}</small>
+      <label class="check"><input type="checkbox" id="sRepoMap" ${s.repoMap !== false ? 'checked' : ''} /> ${tr('初めて開いたリポジトリで、構成・動かし方・テストのやり方の「地図」をエージェントに作ってもらい、タスクに渡す')}</label>
+      <small class="muted s-note">${tr('地図は .worktree-kanban/map.md に保存し、新しいタスクの最初の指示に添えて渡します（右上の「…」→「リポジトリの地図」で見る・直す・作り直す、ができます。コミットすると、チームで同じ地図を使えます）。作るときに少しトークンを使います。')}</small>
       <label class="check"><input type="checkbox" id="sRequireTodos" ${s.requireTodos === true ? 'checked' : ''} /> ${tr('エージェントに、作業を始めるときに必ず TODO リストを作ってもらう')}</label>
       <small class="muted s-note">${tr('オンにすると、小さな作業や追加指示でも TODO リストを作ってもらい、カードと進捗タブの「レビュー待ちまでの見込み」を TODO の完了数から出します。TODO を作る分だけ、少し時間とトークンが増えます。オフのときは、TODO を作るかはエージェントに任せます（作らないときは、エージェントが報告する進み具合から見込みを出します）。TODO のツールがないエージェントは、オンでも進み具合の報告になります。')}</small>
       <label class="field">${tr('<span>サブタスクが終わったら（既定。タスクごとに開始前に変えられます）</span>')}<select id="sSubtaskMerge"><option value="auto"${s.subtaskMerge !== 'review' ? ' selected' : ''}>${tr('自動で親のブランチにマージする')}</option><option value="review"${s.subtaskMerge === 'review' ? ' selected' : ''}>${tr('確かめてからマージする')}</option></select></label>
@@ -6114,6 +6936,10 @@ function renderSettingsView() {
           <label class="field">${tr('<span>モデル（空なら既定）</span>')}<input id="s_${a}Model" placeholder="${esc(tr('例: {model}', { model: example }))}" value="${esc(s[`${a}Model`] || '')}" /></label>
         </div>`)).join('')}
       <small class="muted s-note">${tr('Claude Code・Codex・Cursor は、自動で許可されない操作をカードで承認できます（「毎回確認する」でも、Cursor のファイル編集は承認なしで書かれます。Codex の「ファイル編集は自動」は、worktree の sandbox の中のコマンドも承認なしで動きます）。Antigravity / Gemini はカードでの承認に対応していないため、権限モードに合わせて CLI 側で許可します（計画だけ → 読み取りのみ、すべて自動で許可 → 確認なし、それ以外 → ファイル編集だけ自動で許可）。')}</small>
+      <div class="field model-tiers-field"><span>${tr('モデルの段階（タスクに合わせてモデルを選ぶときに使う）')}</span><div id="sModelTiers" class="model-tiers"><small class="muted">${tr('読み込んでいます…')}</small></div>
+        <small>${tr('エージェントごとに「安い / ふつう / 強い」のモデルを自動で判定して覚えます（Claude Code は haiku / sonnet / opus。ほかのエージェントは、エージェント自身に使えるモデルを聞いて決めます）。')}</small></div>
+      <label class="check"><input type="checkbox" id="sModelTierCheck" ${s.modelTierCheck === true ? 'checked' : ''} /> ${tr('モデルの段階を定期的に判定し直す（新しいモデルが出たら入れ替える）')}</label>
+      <label class="field"><span>${esc(tr('定期チェックの間隔（日）'))}</span><input id="sModelTierDays" type="number" min="1" max="365" step="1" value="${esc(String(s.modelTierCheckDays || 7))}" /></label>
       <small class="muted s-note">${tr('OpenCode・Copilot CLI・Amp・Pi・Droid もカードでの承認に対応していないため、権限モードに合わせて CLI 側で許可します（確認が要る操作は、その場で断られます）。「すべて自動で許可」以外では、コマンドは動きません（「計画だけ」と、Droid の「毎回確認する」は読み取りのみ）。テストなどのコマンドも動かしたいときは「すべて自動で許可」を選んでください。Amp を動かすには、環境変数 AMP_API_KEY が要ります。')}</small>`,
     custom: `<div class="field" id="sCustomField">
         <div id="sCustomList" class="ca-list"></div>
@@ -6645,6 +7471,7 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
   drawIssueProvider();
   drawShared();
   drawFlaky();
+  drawModelRouting();
   $('sSharedSave').onclick = async () => {
     const st = await run(() => api.saveShared());
     if (!st) return;
@@ -6653,6 +7480,7 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
   };
   drawTrackers();
   drawCliSettings();
+  drawHooksSettings();
   refreshGh();
   bindUpdatePanel();
   // 言語は保存ボタンを待たず、選んだら手元の設定へ書いて画面を読み直す
@@ -6676,6 +7504,16 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
     $('sVcPwClear').hidden = !(st && st.hasPassword);
   };
   if (api.visualCompareLogin) api.visualCompareLogin().then(drawVcLogin).catch(() => drawVcLogin(null));
+  const drawFigma = (st) => {
+    if (!$('sFigmaState')) return;
+    $('sFigmaState').textContent = !st ? '' : st.hasToken ? tr('Figma のトークンは保存済みです（変えるときだけ入れてください）') : st.available ? tr('Figma のトークンはまだ保存していません') : tr('このマシンでは OS の安全な保存先を使えないので、トークンを保存できません（平文では保存しません）');
+    $('sFigmaClear').hidden = !(st && st.hasToken);
+  };
+  if (api.figmaState) api.figmaState().then(drawFigma).catch(() => drawFigma(null));
+  $('sFigmaClear').onclick = async () => {
+    const st = await run(() => api.setFigmaToken(''), tr('トークンを消しました'));
+    if (st) drawFigma(st);
+  };
   $('sVcPwClear').onclick = async () => {
     const st = await run(() => api.visualCompareSetPassword(''), tr('パスワードを消しました'));
     if (st) drawVcLogin(st);
@@ -6725,6 +7563,8 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         ...(String($('sPortStart').value) !== String(s.portStart || 20000) ? { portStart: $('sPortStart').value } : {}),
         ...(String($('sPortCount').value) !== String(s.portCount || 10) ? { portCount: $('sPortCount').value } : {}),
         ...($('sVisualCompare').checked !== (s.visualCompare === true) ? { visualCompare: $('sVisualCompare').checked } : {}),
+        ...(Number($('sVcDesignMax').value) !== Number(s.visualCompareDesignMax || 10) ? { visualCompareDesignMax: Number($('sVcDesignMax').value) } : {}),
+        ...($('sAgentVerify').checked !== (s.agentVerify === true) ? { agentVerify: $('sAgentVerify').checked } : {}),
         ...Object.fromEntries(
           [
             ['visualComparePages', 'sVcPages', '/'],
@@ -6741,6 +7581,7 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らないので、変えていなければエラーにしない）
         ...($('sCycleView').value !== CycleModel.cleanCycleView(s.cycleView) ? { cycleView: $('sCycleView').value } : {}),
         ...($('sProgressScene').value !== AgentSprite.cleanScene(s.progressScene) ? { progressScene: $('sProgressScene').value } : {}),
+        ...($('sDigest').checked !== (s.digestEnabled === true) ? { digestEnabled: $('sDigest').checked } : {}),
         model: $('sModel').value.trim(),
         claudePath: $('sClaude').value.trim() || 'claude',
         codexPath: $('sCodex').value.trim() || 'codex',
@@ -6773,6 +7614,11 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         ...($('sPlanGate').value !== (s.planGate || 'off') ? { planGate: $('sPlanGate').value } : {}),
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
         ...($('sLearnNotes').checked !== (s.learnNotes !== false) ? { learnNotes: $('sLearnNotes').checked } : {}),
+        ...($('sRepoMap').checked !== (s.repoMap !== false) ? { repoMap: $('sRepoMap').checked } : {}),
+        // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
+        ...($('sAutoModel').checked !== (s.autoModel === true) ? { autoModel: $('sAutoModel').checked } : {}),
+        ...($('sModelTierCheck').checked !== (s.modelTierCheck === true) ? { modelTierCheck: $('sModelTierCheck').checked } : {}),
+        ...(Number($('sModelTierDays').value) !== Number(s.modelTierCheckDays || 7) ? { modelTierCheckDays: Number($('sModelTierDays').value) || 7 } : {}),
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
         ...($('sRequireTodos').checked !== (s.requireTodos === true) ? { requireTodos: $('sRequireTodos').checked } : {}),
         ciAutoFix: $('sCiAutoFix').checked,
@@ -6788,6 +7634,13 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
     // 画面の比較のパスワードは、入れたときだけ別に保存する（設定のファイルには入れない）
     const vcPw = $('sVcPassword') ? $('sVcPassword').value : '';
     if (r && vcPw) await run(() => api.visualCompareSetPassword(vcPw));
+    const figmaToken = $('sFigmaToken') ? $('sFigmaToken').value.trim() : '';
+    if (r && figmaToken) await run(() => api.setFigmaToken(figmaToken));
+    // 音声入力の Whisper はこのマシンの設定なので、変えたときだけ別に保存する（遠隔操作中もホストには送らない）
+    if (r && $('sWhisperPath') && $('sVoiceBox').dataset.loaded && api.setVoiceConfig) {
+      const cfg = { whisperPath: $('sWhisperPath').value.trim(), whisperModel: $('sWhisperModel').value.trim() };
+      if (cfg.whisperPath !== $('sVoiceBox').dataset.path || cfg.whisperModel !== $('sVoiceBox').dataset.model) await run(() => api.setVoiceConfig(cfg));
+    }
     if (r) {
       // 画面に残るので、保存した値（サーバー側で整えた値も含む）で描き直す。ボードの更新を待たずに反映する
       Object.assign(state.board.settings, r);
@@ -6796,9 +7649,29 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
       checkEnv();
     }
   };
+  loadVoiceSettings();
   // 一覧を描いて高さが決まってから戻す
   $('settingsMain').scrollTop = scrollTop;
   settingsNav.sync();
+}
+
+// 設定の「音声入力」に、このマシンの Whisper の設定と、見つかったもの（または足りないもの）を出す
+function loadVoiceSettings() {
+  const box = $('sVoiceBox');
+  if (!box) return;
+  if (!api.voiceStatus) return box.classList.add('hidden');
+  api
+    .voiceStatus()
+    .then((st) => {
+      if (!box.isConnected || !st) return;
+      $('sWhisperPath').value = st.whisperPath || '';
+      $('sWhisperModel').value = st.whisperModel || '';
+      box.dataset.path = st.whisperPath || '';
+      box.dataset.model = st.whisperModel || '';
+      box.dataset.loaded = '1';
+      $('sVoiceState').textContent = st.available ? tr('使えます: {command}（モデル: {model}）', { command: st.command, model: st.model }) : voiceUnavailableText(st);
+    })
+    .catch(() => {});
 }
 
 // 設定の「チームで共有」の欄で見せる、項目の名前（いっしょに扱う Pipeline の3つは1つにまとめる）
@@ -6822,6 +7695,8 @@ function sharedKeyLabel(k) {
     specCheck: tr('仕様の確認'),
     planGate: tr('計画を挟む条件'),
     learnNotes: tr('学んだことのメモ'),
+    repoMap: tr('リポジトリの地図'),
+    autoModel: tr('タスクに合わせてモデルを選ぶ'),
     requireTodos: tr('TODO リストを必ず作る'),
     ciAutoFix: tr('CI の失敗の自動修正'),
     reviewAutoFix: tr('レビューコメントの自動修正'),
@@ -6843,6 +7718,8 @@ function sharedKeyLabel(k) {
     visualComparePages: tr('画面の比較で撮るページ'),
     visualCompareLoginPath: tr('画面の比較のログインのページ'),
     visualCompareUsername: tr('画面の比較のアカウント'),
+    visualCompareDesignMax: tr('「デザインと一致」とみなす違い'),
+    agentVerify: tr('エージェントによる動作確認'),
     budgetUsd: tr('タスクの金額の上限（USD）'),
     budgetMinutes: tr('タスクの時間の目安（分）'),
   };
@@ -6881,6 +7758,8 @@ const SHARED_FIELD_IDS = {
   specCheck: 'sSpecCheck',
   planGate: 'sPlanGate',
   learnNotes: 'sLearnNotes',
+  repoMap: 'sRepoMap',
+  autoModel: 'sAutoModel',
   requireTodos: 'sRequireTodos',
   ciAutoFix: 'sCiAutoFix',
   reviewAutoFix: 'sReviewAutoFix',
@@ -6899,6 +7778,8 @@ const SHARED_FIELD_IDS = {
   visualComparePages: 'sVcPages',
   visualCompareLoginPath: 'sVcLoginPath',
   visualCompareUsername: 'sVcUser',
+  visualCompareDesignMax: 'sVcDesignMax',
+  agentVerify: 'sAgentVerify',
   budgetUsd: 'sBudgetUsd',
   budgetMinutes: 'sBudgetMinutes',
 };
@@ -6963,6 +7844,50 @@ async function drawFlaky(list) {
     const next = await run(() => api.dismissFlakyCheck(b.dataset.flakyDismiss));
     if (next) drawFlaky(next);
   }));
+}
+
+// 設定の「モデルの段階」（エージェント）と「モデルの振り分けの記録」（このリポジトリ）の欄を描く（info を省くと読み直す）
+async function drawModelRouting(info) {
+  const tiersBox = $('sModelTiers');
+  const statsBox = $('sModelStats');
+  if (!tiersBox && !statsBox) return;
+  if (!info) {
+    try {
+      info = await api.modelRouting();
+    } catch (err) {
+      // 古い版のホストには無い
+      for (const b of [tiersBox, statsBox]) if (b) b.innerHTML = `<small class="muted">${esc(err.message || String(err))}</small>`;
+      return;
+    }
+  }
+  const tierLabels = [['small', tr('安い')], ['normal', tr('ふつう')], ['design', tr('強い')]];
+  const kindLabels = { small: tr('小さな直し'), normal: tr('ふつうの作業'), design: tr('設計を伴う作業') };
+  const tierName = Object.fromEntries(tierLabels);
+  if ($('sModelTiers')) {
+    const rows = Object.entries(info.tiers || {}).map(([a, t]) => {
+      const name = esc(agentLabel(a));
+      const cells = tierLabels.map(([k]) => `<td>${t && t[k] ? `<code>${esc(t[k])}</code>` : '<span class="muted">—</span>'}</td>`).join('');
+      const when = t && t.at ? esc(new Date(t.at).toLocaleDateString(I18n.locale())) : tr('まだ判定していません');
+      return `<tr><th>${name}</th>${cells}<td><small class="muted">${when}</small></td><td><button class="btn small ghost" type="button" data-tier-detect="${esc(a)}">${tr('判定し直す')}</button></td></tr>`;
+    });
+    $('sModelTiers').innerHTML = `<table class="model-tier-table"><thead><tr><th></th>${tierLabels.map(([, l]) => `<th>${esc(l)}</th>`).join('')}<th>${tr('判定した日')}</th><th></th></tr></thead><tbody>${rows.join('')}</tbody></table>`;
+    $('sModelTiers').querySelectorAll('[data-tier-detect]').forEach((b) => (b.onclick = async () => {
+      b.disabled = true;
+      b.textContent = tr('判定しています…');
+      const r = await run(() => api.detectModelTiers(b.dataset.tierDetect));
+      if (!r) return drawModelRouting();
+      const bad = (r.results || []).filter((x) => !x.ok);
+      if (bad.length) toast(bad.map((x) => x.error).join('\n'), 'error');
+      else toast(tr('モデルの段階を判定し直しました'), 'ok');
+      drawModelRouting(r.info);
+    }));
+  }
+  if ($('sModelStats')) {
+    const stats = info.stats || [];
+    $('sModelStats').innerHTML = stats.length
+      ? `<ul class="model-stats-list">${stats.map((x) => `<li>${esc(kindLabels[x.kind] || x.kind)} × ${esc(tierName[x.tier] || x.tier)}: ${esc(tr('{clean} / {total} 件が差し戻しなく完了', { clean: x.clean, total: x.total }))}${x.switched ? ` <small class="muted">${esc(tr('（差し戻しでモデルを替えた: {n} 件）', { n: x.switched }))}</small>` : ''}</li>`).join('')}</ul>`
+      : `<small class="muted">${tr('まだ記録がありません（モデルを自動で選んだタスクが完了すると記録します）')}</small>`;
+  }
 }
 
 // 設定の「チームで共有」の欄を描く（st を省くと読み直す）
@@ -7135,6 +8060,140 @@ async function drawCliSettings(st) {
   if ($('cliRevokeAll')) $('cliRevokeAll').onclick = () => {
     if (!confirm(tr('ペアリングした PC を、すべて無効にしますか？'))) return;
     busy(tr('無効にしています…'), () => api.cliRevokeAll());
+  };
+}
+
+// ---------------- フック ----------------
+// 決まったとき（完了・マージ・承認待ち・レビュー待ち・失敗）に動く自分用のスクリプト・Webhook（main.js の hooks:*。本体は src/hooks.js）
+const HOOK_EXAMPLES = {
+  command: 'curl -s -X POST -H "Content-Type: application/json" -d "$WORKTREE_KANBAN_PAYLOAD" https://example.com/hook',
+  webhook: 'https://hooks.slack.com/services/…',
+};
+
+function hookCardHtml(h, events, repos) {
+  const id = esc(h.id || '');
+  const type = h.type === 'webhook' ? 'webhook' : 'command';
+  const repoList = [...new Set([...(h.repoPath ? [h.repoPath] : []), ...repos])];
+  return `<div class="tracker-card hook-card" data-hook="${id}">
+      <div class="tracker-head">
+        <label class="check"><input type="checkbox" data-hf="enabled" ${h.enabled !== false ? 'checked' : ''} /> ${tr('使う')}</label>
+        <input data-hf="name" class="hook-name" placeholder="${esc(tr('名前（例: 社内チャットに投稿）'))}" value="${esc(h.name || '')}" />
+      </div>
+      <label class="field"><span>${tr('動かすもの')}</span>
+        <select data-hf="type">
+          <option value="command" ${type === 'command' ? 'selected' : ''}>${tr('コマンド（シェルで動かす）')}</option>
+          <option value="webhook" ${type === 'webhook' ? 'selected' : ''}>${tr('Webhook（JSON を POST する）')}</option>
+        </select></label>
+      <label class="field hook-command ${type === 'command' ? '' : 'hidden'}"><span>${tr('コマンド')}</span>
+        <textarea data-hf="command" rows="3" spellcheck="false" placeholder="${esc(HOOK_EXAMPLES.command)}">${esc(h.command || '')}</textarea>
+        <small>${tr('プロジェクトのフォルダで動かします（60 秒で止めます）。タスクの情報は環境変数（WORKTREE_KANBAN_EVENT・WORKTREE_KANBAN_TASK_TITLE・WORKTREE_KANBAN_PR_URL など）と、JSON（WORKTREE_KANBAN_PAYLOAD と、そのファイル WORKTREE_KANBAN_PAYLOAD_FILE）で渡します。題名は外の人が書けることもあるので、"$WORKTREE_KANBAN_TASK_TITLE" のように引用符で囲んで使ってください。')}</small></label>
+      <label class="field hook-webhook ${type === 'webhook' ? '' : 'hidden'}"><span>${tr('Webhook の URL')}</span>
+        <input data-hf="url" spellcheck="false" autocomplete="off" placeholder="${esc(HOOK_EXAMPLES.webhook)}" value="${esc(h.url || '')}" />
+        <small>${tr('タスクの情報を JSON で POST します（10 秒で止めます）。text と content にも本文を入れるので、Slack・Discord の Incoming Webhook にもそのまま送れます。')}</small></label>
+      <div class="field"><span>${tr('呼ぶ場面')}</span>
+        <div class="hook-events">${events.map((e) => `<label class="check"><input type="checkbox" data-hev="${esc(e.id)}" ${(h.events || []).includes(e.id) ? 'checked' : ''} /> ${esc(e.label)}</label>`).join('')}</div></div>
+      <label class="field"><span>${tr('対象のプロジェクト')}</span>
+        <select data-hf="repoPath">
+          <option value="">${tr('すべてのプロジェクト')}</option>
+          ${repoList.map((r) => `<option value="${esc(r)}" ${r === h.repoPath ? 'selected' : ''}>${esc(r)}</option>`).join('')}
+        </select></label>
+      <div class="tracker-actions">
+        <button class="btn small" type="button" data-hact="test">${tr('試す')}</button>
+        <button class="btn small danger" type="button" data-hact="remove">${tr('削除')}</button>
+      </div>
+    </div>`;
+}
+
+// 画面の欄から、フック1つを読む
+function readHookCard(card) {
+  const v = (k) => card.querySelector(`[data-hf="${k}"]`);
+  const type = v('type').value;
+  return {
+    id: card.dataset.hook || undefined,
+    name: v('name').value.trim(),
+    enabled: v('enabled').checked,
+    type,
+    command: type === 'command' ? v('command').value : '',
+    url: type === 'webhook' ? v('url').value.trim() : '',
+    events: [...card.querySelectorAll('[data-hev]')].filter((el) => el.checked).map((el) => el.dataset.hev),
+    repoPath: v('repoPath').value,
+  };
+}
+
+function drawHooksHistory(st) {
+  const box = $('sHooksHistory');
+  if (!box) return;
+  const list = (st && st.history) || [];
+  const evLabel = (id) => ((st.events || []).find((e) => e.id === id) || {}).label || (id === 'test' ? tr('テスト') : id);
+  box.innerHTML = list.length
+    ? list
+        .slice(0, 20)
+        .map(
+          (r) => `<div class="hook-run ${r.ok ? 'ok' : 'ng'}">
+        <div>${r.ok ? icon('checkCircle') : icon('alert')}<b>${esc(r.name || r.hookId)}</b> <span class="muted small">${esc(new Date(r.at).toLocaleString(I18n.locale()))} ・ ${esc(evLabel(r.event))}${r.taskTitle ? ` ・ ${esc(r.taskTitle)}` : ''}</span></div>
+        <small>${esc(r.message || '')}</small>
+        ${r.output ? `<details><summary class="small">${tr('出力')}</summary><pre class="hook-output">${esc(r.output)}</pre></details>` : ''}
+      </div>`,
+        )
+        .join('')
+    : `<div class="muted small">${tr('まだありません')}</div>`;
+}
+
+async function drawHooksSettings(st) {
+  const box = $('sHooks');
+  if (!box) return;
+  if (!st) {
+    try {
+      st = await api.hooksStatus();
+    } catch (err) {
+      if ($('sHooks') === box) box.textContent = err.message || String(err);
+      return;
+    }
+  }
+  if ($('sHooks') !== box) return;
+  const s = state.board.settings || {};
+  const repos = [...new Set([...(s.repoTabs || []), ...(s.repoPath ? [s.repoPath] : [])])];
+  const events = st.events || [];
+  box.innerHTML = `
+    <div id="sHooksList">${st.hooks.map((h) => hookCardHtml(h, events, repos)).join('') || `<div class="muted small" id="sHooksEmpty">${tr('まだありません')}</div>`}</div>
+    <div class="row"><button class="btn small" type="button" id="sHooksAdd">${icon('plus')}${tr('フックを足す')}</button>
+      <button class="btn small primary" type="button" id="sHooksSave">${tr('フックを保存')}</button></div>
+    <div><b>${tr('最近の実行')}</b> <small class="muted">${tr('アプリを閉じると消えます。失敗したときは、タスクのログにも残します')}</small></div>
+    <div id="sHooksHistory"></div>`;
+  drawHooksHistory(st);
+  const bind = (card) => {
+    card.querySelector('[data-hf="type"]').onchange = (e) => {
+      card.querySelector('.hook-command').classList.toggle('hidden', e.target.value !== 'command');
+      card.querySelector('.hook-webhook').classList.toggle('hidden', e.target.value !== 'webhook');
+    };
+    card.querySelectorAll('[data-hact]').forEach((b) => {
+      b.onclick = async () => {
+        if (b.dataset.hact === 'remove') {
+          card.remove();
+          toast(tr('「フックを保存」を押すと消えます'), 'ok');
+          return;
+        }
+        const r = await runBusy(tr('フックを試しています…'), () => api.hooksTest(readHookCard(card)));
+        if (r) toast(`${r.ok ? tr('うまく動きました') : tr('失敗しました')}: ${r.message}`, r.ok ? 'ok' : undefined);
+      };
+    });
+  };
+  box.querySelectorAll('.hook-card').forEach(bind);
+  $('sHooksAdd').onclick = () => {
+    $('sHooksEmpty')?.remove();
+    const wrap = document.createElement('div');
+    wrap.innerHTML = hookCardHtml({ enabled: true, type: 'command', events: ['done'] }, events, repos);
+    const card = wrap.firstElementChild;
+    $('sHooksList').appendChild(card);
+    bind(card);
+    card.querySelector('[data-hf="name"]').focus();
+  };
+  $('sHooksSave').onclick = async () => {
+    const list = [...box.querySelectorAll('.hook-card')].map(readHookCard);
+    const r = await runBusy(tr('保存しています…'), () => api.hooksSave(list));
+    if (!r) return;
+    toast(tr('フックを保存しました'), 'ok');
+    drawHooksSettings(r);
   };
 }
 
@@ -7498,6 +8557,8 @@ $('detail').addEventListener('animationend', (e) => {
 });
 $('sessionsBtn').onclick = openSessionManager;
 $('worktreesBtn').onclick = openWorktreeCleanup;
+$('repoMapBtn').onclick = openRepoMap;
+$('digestBtn').onclick = () => (typeof window.DigestView?.open === 'function' ? window.DigestView.open() : toast(tr('日・週のまとめを読み込めませんでした')));
 $('rcBtn').onclick = openRemoteSettings;
 $('mobileBtn').onclick = openMobileSettings;
 // アプリの中のターミナル（renderer/terminal-view.js）。画面下のパネルと、タスク詳細の「ターミナル」タブ
@@ -7729,6 +8790,11 @@ api.onRemote((rs) => {
   }
 });
 
+// フックが動いた。設定画面を開いていれば「最近の実行」だけ描き直す（書きかけの欄は消さない）
+api.onHooks((st) => {
+  if ($('sHooksHistory')) drawHooksHistory(st);
+});
+
 // CLI・MCP の状態が変わった（ペアリングした・コードの期限が切れた など）。設定画面を開いていれば描き直す
 api.onCli((st) => {
   if ($('sCli') && !isBusy()) drawCliSettings(st);
@@ -7741,7 +8807,15 @@ api.onMobile((st) => {
 });
 
 api.onBoard((board) => {
+  const prevMap = state.board && state.board.repoMap;
+  const prevRepo = state.board?.settings?.repoPath;
   state.board = board;
+  repoMapDialogRedraw?.(board.repoMap);
+  // 裏で作っていた地図ができたら知らせる（初めて開いたリポジトリでは、開いたときに作り始める）
+  if (prevMap && prevMap.running && board.repoMap && !board.repoMap.running && prevRepo === board.settings?.repoPath) {
+    if (board.repoMap.error) toast(tr('リポジトリの地図を作れませんでした: {message}', { message: board.repoMap.error }));
+    else if (board.repoMap.exists && !$('rmBox')) toast(tr('リポジトリの地図を作りました（右上の「…」→「リポジトリの地図」で見られます）'), 'ok');
+  }
   renderBoard();
   updateTrackerStatus(board);
   markSeenIfOpen();
@@ -7763,10 +8837,15 @@ api.onBoard((board) => {
       state.wtStatus = `${c.id}:${c.status}:${c.worktreePath || ''}`;
       if (state.tab === 'progress' || state.tab === 'subtasks') scheduleProgress();
       if (state.tab === 'diff') drawDiffCommentBar(c); // 「送る」を押せるかは、タスクの状態で変わる
+      // 説明ツアーができた・失敗したら描き直す（差分は読み直さない）
+      if (state.tab === 'diff' && diffUi.cardId === c.id && diffUi.redraw && diffUi.tourSig !== diffTourSig(c)) redrawDiffKeepingInput();
+      // 質問の答えが届いた・質問が増えた／消えたら、行の横の箱を描き直す（書きかけの入力欄は保つ）
+      else if (state.tab === 'diff' && diffUi.cardId === c.id && diffUi.redraw && $('diffFiles') && diffUi.qsig !== diffQuestionSig()) redrawDiffKeepingInput();
       // 開始して worktree ができたら、案内の代わりにターミナルを出す（出しているターミナルは作り直さない）
       if (state.tab === 'terminal') renderDetailBody();
       if (state.tab === 'browser') BrowserView.update(c); // 選んだ部品を送れるかは、タスクの状態で変わる
       if (state.tab === 'compare') CompareView.update(c); // 撮り終わった・失敗したら描き直す
+      if (state.tab === 'verify') VerifyView.update(c); // 録画が進んだ・終わったら描き直す
       if (state.tab === 'btw') {
         const list = $('btwList');
         if (list) list.innerHTML = btwListHtml(c);
@@ -8086,10 +9165,13 @@ applyView();
 // scheduler-view.js は renderer.js のあとに読むので、最初の描画に間に合わなかったときは読み終わってから描き直す
 document.addEventListener('DOMContentLoaded', () => {
   if (state.view === 'scheduler') renderSchedulerView();
+  if (state.view === 'away') renderAwayView();
 });
 
 (async () => {
   state.board = await api.getBoard();
   renderBoard();
   checkEnv();
+  // 前にアプリを見てから時間がたっていたら、そのあいだに起きたことを帯で知らせる
+  window.AwayView?.onReturn();
 })();

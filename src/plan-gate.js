@@ -6,7 +6,8 @@
 // カードには c.planGate = { state, reason, risk, text, round, at, approvedText, edited } として覚える。
 //   state: planning（計画を頼んでいる）/ pending（計画が出て、人の返事を待っている）/ approved（OK で実装に進んだ）/
 //          cancelled（やめた）/ skipped（エージェントが計画を出さずに進めた）
-// 30（完了の条件のチェックリスト: c.doneChecklist）と 46（リポジトリの地図）があれば、計画を作るときの材料として渡す。
+// 30（完了の条件のチェックリスト: c.doneChecklist）と 46（リポジトリの地図: .worktree-kanban/map.md）があれば、計画を作るときの材料として使う。
+// 地図を最初の指示に添える設定のときは、もう添えてあるので、それを使うように言うだけにする（二重に渡さない）。
 const fs = require('fs');
 const path = require('path');
 
@@ -85,7 +86,7 @@ function checklistLines(checklist) {
   return items.map((s) => `- ${s}`);
 }
 
-function planInstructions({ checklist, repoMap } = {}) {
+function planInstructions({ checklist, repoMap, mapIncluded } = {}) {
   const lines = [
     '# 実装を始める前に、計画を出して止まってください',
     '',
@@ -106,7 +107,8 @@ function planInstructions({ checklist, repoMap } = {}) {
   ];
   const done = checklistLines(checklist);
   if (done.length) lines.push('', '## 計画の材料: 決まっている完了の条件', '', '「完了の条件」の見出しには、次の項目を入れてください（足りないものは足してかまいません）。', '', ...done);
-  if (repoMap) lines.push('', '## 計画の材料: リポジトリの地図', '', '変えるファイルを決めるときに使ってください。', '', repoMap);
+  if (mapIncluded) lines.push('', '「変えるファイル」は、最初に添えたリポジトリの地図（`.worktree-kanban/map.md`）も使って決めてください。');
+  else if (repoMap) lines.push('', '## 計画の材料: リポジトリの地図', '', '変えるファイルを決めるときに使ってください。', '', repoMap);
   return lines.join('\n');
 }
 

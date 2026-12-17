@@ -250,6 +250,8 @@ const DEFAULT_SETTINGS = {
   visualComparePages: '/', // 撮るページ（1行に1つのパス）
   visualCompareLoginPath: '', // 先にログインするページ（空ならログインしない）
   visualCompareUsername: '', // そのログインのアカウント（パスワードは secrets に暗号化して保存する）
+  visualCompareDesignMax: 10, // デザインとの違いがこれ（%）以下なら、完了の条件の「デザインと一致」を満たしたことにする
+  agentVerify: false, // エージェントが内蔵ブラウザで変更を実際に操作して確かめ、録画（GIF）をカードに残す（src/agent-verify.js）
   integration: 'pr', // レビュー後の取り込み方: merge（ローカルで直接マージ） / pr（push してプルリクエストを作る）
   issueProvider: 'github', // このプロジェクトで使う課題管理サービス（src/trackers に登録したプロバイダの ID）
   trackerConfigs: {}, // 連携するサービスの設定（アプリ全体。プロバイダの ID ごと）。トークンは入れない（src/secrets.js に保存する）
@@ -274,6 +276,8 @@ const DEFAULT_SETTINGS = {
   reviewAutoFix: false, // PR にレビューコメントが付いたら、エージェントに直してもらって push し、返信して解決する
   requireTodos: false, // エージェントに、作業を始めるときに必ず TODO リストを作ってもらう（「あと約○分」の見込みを出しやすくする。プロジェクトごと）
   learnNotes: true, // タスクが完了・差し戻されたときに、エージェントに「このリポジトリでのはまりどころ」を提案してもらい、承認したものを .worktree-kanban/notes.md に足して次からのタスクに渡す
+  repoMap: true, // 初めて開いたリポジトリで、構成・主なモジュール・動かし方・テストのやり方の「地図」をエージェントに作ってもらい（.worktree-kanban/map.md）、タスクの最初の指示に添える
+  autoModel: false, // タスクを作るときにモデルを選ばなかったら、仕様の確認で作業の種類（小さな直し・ふつう・設計を伴う）を答えてもらい、合う段階のモデルを選ぶ（src/model-routing.js。プロジェクトごと）
   specCheck: true, // 新しいタスクの内容が詰まっていなければ、開発を始める前にエージェントと対話して仕様を詰める
   planGate: 'off', // 実装の前に計画を出させて、人が OK・直す・やめるを選ぶタスク（off: 挟まない / always: 毎回 / risky: 指示からリスクが高そうなものだけ / flagged: カードで印を付けたものだけ）
   subtaskMerge: 'auto', // サブタスクが終わったら親のブランチへ自動でマージする（'review' ならユーザーが確かめてから）。タスクごとに開始前に変えられる
@@ -286,9 +290,14 @@ const DEFAULT_SETTINGS = {
   weeklyResetDay: '', // Claude の週間上限がリセットされる曜日（'0'=日〜'6'=土）。空なら claude が知らせてくる日時を使う
   weeklyResetTime: '00:00', // 週間上限がリセットされる時刻（HH:MM・ローカル時刻）。weeklyResetDay を決めたときに使う
   language: I18n.DEFAULT_LANGUAGE, // 画面の言葉。初めて入れたときは英語。language のない既存の board.json は読み込み時に ja にする
+  digestEnabled: false, // 日・週のまとめ（src/digest.js）を使う。アプリ全体の設定。オフのあいだはメニューに出さず、まとめのスケジュールも見送る
   autoUpdate: false, // 新しい版が出たら、実行中・待機中のタスクがないときに自動で入れ替えて起動し直す
   updatePending: null, // 更新のために終了したときの { from, to, at }（次の起動で、更新できたかを知らせる）
   // ---- エージェント ----
+  modelTiers: {}, // エージェントごとの「安い / ふつう / 強い」のモデル { [エージェント]: { small, normal, design, at: 判定した時刻, source: 'builtin'|'agent' } }（自動で判定して覚える）
+  modelTierCheck: false, // モデルの段階を定期的に判定し直す（新しいモデルが出たら入れ替える）
+  modelTierCheckDays: 7, // 定期チェックの間隔（日）
+  modelTierCheckedAt: 0, // 最後に定期チェックした時刻
   skillsOffAgents: [], // スキルを選べないようにするエージェント（ここにないエージェントは、タスク・会話でスキルを選べる）
   enabledAgents: DEFAULT_ENABLED_AGENTS, // 使うエージェント（チェックを付けたものだけ、コマンド・モデルを設定してタスクや会話で選べる）
   defaultAgent: 'claude', // 新しいタスク・会話で最初から選んでおくもの（プロジェクトごと。claude / codex / antigravity / gemini / cursor / opencode / copilot / amp / pi / droid か、このプロジェクトのカスタムエージェント「custom:<ID>」・Pipeline「relay:<ID>」・競争「compete:<ID>」。会話では Pipeline・競争のときは使うエージェントの先頭）
@@ -370,7 +379,7 @@ const MAX_NOTIFICATIONS = 200;
 
 // ---------- プロジェクト（リポジトリ）ごとの設定 ----------
 // リポジトリに関わる設定だけをプロジェクトごとに持つ。コマンドのパス・モデル・同時に動かす数・自動更新などはアプリ全体で1つ
-const REPO_SETTING_KEYS = ['baseBranch', 'integration', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'issueProvider', 'issueComments', 'codeHost', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'permissionMode', 'allowedTools', 'defaultSkill', 'specCheck', 'planGate', 'learnNotes', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'pushAfterMerge', 'relayFlow', 'relayFlows', 'relayFlowId', 'customAgents', 'competeCustomAgents', 'competes', 'defaultAgent', 'setupScript', 'teardownScript', 'runScript', 'portStart', 'portCount', 'budgetUsd', 'budgetMinutes', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername'];
+const REPO_SETTING_KEYS = ['baseBranch', 'integration', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'issueProvider', 'issueComments', 'codeHost', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'permissionMode', 'allowedTools', 'defaultSkill', 'specCheck', 'planGate', 'autoModel', 'learnNotes', 'repoMap', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'pushAfterMerge', 'relayFlow', 'relayFlows', 'relayFlowId', 'customAgents', 'competeCustomAgents', 'competes', 'defaultAgent', 'setupScript', 'teardownScript', 'runScript', 'portStart', 'portCount', 'budgetUsd', 'budgetMinutes', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'visualCompareDesignMax', 'agentVerify'];
 const MAX_REPO_SETTINGS = 200;
 
 // 初めて開いたプロジェクトの設定（初期値。取り込み方は PR を作成。GitHub でないリポジトリは開いたときに直接マージにする）
@@ -403,6 +412,8 @@ function pickRepoSettings(src) {
   out.visualComparePages = cleanVisualText(out.visualComparePages, 2000) || '/';
   out.visualCompareLoginPath = cleanVisualText(out.visualCompareLoginPath, 500);
   out.visualCompareUsername = cleanVisualText(out.visualCompareUsername, 500);
+  out.visualCompareDesignMax = require('./design-ref').cleanMaxPercent(out.visualCompareDesignMax);
+  out.agentVerify = out.agentVerify === true;
   out.issueProvider = String(out.issueProvider || '') || DEFAULT_SETTINGS.issueProvider;
   // 既定の Pipeline のフローは relayFlow を正とする（前の版の設定・relayFlow を直接変えたときも、一覧の既定の分に入る）
   Object.assign(out, cleanRelayFlows(out.relayFlows, out.relayFlowId, src.relayFlow !== undefined ? src.relayFlow : undefined));
@@ -710,7 +721,7 @@ class Store {
     this.file = file;
     // 言語は main.js が setLanguage したあとに new Store する。ここでは setLanguage しない
     // 読めないときの初期 language は、その時点の表示言語（欠けたファイルは en、壊れたファイルは ja）
-    this.data = { settings: { ...DEFAULT_SETTINGS, language: I18n.getLanguage(), relaySteps: defaultRelaySteps(), relayFlow: cloneFlow(defaultRelayFlow()), agentsUnset: true }, cards: [], removedCost: {}, costLog: [], weeklyResetAt: 0, notifications: [], schedules: [], cycles: [], ciRuns: [], flakyDismissed: {} };
+    this.data = { settings: { ...DEFAULT_SETTINGS, language: I18n.getLanguage(), relaySteps: defaultRelaySteps(), relayFlow: cloneFlow(defaultRelayFlow()), agentsUnset: true }, cards: [], removedCost: {}, costLog: [], weeklyResetAt: 0, notifications: [], schedules: [], cycles: [], ciRuns: [], flakyDismissed: {}, hooks: [] };
     this.timer = null;
     this.load();
   }
@@ -729,6 +740,8 @@ class Store {
       this.data.cycles = cleanCycles(raw.cycles);
       this.data.ciRuns = Flaky.cleanRuns(raw.ciRuns);
       this.data.flakyDismissed = Flaky.cleanDismissed(raw.flakyDismissed);
+      // フック（src/hooks.js）。この PC の中だけの設定なので、settings（遠隔操作・スマホにも渡る）には入れない
+      this.data.hooks = require('./hooks').cleanHooks(raw.hooks);
       migrateSettings(this.data.settings, raw.settings || {}, this.data.cards);
       this.data.settings.cycleView = cleanCycleView(this.data.settings.cycleView);
       this.data.settings.sharedRepos = cleanSharedRepos(this.data.settings.sharedRepos);

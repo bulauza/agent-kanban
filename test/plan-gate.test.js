@@ -79,6 +79,8 @@ test('計画の印は1行目だけ見る。指示には 30（完了の条件）�
   const rich = PlanGate.withPlanNote('タスク', { checklist: { items: [{ text: 'テストが通る' }, { text: '画面に出る' }] }, repoMap: '# 地図\nsrc/ がアプリ本体' });
   assert.match(rich, /- テストが通る\n- 画面に出る/);
   assert.match(rich, /src\/ がアプリ本体/);
+  const once = PlanGate.withPlanNote('タスク', { repoMap: '# 地図', mapIncluded: true });
+  assert.ok(!once.includes('# 地図') && once.includes('最初に添えたリポジトリの地図'), '最初の指示に添えてあれば二重に渡さない');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-map-'));
   assert.strictEqual(PlanGate.readRepoMap(tmp), '');
   fs.mkdirSync(path.join(tmp, '.worktree-kanban'));
@@ -194,4 +196,20 @@ test('計画の確認中に下の欄から文章で送ると、計画への指�
   } finally {
     server.close();
   }
+});
+
+test('モデルを自動で選ぶ設定と一緒のとき: 計画を先に出してもらい、OK したら作業の種類に合うモデルに替えて実装する', async () => {
+  const { store, agents } = setup();
+  Object.assign(store.settings, { planGate: 'always', specCheck: true, autoModel: true, permissionMode: 'bypassPermissions', learnNotes: false });
+  const [c] = agents.createTask({ title: 'model', prompt: '[plan] README に1行足す', agent: 'claude' });
+  assert.deepStrictEqual(c.autoModel, { state: 'judging' });
+  agents.start(c.id);
+  await waitFor(() => c.status === 'review');
+  assert.strictEqual(c.planGate.state, 'pending', '計画が先');
+  assert.deepStrictEqual(c.autoModel, { state: 'judging', kind: 'small' }, '種類は覚えておき、まだモデルは替えない');
+  assert.ok(!c.model);
+  agents.approvePlan(c.id);
+  await waitFor(() => c.autoModel.state === 'done' && c.status === 'review' && c.planGate.state === 'approved');
+  assert.strictEqual(c.model, 'haiku');
+  assert.notStrictEqual(await agents.diff(c.id), '', '替えたモデルで実装した');
 });
