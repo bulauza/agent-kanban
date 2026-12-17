@@ -136,6 +136,16 @@ When you start a new task (written by hand or created from an Issue), the agent 
 - During the spec check, the Issue's Status in Projects does not move to review (it stays In progress)
 - You can turn this off with "If a new task is not specific enough, talk with the agent to pin down the spec before development starts" in Settings
 
+## Repository map
+When you open a repository for the first time, the agent reads it and writes a "map": an overview, the layout, the main modules, how to run it, how to test it, and things to watch out for. It is passed to the agent as background for every new task, and people can read it as an introduction to the repository. The "what was learned" notes below collect lessons from mistakes; the map prepares what is known from the start.
+
+- The map is saved to `.worktree-kanban/map.md` in the repository. Commit it to share the same map with your team
+- It is passed along with the first instruction of new tasks (if it is very long, the beginning is passed and the agent is told to read the rest from the file)
+- See it from "…" at the top right → "Repository map". There you can edit it by hand, or press "Remake" to have the agent rewrite it to match the current code. Repositories that were already open before this feature can make one with "Make the map"
+- To write the map, the default agent is called once on its own in the repository folder (it only reads files; it does not change them or run commands). It runs in the background, and a message appears when it is done
+- Folders not managed by git do not get a map
+- You can turn this off with "When a repository is opened for the first time, have the agent make a "map" …" in Settings (per project)
+
 ## The repository's "what was learned" notes
 When a task is completed or sent back (you send a follow-up asking for fixes to a task in review), the agent writes down short "pitfalls in this repository" (for example, "Run tests with npm run test:unit; e2e is slow, so do not use it"). This keeps the same send-backs from happening again.
 

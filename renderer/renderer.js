@@ -5030,6 +5030,80 @@ const WT_KIND_LABEL = {
 };
 
 // 完了・放置・持ち主のいない worktree を、大きさ（node_modules を含む）と一緒に一覧して、まとめて消す
+// ---------------- リポジトリの地図 ----------------
+// 構成・主なモジュール・動かし方・テストのやり方をまとめた .worktree-kanban/map.md。
+// 初めて開いたリポジトリでエージェントが作り、新しいタスクの最初の指示に添えて渡す。人には新しく入った人向けの説明として見せる
+
+let repoMapDialogRedraw = null;
+const repoMapKey = (m) => (m ? `${m.running ? 1 : 0}:${m.updatedAt || 0}:${m.error || ''}` : '');
+
+function openRepoMap() {
+  if (!state.board?.settings?.repoPath) return toast(tr('リポジトリを開いていません'));
+  openModal(
+    `<h2>${tr('リポジトリの地図')}</h2>
+     <small class="muted s-note">${tr('このリポジトリの構成・主なモジュール・動かし方・テストのやり方をまとめたものです。新しいタスクの最初の指示に添えて、エージェントに前提として渡します。新しく入った人への説明にも使えます。')}</small>
+     <div id="rmBox" class="rm-box">${tr('読み込み中…')}</div>
+     <div class="modal-actions"><span id="rmMeta" class="muted small sm-count"></span><span id="rmActions"></span><button class="btn primary" id="rmClose">${tr('閉じる')}</button></div>`,
+    () => {
+      let data = null;
+      let editing = false;
+      let shownKey = '';
+      const file = () => `<code>${esc((data && data.file) || '.worktree-kanban/map.md')}</code>`;
+      const draw = () => {
+        const box = $('rmBox');
+        if (!box || !data) return;
+        shownKey = repoMapKey(data);
+        const fmt = (t) => new Date(t).toLocaleString(I18n.locale());
+        $('rmMeta').innerHTML = data.exists && !editing ? tr('{file}・{at} に更新', { file: file(), at: esc(fmt(data.updatedAt)) }) : '';
+        let body;
+        if (data.noGit) body = `<p class="muted small">${tr('git で管理していないフォルダでは、リポジトリの地図は作れません')}</p>`;
+        else if (editing) body = `<textarea id="rmText" class="rm-text" rows="22" spellcheck="false">${esc(data.text || '')}</textarea>`;
+        else if (data.running) body = `<p class="rm-running">${tr('エージェントがリポジトリを読んで、地図を作っています…（数分かかることがあります。閉じても裏で続きます）')}</p>${data.text ? mdHtml(data.text) : ''}`;
+        else if (data.text) body = mdHtml(data.text);
+        else body = `<p class="muted small">${tr('まだ地図がありません。「地図を作る」を押すと、エージェントがリポジトリを読んでまとめ、{file} に保存します。', { file: file() })}</p>`;
+        if (data.error && !data.running && !editing) body = `<p class="rm-error">${tr('地図を作れませんでした: {message}', { message: esc(data.error) })}</p>${body}`;
+        if (!data.enabled && !data.noGit && !editing) body += `<p class="muted small">${tr('プロジェクトの設定で地図を使わないようにしているので、タスクには渡していません。')}</p>`;
+        box.innerHTML = body;
+        const acts = [];
+        if (!data.noGit && editing) acts.push(`<button class="btn ghost" id="rmCancel">${tr('やめる')}</button>`, `<button class="btn" id="rmSave">${tr('保存')}</button>`);
+        else if (!data.noGit && !data.running) {
+          if (data.text) acts.push(`<button class="btn ghost" id="rmEdit">${tr('直す')}</button>`);
+          acts.push(`<button class="btn" id="rmGen" title="${esc(tr('エージェントにリポジトリを読んでもらい、今のコードに合わせて地図を書いてもらいます（少しトークンを使います）'))}">${data.text ? tr('作り直す') : tr('地図を作る')}</button>`);
+        }
+        $('rmActions').innerHTML = acts.join('');
+        if ($('rmEdit')) $('rmEdit').onclick = () => { editing = true; draw(); $('rmText')?.focus(); };
+        if ($('rmCancel')) $('rmCancel').onclick = () => { editing = false; draw(); };
+        if ($('rmSave')) $('rmSave').onclick = async () => {
+          const r = await run(() => api.saveRepoMap($('rmText').value), tr('地図を保存しました'));
+          if (!r) return;
+          data = r;
+          editing = false;
+          draw();
+        };
+        if ($('rmGen')) $('rmGen').onclick = async () => {
+          $('rmGen').disabled = true;
+          const st = await run(() => api.generateRepoMap());
+          if (st) data = { ...data, ...st, running: true, error: '' };
+          draw();
+        };
+      };
+      const load = async () => {
+        const r = await run(() => api.getRepoMap());
+        if (!r || !$('rmBox')) return;
+        data = r;
+        draw();
+      };
+      // 作り終わった・失敗したら読み直す（編集中は読み直さない）
+      repoMapDialogRedraw = (m) => {
+        if (!$('rmBox')) return void (repoMapDialogRedraw = null);
+        if (!editing && m && repoMapKey(m) !== shownKey) load();
+      };
+      $('rmClose').onclick = closeModal;
+      load();
+    },
+  );
+}
+
 function openWorktreeCleanup() {
   openModal(
     `<h2>${tr('worktree の片付け')}</h2>
@@ -6025,6 +6099,8 @@ function renderSettingsView() {
       <small class="muted s-note">${tr('仕様を詰めるときに、分けたほうがよい大きなタスクなら、エージェントがサブタスクに分けることを提案します（「サブタスクでやる」と答えたら分けます）。開始前のタスクには、進捗タブから手動でサブタスクを足せます（足したあとは「サブタスク」タブで見られます）。')}</small>
       <label class="check"><input type="checkbox" id="sLearnNotes" ${s.learnNotes !== false ? 'checked' : ''} /> ${tr('タスクが完了・差し戻されたときに、このリポジトリでのはまりどころをエージェントに書き残してもらう')}</label>
       <small class="muted s-note">${tr('提案はタスクのチャットの最後に出ます。承認したものだけを .worktree-kanban/notes.md に足し、次からのタスクの最初の指示に添えて渡します（コミットすると、チームで同じメモを使えます）。提案を書いてもらう分だけ、少しトークンを使います。')}</small>
+      <label class="check"><input type="checkbox" id="sRepoMap" ${s.repoMap !== false ? 'checked' : ''} /> ${tr('初めて開いたリポジトリで、構成・動かし方・テストのやり方の「地図」をエージェントに作ってもらい、タスクに渡す')}</label>
+      <small class="muted s-note">${tr('地図は .worktree-kanban/map.md に保存し、新しいタスクの最初の指示に添えて渡します（右上の「…」→「リポジトリの地図」で見る・直す・作り直す、ができます。コミットすると、チームで同じ地図を使えます）。作るときに少しトークンを使います。')}</small>
       <label class="check"><input type="checkbox" id="sRequireTodos" ${s.requireTodos === true ? 'checked' : ''} /> ${tr('エージェントに、作業を始めるときに必ず TODO リストを作ってもらう')}</label>
       <small class="muted s-note">${tr('オンにすると、小さな作業や追加指示でも TODO リストを作ってもらい、カードと進捗タブの「レビュー待ちまでの見込み」を TODO の完了数から出します。TODO を作る分だけ、少し時間とトークンが増えます。オフのときは、TODO を作るかはエージェントに任せます（作らないときは、エージェントが報告する進み具合から見込みを出します）。TODO のツールがないエージェントは、オンでも進み具合の報告になります。')}</small>
       <label class="field">${tr('<span>サブタスクが終わったら（既定。タスクごとに開始前に変えられます）</span>')}<select id="sSubtaskMerge"><option value="auto"${s.subtaskMerge !== 'review' ? ' selected' : ''}>${tr('自動で親のブランチにマージする')}</option><option value="review"${s.subtaskMerge === 'review' ? ' selected' : ''}>${tr('確かめてからマージする')}</option></select></label>
@@ -6727,6 +6803,7 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         specCheck: $('sSpecCheck').checked,
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
         ...($('sLearnNotes').checked !== (s.learnNotes !== false) ? { learnNotes: $('sLearnNotes').checked } : {}),
+        ...($('sRepoMap').checked !== (s.repoMap !== false) ? { repoMap: $('sRepoMap').checked } : {}),
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
         ...($('sRequireTodos').checked !== (s.requireTodos === true) ? { requireTodos: $('sRequireTodos').checked } : {}),
         ciAutoFix: $('sCiAutoFix').checked,
@@ -6775,6 +6852,7 @@ function sharedKeyLabel(k) {
     defaultSkill: tr('最初から選んでおくスキル'),
     specCheck: tr('仕様の確認'),
     learnNotes: tr('学んだことのメモ'),
+    repoMap: tr('リポジトリの地図'),
     requireTodos: tr('TODO リストを必ず作る'),
     ciAutoFix: tr('CI の失敗の自動修正'),
     reviewAutoFix: tr('レビューコメントの自動修正'),
@@ -6833,6 +6911,7 @@ const SHARED_FIELD_IDS = {
   defaultSkill: 'sSkill',
   specCheck: 'sSpecCheck',
   learnNotes: 'sLearnNotes',
+  repoMap: 'sRepoMap',
   requireTodos: 'sRequireTodos',
   ciAutoFix: 'sCiAutoFix',
   reviewAutoFix: 'sReviewAutoFix',
@@ -7450,6 +7529,7 @@ $('detail').addEventListener('animationend', (e) => {
 });
 $('sessionsBtn').onclick = openSessionManager;
 $('worktreesBtn').onclick = openWorktreeCleanup;
+$('repoMapBtn').onclick = openRepoMap;
 $('rcBtn').onclick = openRemoteSettings;
 $('mobileBtn').onclick = openMobileSettings;
 // アプリの中のターミナル（renderer/terminal-view.js）。画面下のパネルと、タスク詳細の「ターミナル」タブ
@@ -7693,7 +7773,15 @@ api.onMobile((st) => {
 });
 
 api.onBoard((board) => {
+  const prevMap = state.board && state.board.repoMap;
+  const prevRepo = state.board?.settings?.repoPath;
   state.board = board;
+  repoMapDialogRedraw?.(board.repoMap);
+  // 裏で作っていた地図ができたら知らせる（初めて開いたリポジトリでは、開いたときに作り始める）
+  if (prevMap && prevMap.running && board.repoMap && !board.repoMap.running && prevRepo === board.settings?.repoPath) {
+    if (board.repoMap.error) toast(tr('リポジトリの地図を作れませんでした: {message}', { message: board.repoMap.error }));
+    else if (board.repoMap.exists && !$('rmBox')) toast(tr('リポジトリの地図を作りました（右上の「…」→「リポジトリの地図」で見られます）'), 'ok');
+  }
   renderBoard();
   updateTrackerStatus(board);
   markSeenIfOpen();

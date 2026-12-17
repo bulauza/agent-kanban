@@ -242,6 +242,16 @@ async function turn(prompt, sessionId) {
     let all = '';
     process.stdin.setEncoding('utf8');
     for await (const chunk of process.stdin) all += chunk;
+    // リポジトリの地図を頼まれたら、FAKE_MAP（なければ短い地図）を返す
+    if (all.includes('このリポジトリの「地図」を書いてください')) {
+      if (process.env.FAKE_ARGS_LOG) fs.appendFileSync(process.env.FAKE_ARGS_LOG, `${JSON.stringify({ kind: 'map', prompt: all, cwd: process.cwd() })}\n`);
+      if (process.env.FAKE_MAP_FAIL) {
+        process.stderr.write('map boom\n');
+        process.exit(1);
+      }
+      process.stdout.write(`${process.env.FAKE_MAP || '# 地図\n\n## 概要\nテスト用のリポジトリです。README.md だけがあります。\n\n## テストのやり方\n```sh\nnpm test\n```'}\n`);
+      process.exit(0);
+    }
     // 「学んだこと」を頼まれたら、FAKE_LEARN（なければ「なし」）を返す
     if (all.includes('このリポジトリでのはまりどころ')) {
       if (process.env.FAKE_ARGS_LOG) fs.appendFileSync(process.env.FAKE_ARGS_LOG, `${JSON.stringify({ kind: 'learn', prompt: all })}\n`);

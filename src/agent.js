@@ -29,6 +29,7 @@ const FixTask = require('./fix-task');
 const PrMessage = require('./pr-message');
 const CommitMessage = require('./commit-message');
 const Learnings = require('./learnings');
+const RepoMap = require('./repo-map');
 const Checkpoints = require('./checkpoints');
 const { SCRIPT_KINDS, SCRIPT_SETTINGS, PORT_START, PORT_END, PORT_COUNT, portsFree, cleanScript, appendOutput, startScript } = require('./worktree-scripts');
 const { SHARED_REL } = require('./shared-settings');
@@ -1486,6 +1487,88 @@ class AgentManager extends EventEmitter {
     return { added };
   }
 
+  // ---------- リポジトリの地図（.worktree-kanban/map.md） ----------
+
+  // 地図を使うか（プロジェクトの設定でオン・git のリポジトリ）
+  usesRepoMap(dir) {
+    if (!dir || isNoGitRepo(this.store.settings, dir)) return false;
+    return this.store.repoSettings(dir).repoMap !== false;
+  }
+
+  /**
+   * 画面に出す地図の状態（中身は含めない）
+   * @returns {{ file: string, exists: boolean, updatedAt: number, running: boolean, startedAt: number, error: string, enabled: boolean, noGit: boolean }}
+   */
+  repoMapStatus(dir) {
+    const run = this.mapRuns && this.mapRuns.get(dir);
+    const err = this.mapErrors && this.mapErrors.get(dir);
+    const updatedAt = dir ? RepoMap.mapUpdatedAt(dir) : 0;
+    return { file: RepoMap.MAP_REL, exists: updatedAt > 0, updatedAt, running: !!run, startedAt: run ? run.startedAt : 0, error: err || '', enabled: this.usesRepoMap(dir), noGit: !!dir && isNoGitRepo(this.store.settings, dir) };
+  }
+
+  // 地図の中身と状態
+  repoMapGet(dir) {
+    return { ...this.repoMapStatus(dir), text: dir ? RepoMap.readMap(dir) : '' };
+  }
+
+  /**
+   * 補助のエージェントに、リポジトリを読んで地図を書いてもらい、.worktree-kanban/map.md に保存する。
+   * すでに書いてもらっているあいだは、同じものを待つ
+   * @returns {Promise<string>} 保存した地図
+   */
+  generateRepoMap(dir) {
+    if (!dir) return Promise.reject(new Error(tr('リポジトリを開いていません')));
+    if (isNoGitRepo(this.store.settings, dir)) return Promise.reject(new Error(tr('git で管理していないフォルダでは、リポジトリの地図は作れません')));
+    if (!this.mapRuns) this.mapRuns = new Map();
+    if (!this.mapErrors) this.mapErrors = new Map();
+    const cur = this.mapRuns.get(dir);
+    if (cur) return cur.promise;
+    const run = { startedAt: Date.now(), promise: null };
+    run.promise = (async () => {
+      const prompt = RepoMap.buildMapPrompt({ facts: RepoMap.collectFacts(dir), current: RepoMap.readMap(dir), language: I18n.getLanguage() });
+      const agent = this.helperAgent(null);
+      const text = await this.askOnce(agent, dir, prompt, '', 600000);
+      const map = RepoMap.parseMap(text);
+      if (!map) throw new Error(tr('{agentShort} から地図の形の返事が返ってきませんでした', { agentShort: agentShort(agent) }));
+      return RepoMap.writeMap(dir, map);
+    })();
+    this.mapRuns.set(dir, run);
+    this.mapErrors.delete(dir);
+    this.emit('changed', null);
+    run.promise.then(
+      () => {
+        this.mapRuns.delete(dir);
+        this.emit('changed', null);
+      },
+      (e) => {
+        this.mapRuns.delete(dir);
+        this.mapErrors.set(dir, String((e && e.message) || e).slice(0, 500));
+        this.emit('changed', null);
+      },
+    );
+    return run.promise;
+  }
+
+  /**
+   * 初めて開いたリポジトリで、地図がまだなければ裏で作ってもらう（設定で切っていれば何もしない。失敗しても何もしない）
+   * @returns {boolean} 作り始めたか
+   */
+  ensureRepoMap(dir) {
+    if (!this.usesRepoMap(dir) || RepoMap.readMap(dir).trim() || (this.mapRuns && this.mapRuns.has(dir))) return false;
+    this.generateRepoMap(dir).catch(() => {});
+    return true;
+  }
+
+  // 人が直した地図を保存する（空にすると消す）
+  saveRepoMap(dir, text) {
+    if (!dir) throw new Error(tr('リポジトリを開いていません'));
+    if (this.mapRuns && this.mapRuns.has(dir)) throw new Error(tr('地図を作っているところです。終わってから直してください'));
+    const saved = RepoMap.writeMap(dir, text);
+    if (this.mapErrors) this.mapErrors.delete(dir);
+    this.emit('changed', null);
+    return { ...this.repoMapStatus(dir), text: saved };
+  }
+
   // ---------- カード操作 ----------
 
   /**
@@ -1732,6 +1815,8 @@ class AgentManager extends EventEmitter {
     if (!isChat(c)) body = withProgressNote(body, this.requireTodos(c));
     // このリポジトリで学んだこと（.worktree-kanban/notes.md）を添える
     if (!isChat(c) && !isNoGit(c) && this.store.repoSettings(c.repoPath).learnNotes !== false) body = Learnings.withNotes(body, Learnings.readNotes(c.repoPath));
+    // このリポジトリの地図（.worktree-kanban/map.md）を、作業の前提としていちばん前に添える
+    if (!isChat(c) && !isNoGit(c) && this.usesRepoMap(c.repoPath)) body = RepoMap.withMap(body, RepoMap.readMap(c.repoPath));
     const p = this.skillPrompt(c, c.skill, providers.withPersona(c.persona, inSpecCheck(c) ? withSpecCheck(body) : body));
     return c.relay && !isChat(c) ? buildRelayFirstPrompt(c, p) : p;
   }

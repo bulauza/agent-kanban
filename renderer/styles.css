@@ -1501,3 +1501,9 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 /* 「学んだこと」の提案 */
 .d-learn .ln-item { margin: 6px 0 8px; }
 .d-learn .ln-text { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: inherit; }
+/* リポジトリの地図 */
+.rm-box { max-height: 60vh; overflow: auto; margin: 10px 0; }
+.rm-text { width: 100%; box-sizing: border-box; resize: vertical; font-family: var(--mono, ui-monospace, monospace); font-size: 12px; padding: 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: inherit; }
+.rm-running { color: var(--muted); }
+.rm-error { color: var(--err); }
+#rmActions { display: inline-flex; gap: 8px; }
