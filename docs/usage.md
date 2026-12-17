@@ -163,6 +163,16 @@ While you write instructions in "New task", pause and the box below the field sh
 
 When something is missing and the same repository has similar past tasks, lines from their instructions that could fill the gap (for example “npm test passes” or “fix renderer/login.js”) are offered. Press "Add" to append one as a bullet at the end of the instructions. The check only compares text locally and does not use an agent (Issue boilerplate is never suggested). Press "×" to hide it in that dialog, or turn it off in Settings → "General".
 
+## Help while writing instructions (@ for files and functions, # for tasks and issues)
+
+Works in the instruction boxes of new tasks, conversations, follow-ups, and editing before start.
+
+- **@ for file and function names**: type `@` and part of a name to get files and function / class definitions from the repository (in a task's follow-up box, from that task's worktree). Choose with ↑↓ and insert with Enter / Tab (Esc closes). Files go in as `@src/store.js` (Claude Code reads the file in this form) and functions as `` `loadCards` (src/store.js:12) ``. Files are those tracked by git (plus new files not added yet, excluding `.gitignore`d ones); functions are definitions whose name contains what you typed (2 characters or more)
+- **# for tasks and issues**: type `#` to get this repository's tasks (title, ID, branch) and open GitHub issues (number, title). Tasks go in as `#task-1a2b3c4d` and issues as `#12`; when you send, a "References" section is added at the end of the instructions with the task's status, branch, worktree, PR, and a summary of its instructions and latest report, or the issue's title and URL, so the agent gets exactly what you meant without searching
+- **Fold pasted logs**: pasting an error log or stack trace (8 lines or more) inserts only the key lines — error lines, the top of each stack trace and your own code's frames, and the last few lines — and attaches the full text as `pasted-log-….txt`. Library frames (`node_modules` and so on) and repeated lines are left out, with the number of skipped lines shown as `⋮ (12)`. "Paste as is" under the box puts the full text back and removes the attachment. Text pasted inside a code block (```) is left as is
+
+It can be turned off in Settings → "General".
+
 ## Dictate instructions by voice (PC and phone)
 
 When typing is a hassle, for example while you are out, you can speak a task’s instructions. What you say is tidied up locally first (fillers such as “um” and “uh”, or `えー` and `あのー` in Japanese, are removed, and spacing and punctuation are cleaned up) and then appended to the end of the instructions. Existing text is kept. The instruction check above then runs as usual and shows what’s missing and lines you could add. The task is not created right away: review the text and press "Create". Tidying is plain local text processing and does not use an agent.

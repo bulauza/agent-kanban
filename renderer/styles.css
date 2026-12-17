@@ -1064,6 +1064,21 @@ body.resizing-row { cursor: row-resize; user-select: none; }
 @keyframes voice-pulse { 50% { background: color-mix(in srgb, var(--err) 12%, transparent); } }
 .voice-settings .row { margin-top: 4px; }
 
+/* 指示の入力の補助（@ でファイル・関数、# でタスク・Issue の候補。貼り付けたログを要点だけにしたお知らせ） */
+.pa-menu { position: fixed; z-index: 1000; min-width: 280px; max-width: min(560px, calc(100vw - 16px)); max-height: 320px; overflow-y: auto; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25); font-size: 12.5px; }
+.pa-menu.hidden { display: none; }
+.pa-group { padding: 4px 8px 2px; font-size: 11px; color: var(--muted); }
+.pa-item { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-radius: 5px; cursor: pointer; white-space: nowrap; overflow: hidden; }
+.pa-item .ic { flex: none; width: 14px; height: 14px; margin: 0; color: var(--muted); }
+.pa-item b { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; }
+.pa-item span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pa-item.sel, .pa-item:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.pa-empty { padding: 6px 8px; }
+.pa-foot { padding: 4px 8px 2px; margin-top: 2px; border-top: 1px solid var(--line); font-size: 11px; }
+.pa-fold { display: flex; align-items: center; gap: 6px; margin: 6px 0 2px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 12.5px; }
+.pa-fold span { flex: 1; min-width: 0; }
+.pa-fold .icon { border: 0; background: none; color: var(--muted); cursor: pointer; }
+
 /* 添付ファイル（指示の入力欄の下の一覧） */
 .attach-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 6px 0 2px; }
 .attach-bar.hidden { display: none; }

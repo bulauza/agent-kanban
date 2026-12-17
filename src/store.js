@@ -270,6 +270,7 @@ const DEFAULT_SETTINGS = {
   pushAfterMerge: true, // マージしたあと origin にも push する（マージのダイアログで最後に選んだもの）
   yieldToHigh: false, // 優先度「高」のタスクが同時に動かす数の上限で待っていたら、優先度の低い実行中のタスクを一時停止して席を譲る
   promptLint: true, // 新しいタスクの指示を書いているあいだに、足りない点（完了の条件・対象など）を指摘し、似たタスクから書き足す案を出す
+  promptAssist: true, // 指示の欄で @ でファイル・関数、# でタスク・Issue を補完し、貼り付けたエラーのログを要点だけにする
   suggestSkillsOnDone: true, // タスクが完了したとき、前に完了したタスクと似た作業なら「スキルにしませんか？」と通知する
   deleteSessionsOnMerge: true, // マージして完了したら、そのタスクが作業に使った Claude Code の会話を消す
   ciAutoFix: true, // PR の CI が失敗したら、エージェントに直してもらって push する

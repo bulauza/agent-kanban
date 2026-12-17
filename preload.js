@@ -97,6 +97,8 @@ contextBridge.exposeInMainWorld('api', {
   returnLater: (id) => call('card:returnLater', id),
   markSeen: (id) => call('card:markSeen', id),
   stop: (id) => call('card:stop', id),
+  // 指示の入力の補助: { kind: 'files'|'symbols'|'issues', query, cardId? } → 候補
+  promptRefs: (p) => call('prompt:refs', p),
   send: (id, message, skill, attachments, opts) => call('card:send', { id, message, skill, attachments, ...(opts || {}) }),
   rewind: (id, checkpointId) => call('card:rewind', { id, checkpointId }),
   adoptCompetitor: (id) => call('compete:adopt', id),

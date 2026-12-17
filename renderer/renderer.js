@@ -2862,9 +2862,10 @@ function bindPromptEdit(c) {
   };
   drawNow();
   const editAttach = attachField({ box: $('editAttach'), input: $('editPrompt'), drop: $('editPrompt').closest('.field') });
+  const editAssist = PromptAssistView.bind($('editPrompt'), { cardId: () => c.id, attach: editAttach });
   $('saveEdit').onclick = async () => {
     const files = editAttach.list();
-    const ok = await runBusy(tr('保存しています…'), () => api.updateCard({ id: c.id, title: $('editTitle').value, prompt: $('editPrompt').value, skill: editSkill || '', attachments: files.length ? files : undefined, removeAttachments: removed.size ? [...removed] : undefined }).then(() => true), tr('保存しました'));
+    const ok = await runBusy(tr('保存しています…'), () => api.updateCard({ id: c.id, title: $('editTitle').value, prompt: editAssist.expand($('editPrompt').value), skill: editSkill || '', attachments: files.length ? files : undefined, removeAttachments: removed.size ? [...removed] : undefined }).then(() => true), tr('保存しました'));
     if (ok) {
       // 外したものはホストでも外れたので、一覧はホストから届く内容に任せる（入力中のタイトル・指示はそのまま）
       removed.clear();
@@ -4835,6 +4836,21 @@ function attachField({ box, input, drop, enabled = () => true, initial = [] }) {
       render();
     },
     render,
+    // 文字をテキストファイルとして添付する（貼り付けたログの全文）。付けられなければ false
+    addText: (name, text) => {
+      if (!enabled() || items.length >= ATTACH_MAX_FILES) return false;
+      const bytes = new TextEncoder().encode(String(text || ''));
+      if (total() + bytes.length > ATTACH_MAX_BYTES) return false;
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      items.push({ name, mediaType: 'text/plain', size: bytes.length, data: btoa(bin) });
+      render();
+      return true;
+    },
+    removeByName: (name) => {
+      items = items.filter((a) => a.name !== name);
+      render();
+    },
     // 使える・使えないが変わったときだけ描き直す（ファイルを選んでいる途中に、ボタンを作り直さない）
     sync: () => {
       if (enabled() !== shown) render();
@@ -4968,10 +4984,12 @@ const followAttach = attachField({
   drop: $('detailFoot'),
   enabled: () => canSendFollow(card(state.selected)),
 });
+// 追加の指示の欄でも、@ でファイル・関数、# でタスク・Issue を補完し、貼り付けたログを要点だけにする
+const followAssist = PromptAssistView.bind($('followInput'), { cardId: () => state.selected, attach: followAttach });
 
 async function sendFollow() {
   const c = card(state.selected);
-  const msg = $('followInput').value.trim();
+  const msg = followAssist.expand($('followInput').value.trim());
   if (!c || !msg) return;
   const files = followAttach.list();
   const sw = followSwitchOpts(c);
@@ -4979,6 +4997,7 @@ async function sendFollow() {
   if (ok) {
     $('followInput').value = '';
     followAttach.clear();
+    followAssist.reset();
     state.followSkill = null; // スキルはその1回だけ
     resetFollowAgent(); // 替えたエージェントは、カードの今のエージェントになる
     drawFollowSkill();
@@ -4988,6 +5007,7 @@ $('followBtn').onclick = sendFollow;
 onSendKey($('followInput'), sendFollow);
 
 // 詳細の「ブラウザ」タブ（内蔵ブラウザとデザインモード）
+PromptAssistView.init({ api, icon, esc, cards: () => state.board.cards || [], enabled: () => state.board.settings.promptAssist !== false, statusLabel: (c) => badgeFor(c)[1] || '' });
 BrowserView.init({ api, icon, esc, toast, run, card, canSendFollow, viewingHost, newTask: (o) => newTask(o), openModal, closeModal });
 CompareView.init({ api, icon, esc, run, settings: () => state.board.settings || {} });
 VerifyView.init({ api, esc, settings: () => state.board.settings || {} });
@@ -5280,12 +5300,13 @@ function newTask(opts = {}) {
       drawSkill();
       $('nAgent').addEventListener('change', drawSkill);
       const att = attachField({ box: $('nAttach'), input: $('nPrompt'), drop: $('nPrompt').closest('.field'), initial: opts.attachments });
+      const assist = PromptAssistView.bind($('nPrompt'), { attach: att });
       bindEstimate();
       bindPromptLint({ box: $('nLint'), input: $('nPrompt'), titleInput: $('nTitle'), exclude: from ? from.id : null });
       bindVoiceInput({ slot: $('nVoice'), input: $('nPrompt') });
       const submit = async (later = false) => {
         const files = att.list();
-        const id = await runBusy(tr('タスクを作成しています…'), () => api.createCard({ title: $('nTitle').value, prompt: $('nPrompt').value, autoStart: !later && $('nStart').checked, session: readSessionField('n'), skill: skillsOnFor(skillAgentOf($('nAgent').value)) ? skill : null, agent: $('nAgent').value, model: readModelField('n', $('nAgent').value), fromChat: from ? from.id : undefined, attachments: files.length ? files : undefined, readOnly: $('nReadOnly').checked || undefined, planReview: ($('nPlanReview') && $('nPlanReview').checked) || undefined, cycleIds: CycleView.readField('n'), priority: $('nPriority').value }));
+        const id = await runBusy(tr('タスクを作成しています…'), () => api.createCard({ title: $('nTitle').value, prompt: assist.expand($('nPrompt').value), autoStart: !later && $('nStart').checked, session: readSessionField('n'), skill: skillsOnFor(skillAgentOf($('nAgent').value)) ? skill : null, agent: $('nAgent').value, model: readModelField('n', $('nAgent').value), fromChat: from ? from.id : undefined, attachments: files.length ? files : undefined, readOnly: $('nReadOnly').checked || undefined, planReview: ($('nPlanReview') && $('nPlanReview').checked) || undefined, cycleIds: CycleView.readField('n'), priority: $('nPriority').value }));
         if (!id) return;
         opts.onCreated?.(id);
         if (later) {
@@ -5759,9 +5780,10 @@ function newChat() {
       drawSkill();
       $('cAgent').addEventListener('change', drawSkill);
       const att = attachField({ box: $('cAttach'), input: $('cMsg'), drop: $('cMsg').closest('.field') });
+      const assist = PromptAssistView.bind($('cMsg'), { attach: att });
       const submit = async () => {
         const files = att.list();
-        const id = await runBusy(tr('会話を始めています…'), () => api.createChat({ message: $('cMsg').value, title: $('cTitle').value, session: firstAgentOf($('cAgent').value) === 'claude' ? readSessionField('c') : { mode: 'new' }, skill: skillsOnFor(skillAgentOf($('cAgent').value)) ? skill : null, agent: $('cAgent').value, model: readModelField('c', $('cAgent').value), attachments: files.length ? files : undefined }));
+        const id = await runBusy(tr('会話を始めています…'), () => api.createChat({ message: assist.expand($('cMsg').value), title: $('cTitle').value, session: firstAgentOf($('cAgent').value) === 'claude' ? readSessionField('c') : { mode: 'new' }, skill: skillsOnFor(skillAgentOf($('cAgent').value)) ? skill : null, agent: $('cAgent').value, model: readModelField('c', $('cAgent').value), attachments: files.length ? files : undefined }));
         if (id) {
           closeModal();
           selectNew(id);
@@ -7036,6 +7058,7 @@ function renderSettingsView() {
         <select id="sProgressScene">${PROGRESS_SCENES.map(([v, l]) => `<option value="${v}" ${AgentSprite.cleanScene(s.progressScene) === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
         <small>${tr('ボードのカードと「進捗」タブで、エージェントが動くアニメーションです。「ランダム」にすると、タスクごとにどれかを選びます（同じタスクはいつも同じ）。')}</small></label>
       <label class="check"><input type="checkbox" id="sPromptLint" ${s.promptLint !== false ? 'checked' : ''} /> ${tr('新しいタスクの指示を書いているあいだに、足りない点（完了の条件・対象のファイルなど）を指摘し、似た過去のタスクから書き足す案を出す')}</label>
+      <label class="check"><input type="checkbox" id="sPromptAssist" ${s.promptAssist !== false ? 'checked' : ''} /> ${tr('指示の欄で @ を打つとファイル名・関数名、# を打つとタスク・Issue を補完する。貼り付けたエラーのログ・スタックトレースは要点だけにして、全文を添付する')}</label>
       <div class="field voice-settings" id="sVoiceBox">
         <span>${tr('音声入力（この PC の Whisper）')}</span>
         <small class="muted" id="sVoiceState"></small>
@@ -7882,6 +7905,7 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         suggestSkillsOnDone: $('sSuggestSkills').checked,
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
         ...($('sPromptLint').checked !== (s.promptLint !== false) ? { promptLint: $('sPromptLint').checked } : {}),
+        ...($('sPromptAssist').checked !== (s.promptAssist !== false) ? { promptAssist: $('sPromptAssist').checked } : {}),
         ...($('sYieldToHigh').checked !== !!s.yieldToHigh ? { yieldToHigh: $('sYieldToHigh').checked } : {}),
         deleteSessionsOnMerge: $('sDeleteSessions').checked,
         specCheck: $('sSpecCheck').checked,

@@ -262,6 +262,8 @@ const PROXY_CHANNELS = new Set([
   'card:answer',
   // チャットを開くと画面が自動で既読にするので、転送しないと遠隔中に毎回エラーが出る
   'card:markSeen',
+  // 指示の入力の補助（@ / #）の候補。ファイルや Issue はホストのものを出す
+  'prompt:refs',
   // card:open（ホストの Finder を開く）も操作側では見えないので転送しない。card:openEditor（ホストでエディタを開く）も同じ
   // アプリの中のターミナル: ホストでシェルを動かし、入出力を中継する（terminal:data / terminal:exit は event で届く）。
   // terminal:openExternal はホストの画面にウィンドウが出るだけなので転送しない
