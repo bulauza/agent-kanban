@@ -1,5 +1,5 @@
 // Electron メインプロセス
-const { app, BrowserWindow, ipcMain, dialog, shell, Notification, safeStorage, powerMonitor } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, Notification, safeStorage, powerMonitor, systemPreferences } = require('electron');
 const path = require('path');
 
 // 承認用の MCP サーバーとして呼ばれたのに ELECTRON_RUN_AS_NODE が効かなかったとき
@@ -103,6 +103,7 @@ const { Scheduler } = require('./src/scheduler');
 const trackersRegistry = require('./src/trackers');
 const { SecretStore } = require('./src/secrets');
 const { SlackBridge } = require('./src/slack');
+const { HookRunner } = require('./src/hooks');
 const { NotionPoster } = require('./src/notion');
 const { DigestRunner } = require('./src/digest');
 const { MobileServer } = require('./src/mobile-server');
@@ -113,6 +114,12 @@ const { CloudflareTunnel, findCloudflared, installHint } = require('./src/cloudf
 const { createScheduleApi, notificationClickPlan } = require('./src/schedule-wiring');
 const { TerminalManager } = require('./src/terminal');
 const fs = require('fs');
+const voice = require('./src/voice');
+// getUserMedia の求めが、マイク（音）だけか
+const micOnlyRequest = (details) => {
+  const types = (details && details.mediaTypes) || [];
+  return types.length > 0 && types.every((t) => t === 'audio');
+};
 
 // Finder やスタートメニューから起動しても claude / git / node が見つかるようにする
 fixPath();
@@ -146,6 +153,7 @@ let store;
 let agents;
 let trackers; // 課題管理・チャットサービスとの連携（src/trackers）
 let slack; // Slack への通知と、Slack からの開始（src/slack.js）
+let hooks; // 決まったときに動く自分用のスクリプト・Webhook（src/hooks.js）
 let digest = null; // 日・週のまとめ（src/digest.js）。画面とスケジューラから使う
 let permServer;
 let remoteHost = null;
@@ -194,7 +202,11 @@ function createWindow() {
     if (url !== appUrl) e.preventDefault();
   });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.webContents.session.setPermissionRequestHandler((_wc, permission, cb) => cb(permission === 'clipboard-sanitized-write'));
+  // マイクは、アプリの画面（指示の音声入力）が音だけを求めたときだけ許す（カメラ・画面の共有は許さない）
+  win.webContents.session.setPermissionRequestHandler((wc, permission, cb, details) => {
+    if (permission === 'media') return cb(wc === win?.webContents && micOnlyRequest(details));
+    cb(permission === 'clipboard-sanitized-write');
+  });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.on('closed', () => {
     win = null;
@@ -271,7 +283,7 @@ function send(channel, payload) {
 function boardState() {
   const { cleanRepoTabs, repoTabSummary } = require('./src/store');
   const repoTabs = repoTabSummary(cleanRepoTabs(store.settings.repoTabs, store.settings.repoPath), store.cards, store.settings);
-  return { settings: store.settings, repoTabs, issueProviders: trackersRegistry.issueProviderMeta(), trackerStatus: trackers.statusMap(), cards: agents.publicCards(store.settings.repoPath), totalCostUsd: store.totalCost(store.settings.repoPath), notifications: agents.listNotifications(store.settings.repoPath), schedules: store.schedulesOf(store.settings.repoPath), cycles: store.cyclesOf(store.settings.repoPath), boardColumns: boardColumnsState(store.settings.repoPath) };
+  return { settings: store.settings, repoTabs, issueProviders: trackersRegistry.issueProviderMeta(), trackerStatus: trackers.statusMap(), cards: agents.publicCards(store.settings.repoPath), totalCostUsd: store.totalCost(store.settings.repoPath), notifications: agents.listNotifications(store.settings.repoPath), schedules: store.schedulesOf(store.settings.repoPath), cycles: store.cyclesOf(store.settings.repoPath), boardColumns: boardColumnsState(store.settings.repoPath), repoMap: agents.repoMapStatus(store.settings.repoPath) };
 }
 
 // 留守のあいだのまとめ。タブで開いているリポジトリのカードを、優先順にまとめる
@@ -1030,6 +1042,8 @@ app.whenReady().then(async () => {
   agents.watchPullRequests(60000);
   // main などのベースブランチが進んだら、レビュー待ちのタスクに「◯ コミット遅れ・コンフリクトの見込み」を出す（1分ごと）
   agents.watchBaseSync(60000);
+  // 走っているタスクどうしで、変更しているファイル・関数が重なり始めたら、両方のカードに出す（30秒ごと）
+  agents.watchOverlaps(30000);
   agents.on('log', (id, entry) => {
     const payload = { id, entry };
     send('card:log', payload);
@@ -1065,6 +1079,16 @@ app.whenReady().then(async () => {
     if (win && !win.isFocused()) win.flashFrame(true);
   });
 
+  // フック: 完了・マージ・承認待ちなどで、利用者のスクリプトや Webhook を呼ぶ（常駐モードでも動く）
+  hooks = new HookRunner({
+    store,
+    agents,
+    onResult: (r) => {
+      if (HEADLESS) console.log(`[hook] ${r.ok ? 'ok' : 'NG'} ${r.name || r.hookId} (${r.event}) ${r.message}`);
+      send('hooks:changed', hooks.status());
+    },
+  });
+
   slack = new SlackBridge({ trackers, agents, store });
   trackers.setStatusSource('slack', () => slack.status());
   slack.on('status', notifyBoard);
@@ -1095,6 +1119,47 @@ app.whenReady().then(async () => {
     resumeError = (err && err.message) || String(err);
     notifyRemoteOnly();
   });
+
+  // 音声で指示する（PC）: この PC の Whisper で文字にする（src/voice.js）。
+  // マイクも Whisper もこのマシンのものなので、遠隔操作中もホストには送らない（handle ではなく ipcMain で受ける）
+  const voiceSettings = () => ({ whisperPath: store.settings.whisperPath || '', whisperModel: store.settings.whisperModel || '' });
+  const voiceReply = (fn) => async (_e, arg) => {
+    try {
+      return { ok: true, data: await fn(arg) };
+    } catch (err) {
+      return { ok: false, error: (err && err.message) || String(err) };
+    }
+  };
+  ipcMain.handle(
+    'voice:status',
+    voiceReply(() => {
+      const info = voice.detect(voiceSettings());
+      return { available: info.available, reason: info.reason || null, engine: info.engine || null, command: info.command || null, model: info.model || null, platform: process.platform, ...voiceSettings() };
+    }),
+  );
+  ipcMain.handle(
+    'voice:setConfig',
+    voiceReply((cfg) => {
+      for (const k of ['whisperPath', 'whisperModel']) if (cfg && k in cfg) store.settings[k] = String(cfg[k] || '').trim();
+      store.save();
+      return voiceSettings();
+    }),
+  );
+  // 録音を始める前に、macOS のマイクの許可を求める（初めてのときだけダイアログが出る）
+  ipcMain.handle(
+    'voice:askMic',
+    voiceReply(async () => (process.platform === 'darwin' && systemPreferences.askForMediaAccess ? systemPreferences.askForMediaAccess('microphone') : true)),
+  );
+  ipcMain.handle(
+    'voice:transcribe',
+    voiceReply(async (arg) => {
+      const data = arg && arg.audio;
+      const buf = Buffer.isBuffer(data) ? data : data instanceof Uint8Array ? Buffer.from(data) : data instanceof ArrayBuffer ? Buffer.from(new Uint8Array(data)) : null;
+      if (!buf) throw new Error(tr('録音が空です'));
+      // 話す言語は画面の言語と同じとは限らない（英語の画面で日本語を話すと、言語を決めた Whisper は英語に訳してしまう）ので、Whisper に見分けさせる
+      return voice.transcribe(buf, { settings: voiceSettings(), lang: 'auto' });
+    }),
+  );
 
   handle('board:get', () => viewBoard());
   // 留守のあいだのまとめ（開いているリポジトリのタブすべて）。{ since: 前に見た時刻 }
@@ -1203,6 +1268,13 @@ app.whenReady().then(async () => {
     notifyApi();
     return apiStatus();
   });
+  // フック（設定の「フック」）。この PC の中だけの設定なので、遠隔操作・API・スマホからは使えない（remote.js の isLocalChannel）
+  handle('hooks:status', () => hooks.status());
+  handle('hooks:save', (list) => {
+    hooks.setHooks(list);
+    return hooks.status();
+  });
+  handle('hooks:test', (hook) => hooks.test(hook || {}));
   handle('cli:install', () => {
     cliShim.installShim(cliShimPlan());
     return apiStatus();
@@ -1503,6 +1575,13 @@ app.whenReady().then(async () => {
     store.dismissFlakyCheck(d, String(name || ''));
     return store.flakyChecks(d);
   });
+  // タスクに合わせてモデルを選ぶ: エージェントごとのモデルの段階と、今のリポジトリの記録のまとめ／段階を今すぐ判定し直す
+  handle('models:routing', () => agents.modelRoutingInfo(String(store.settings.repoPath || '').trim()));
+  handle('models:detect', async (p) => {
+    const list = p && typeof p.agent === 'string' && p.agent ? [p.agent] : undefined;
+    const results = await agents.checkModelTiers({ force: true, agents: list });
+    return { results, info: agents.modelRoutingInfo(String(store.settings.repoPath || '').trim()) };
+  });
   // 今のプロジェクトの設定を、リポジトリのファイルに書き出す（コミットはユーザーがする）
   handle('shared:save', () => {
     const d = store.settings.repoPath;
@@ -1544,6 +1623,8 @@ app.whenReady().then(async () => {
     store.save();
     notifyBoard();
     (fresh ? initRepoSettings(dir).catch(() => {}) : Promise.resolve()).then(() => refreshCodeHost(dir)).catch(() => {});
+    // 初めて開いたリポジトリでは、地図（.worktree-kanban/map.md）がまだなければ裏で作ってもらう
+    if (fresh) agents.ensureRepoMap(dir);
     return dir;
   };
   // タブを切り替える（タブにあるリポジトリだけ）
@@ -1623,7 +1704,7 @@ app.whenReady().then(async () => {
     return { branches, current, hasOrigin };
   });
   handle('settings:update', (patch) => {
-    const allowed = ['portStart', 'portCount', 'baseBranch', 'permissionMode', 'allowedTools', 'model', 'claudePath', 'maxParallel', 'defaultSkill', 'integration', 'issueProvider', 'issueComments', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'suggestSkillsOnDone', 'promptLint', 'deleteSessionsOnMerge', 'specCheck', 'learnNotes', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'setupScript', 'teardownScript', 'runScript', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'visualCompareDesignMax', 'agentVerify', 'defaultAgent', 'codexPath', 'codexModel', 'antigravityPath', 'antigravityModel', 'geminiPath', 'geminiModel', 'cursorPath', 'cursorModel', 'opencodePath', 'opencodeModel', 'copilotPath', 'copilotModel', 'ampPath', 'ampModel', 'piPath', 'piModel', 'droidPath', 'droidModel', 'relaySteps', 'relayFlow', 'relayFlows', 'relayFlowId', 'competeAgents', 'competeCustomAgents', 'competes', 'customAgents', 'orchestration', 'enabledAgents', 'skillsOffAgents', 'budgetUsd', 'budgetMinutes', 'digestEnabled', 'weeklyResetDay', 'weeklyResetTime', 'cycleView', 'progressScene'];
+    const allowed = ['portStart', 'portCount', 'baseBranch', 'permissionMode', 'allowedTools', 'model', 'claudePath', 'maxParallel', 'defaultSkill', 'integration', 'issueProvider', 'issueComments', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'suggestSkillsOnDone', 'promptLint', 'deleteSessionsOnMerge', 'specCheck', 'autoModel', 'modelTierCheck', 'modelTierCheckDays', 'learnNotes', 'repoMap', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'setupScript', 'teardownScript', 'runScript', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'visualCompareDesignMax', 'agentVerify', 'defaultAgent', 'codexPath', 'codexModel', 'antigravityPath', 'antigravityModel', 'geminiPath', 'geminiModel', 'cursorPath', 'cursorModel', 'opencodePath', 'opencodeModel', 'copilotPath', 'copilotModel', 'ampPath', 'ampModel', 'piPath', 'piModel', 'droidPath', 'droidModel', 'relaySteps', 'relayFlow', 'relayFlows', 'relayFlowId', 'competeAgents', 'competeCustomAgents', 'competes', 'customAgents', 'orchestration', 'enabledAgents', 'skillsOffAgents', 'budgetUsd', 'budgetMinutes', 'digestEnabled', 'weeklyResetDay', 'weeklyResetTime', 'cycleView', 'progressScene'];
     if (patch && 'budgetUsd' in patch) patch = { ...patch, budgetUsd: Budget.cleanUsd(patch.budgetUsd) };
     if (patch && 'budgetMinutes' in patch) patch = { ...patch, budgetMinutes: Budget.cleanMinutes(patch.budgetMinutes) };
     if (patch && 'branchNamingRule' in patch) patch = { ...patch, branchNamingRule: String(patch.branchNamingRule || '').trim() };
@@ -1638,6 +1719,10 @@ app.whenReady().then(async () => {
     if (patch && 'deleteSessionsOnMerge' in patch) patch = { ...patch, deleteSessionsOnMerge: !!patch.deleteSessionsOnMerge };
     if (patch && 'specCheck' in patch) patch = { ...patch, specCheck: !!patch.specCheck };
     if (patch && 'learnNotes' in patch) patch = { ...patch, learnNotes: !!patch.learnNotes };
+    if (patch && 'repoMap' in patch) patch = { ...patch, repoMap: !!patch.repoMap };
+    if (patch && 'autoModel' in patch) patch = { ...patch, autoModel: !!patch.autoModel };
+    if (patch && 'modelTierCheck' in patch) patch = { ...patch, modelTierCheck: !!patch.modelTierCheck };
+    if (patch && 'modelTierCheckDays' in patch) patch = { ...patch, modelTierCheckDays: require('./src/model-routing').cleanCheckDays(patch.modelTierCheckDays) };
     if (patch && 'requireTodos' in patch) patch = { ...patch, requireTodos: !!patch.requireTodos };
     if (patch && 'ciAutoFix' in patch) patch = { ...patch, ciAutoFix: !!patch.ciAutoFix };
     if (patch && 'reviewAutoFix' in patch) patch = { ...patch, reviewAutoFix: !!patch.reviewAutoFix };
@@ -1762,6 +1847,7 @@ app.whenReady().then(async () => {
     store.save();
     notifyBoard();
     if (fresh) await initRepoSettings(dir).catch(() => {});
+    if (fresh) agents.ensureRepoMap(dir);
     refreshCodeHost(dir).catch(() => {});
     return dir;
   };
@@ -1861,6 +1947,15 @@ app.whenReady().then(async () => {
   handle('subtasks:accept', ({ id, items, merge, createIssues }) => agents.acceptSubtasks(id, { items, merge, createIssues: !!createIssues }));
   handle('subtasks:decline', (id) => agents.declineSubtasks(id));
   // 「学んだこと」の提案を承認して .worktree-kanban/notes.md に足す（approve: false なら見送る）
+  // リポジトリの地図（.worktree-kanban/map.md）: 見る・作る（作り直す）・直して保存する。今開いているリポジトリのもの
+  handle('repoMap:get', () => agents.repoMapGet(store.settings.repoPath));
+  handle('repoMap:generate', () => {
+    const dir = store.settings.repoPath;
+    // 作り終わるまで待たない（状態はボードの repoMap で知らせる）
+    agents.generateRepoMap(dir).catch(() => {});
+    return agents.repoMapStatus(dir);
+  });
+  handle('repoMap:save', ({ text } = {}) => agents.saveRepoMap(store.settings.repoPath, String(text || '')));
   handle('learnings:settle', ({ id, ids, approve, texts }) => agents.settleLearnings(id, ids, { approve: approve !== false, texts: texts && typeof texts === 'object' ? texts : {} }));
   handle('subtasks:approve', (id) => agents.approveSubtask(id));
   // サブタスクだけ開始する・状態をドラッグ&ドロップで変える・残りを自動で進める。ボードのカードの列を変える
@@ -1906,6 +2001,14 @@ app.whenReady().then(async () => {
   handle('schedules:run', (p) => scheduleApi.run(p));
   // 日・週のまとめ（設定でオンのときだけ。オフなら例外）。p: { period: 'day'|'week', scope: 'repo'|'all', targets?: ['slack'|'notion'] }
   handle('digest:preview', (p) => digest.preview({ period: p && p.period, scope: p && p.scope }));
+  // 日・週のまとめの GIF・スライド（src/recap.js）
+  handle('digest:recap', (p) => recap.generateDigest(digest.build({ period: p && p.period, scope: p && p.scope }), { hideCost: !!(p && p.hideCost) }));
+  handle('digest:recapResult', (p) => recap.digestResult(p && p.period, p && p.scope));
+  handle('digest:recapSave', async (p) => {
+    const d = digest.build({ period: p && p.period, scope: p && p.scope });
+    return saveRecapFile(recap.digestResult(d.period, d.scope), p && p.kind, require('./src/digest').digestTitle(d));
+  });
+  handle('digest:recapShow', (p) => showRecapFolder(recap.digestResult(p && p.period, p && p.scope)));
   handle('digest:post', (p) => digest.post({ period: p && p.period, scope: p && p.scope, targets: p && Array.isArray(p.targets) ? p.targets : [] }));
   // サイクル（期間とゴールを持つ、タスクのまとまり。プロジェクトごと）
   handle('cycles:create', (p) => cycleApi.create(p));
@@ -1960,26 +2063,11 @@ app.whenReady().then(async () => {
   // タスクの振り返り: 作る・前に作ったもの・保存する・フォルダを開く
   handle('card:recap', ({ id, hideCost, hidePrompt } = {}) => recap.generate(id, { hideCost: !!hideCost, hidePrompt: !!hidePrompt }));
   handle('card:recapResult', (id) => recap.result(id));
-  handle('card:recapSave', async ({ id, kind } = {}) => {
+  handle('card:recapSave', ({ id, kind } = {}) => {
     const c = store.card(id);
-    const r = c && recap.result(c.id);
-    if (!r) throw new Error(tr('まだ振り返りを作っていません'));
-    const ext = kind === 'html' ? 'html' : 'gif';
-    const out = await dialog.showSaveDialog(win, {
-      title: ext === 'gif' ? tr('振り返りの GIF を保存') : tr('振り返りのスライドを保存'),
-      defaultPath: path.join(app.getPath('downloads'), require('./src/recap').fileName(c.title, ext)),
-      filters: [ext === 'gif' ? { name: 'GIF', extensions: ['gif'] } : { name: tr('スライド（HTML）'), extensions: ['html'] }],
-    });
-    if (out.canceled || !out.filePath) return null;
-    fs.copyFileSync(ext === 'gif' ? r.gif : r.html, out.filePath);
-    return { path: out.filePath };
+    return saveRecapFile(c && recap.result(c.id), kind, c && c.title);
   });
-  handle('card:recapShow', (id) => {
-    const r = recap.result(id);
-    if (!r) throw new Error(tr('まだ振り返りを作っていません'));
-    shell.showItemInFolder(r.slides[0] || r.gif);
-    return true;
-  });
+  handle('card:recapShow', (id) => showRecapFolder(recap.result(id)));
   handle('visualCompare:login', () => visualCompare.loginState(store.settings.repoPath));
   // 動作確認の録画（GIF は data URL）
   handle('card:agentVerifyResult', (id) => agentVerify.images(id));
@@ -2012,6 +2100,9 @@ app.whenReady().then(async () => {
   handle('card:discard', (id) => agents.discard(id));
   handle('card:complete', (id) => agents.complete(id));
   handle('base:catchUp', ({ id, mode }) => agents.catchUpBase(id, mode));
+  handle('overlap:wait', ({ id, withId }) => agents.waitForOverlap(id, withId));
+  handle('overlap:release', (id) => agents.releaseOverlapHold(id, { manual: true }));
+  handle('overlap:continue', ({ id, withId }) => agents.continueOverlap(id, withId));
   handle('conflict:resolve', ({ id, mode }) => agents.resolveConflict(id, mode));
   handle('conflict:complete', (id) => agents.completeConflict(id));
   handle('conflict:abort', (id) => agents.abortConflict(id));
@@ -2249,6 +2340,26 @@ function maybeAutoUpdate() {
   } catch {
     /* 次に確かめたときにもう一度 */
   }
+}
+
+// 振り返りの GIF・スライドを、選んだ場所に保存する（r は Recap の result）
+async function saveRecapFile(r, kind, title) {
+  if (!r) throw new Error(tr('まだ振り返りを作っていません'));
+  const ext = kind === 'html' ? 'html' : 'gif';
+  const out = await dialog.showSaveDialog(win, {
+    title: ext === 'gif' ? tr('振り返りの GIF を保存') : tr('振り返りのスライドを保存'),
+    defaultPath: path.join(app.getPath('downloads'), require('./src/recap').fileName(title, ext)),
+    filters: [ext === 'gif' ? { name: 'GIF', extensions: ['gif'] } : { name: tr('スライド（HTML）'), extensions: ['html'] }],
+  });
+  if (out.canceled || !out.filePath) return null;
+  fs.copyFileSync(ext === 'gif' ? r.gif : r.html, out.filePath);
+  return { path: out.filePath };
+}
+
+function showRecapFolder(r) {
+  if (!r) throw new Error(tr('まだ振り返りを作っていません'));
+  shell.showItemInFolder(r.slides[0] || r.gif);
+  return true;
 }
 
 // 振り返りのスライド（HTML のファイル）を、画面に出さないウィンドウで開いて PNG にする（src/recap.js から使う）

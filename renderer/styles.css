@@ -773,6 +773,10 @@ body.resizing-row { cursor: row-resize; user-select: none; }
 .d-fix small { display: block; color: var(--muted); margin: 4px 0 6px; }
 .d-fix-title { font-weight: 600; margin: 0 0 8px; overflow-wrap: anywhere; }
 .d-fix .cf-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+/* 同じファイルを触っているタスクの衝突予告 */
+.ov-box .cf-files .muted { margin-left: 6px; }
+.ov-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
+.ov-row > span:first-child { min-width: 8em; }
 .d-spec { border-color: color-mix(in srgb, #3fb6c9 55%, transparent); background: color-mix(in srgb, #3fb6c9 8%, var(--panel)); }
 .d-spec p { max-height: 260px; }
 
@@ -1016,6 +1020,18 @@ body.resizing-row { cursor: row-resize; user-select: none; }
 .prompt-lint .pl-kind { flex: none; padding: 0 6px; border-radius: 4px; font-size: 11px; color: var(--muted); border: 1px solid var(--line); }
 .prompt-lint .pl-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prompt-lint .pl-line .btn { flex: none; }
+/* 音声で指示する（PC）: 指示の欄の下のマイクのボタン */
+.voice-slot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 0; }
+.voice-slot:empty { display: none; }
+.voice-btn { display: inline-flex; align-items: center; gap: 5px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px; background: none; color: inherit; font-size: 12.5px; cursor: pointer; }
+.voice-btn .ic { width: 14px; height: 14px; margin: 0; }
+.voice-btn.ghost { border-color: transparent; color: var(--muted); padding-left: 2px; }
+.voice-btn.recording { border-color: var(--err); color: var(--err); animation: voice-pulse 1.2s ease-in-out infinite; }
+.voice-btn:disabled { opacity: 0.6; cursor: progress; }
+.voice-help { flex-basis: 100%; }
+.voice-help.hidden { display: none; }
+@keyframes voice-pulse { 50% { background: color-mix(in srgb, var(--err) 12%, transparent); } }
+.voice-settings .row { margin-top: 4px; }
 
 /* 添付ファイル（指示の入力欄の下の一覧） */
 .attach-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 6px 0 2px; }
@@ -1548,6 +1564,12 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 /* 「学んだこと」の提案 */
 .d-learn .ln-item { margin: 6px 0 8px; }
 .d-learn .ln-text { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: inherit; }
+/* リポジトリの地図 */
+.rm-box { max-height: 60vh; overflow: auto; margin: 10px 0; }
+.rm-text { width: 100%; box-sizing: border-box; resize: vertical; font-family: var(--mono, ui-monospace, monospace); font-size: 12px; padding: 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: inherit; }
+.rm-running { color: var(--muted); }
+.rm-error { color: var(--err); }
+#rmActions { display: inline-flex; gap: 8px; }
 
 /* 「留守のあいだ」（前に見てから起きたことのまとめ） */
 .away-banner { background: color-mix(in srgb, var(--accent) 12%, var(--panel)); border-bottom-color: color-mix(in srgb, var(--accent) 45%, transparent); }
@@ -1613,6 +1635,11 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 .dv-risk li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .dv-risk-file { font-family: var(--mono); font-size: 11px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--line); background: var(--panel-2); color: inherit; cursor: pointer; }
 .dv-risk-file:hover { border-color: var(--accent); }
+.digest-recap { margin-top: 10px; }
+.digest-recap-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.digest-recap-row .check { margin: 0; }
+.digest-recap-row .spacer { flex: 1; }
+.digest-recap .recap-preview { margin-top: 10px; }
 
 /* 詳細の「動作確認」タブ: エージェントが内蔵ブラウザで操作したときの録画（renderer/verify-view.js） */
 .av-status { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-bottom: 10px; }

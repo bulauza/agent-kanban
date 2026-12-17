@@ -5,7 +5,7 @@
 // 画面の部品（openModal・runBusy など）は renderer.js のものを使う。
 //
 // 境界: window.DigestView = { open() }
-/* global api, icon, esc, $, state, openModal, closeModal, runBusy, toast */
+/* global api, icon, esc, $, state, openModal, closeModal, runBusy, toast, localStorage */
 (function (root) {
   const i18n = typeof module === 'object' && module.exports ? require('./i18n.js') : root.I18n;
   function tr(key, vars) {
@@ -31,6 +31,17 @@
         <label class="field"><span>${tr('対象')}</span><select id="digestScope">${opt('repo', view.scope, tr('このプロジェクト'))}${opt('all', view.scope, tr('すべてのプロジェクト'))}</select></label>
       </div>
       <textarea id="digestText" class="digest-text" rows="16" readonly></textarea>
+      <div class="digest-recap">
+        <div class="digest-recap-row">
+          <button class="btn" id="digestGif" title="${esc(tr('まとめを GIF とスライドにします（数のまとめ → マージしたもの → レビュー待ち → 止まっているもの）'))}">${icon('image')}${tr('GIF・スライドを作る')}</button>
+          <label class="check"><input type="checkbox" id="digestHideCost" ${recapHideCost() ? 'checked' : ''} /> ${tr('費用を隠す')}</label>
+          <span class="spacer"></span>
+          <button class="btn ghost" id="digestGifShow" hidden>${tr('PNG のフォルダを開く')}</button>
+          <button class="btn ghost" id="digestGifHtml" hidden>${tr('スライドを保存…')}</button>
+          <button class="btn ghost" id="digestGifSave" hidden>${tr('GIF を保存…')}</button>
+        </div>
+        <div id="digestGifPreview" class="recap-preview"></div>
+      </div>
       <div class="modal-actions">
         <button class="btn ghost" id="digestClose">${tr('閉じる')}</button>
         <span class="spacer"></span>
@@ -53,6 +64,59 @@
     }
   }
 
+  // 費用を隠すかどうか（タスクの振り返りと同じ設定を使う）
+  const RECAP_HIDE_KEY = 'recapHide';
+  function recapHideCost() {
+    try {
+      return JSON.parse(localStorage.getItem(RECAP_HIDE_KEY) || '{}').hideCost === true;
+    } catch {
+      return false;
+    }
+  }
+  function saveHideCost(on) {
+    try {
+      const v = JSON.parse(localStorage.getItem(RECAP_HIDE_KEY) || '{}');
+      localStorage.setItem(RECAP_HIDE_KEY, JSON.stringify({ ...v, hideCost: !!on }));
+    } catch {
+      /* 覚えられなくても作る */
+    }
+  }
+
+  // 作った GIF を見せる（なければ消す）
+  function drawGif(r) {
+    const box = $('digestGifPreview');
+    if (!box) return;
+    const has = !!(r && r.gifUrl);
+    box.innerHTML = has ? `<img src="${esc(r.gifUrl)}" alt="GIF" />` : '';
+    for (const id of ['digestGifShow', 'digestGifHtml', 'digestGifSave']) if ($(id)) $(id).hidden = !has;
+  }
+
+  async function loadGif() {
+    drawGif(null);
+    if (!api.digestRecapResult) return;
+    try {
+      drawGif(await api.digestRecapResult({ period: view.period, scope: view.scope }));
+    } catch {
+      /* 前に作ったものがなければ出さない */
+    }
+  }
+
+  async function makeGif() {
+    const hideCost = $('digestHideCost').checked;
+    saveHideCost(hideCost);
+    const r = await runBusy(tr('振り返りを作っています…'), () => api.digestRecap({ period: view.period, scope: view.scope, hideCost }), tr('振り返りを作りました'));
+    if (r) drawGif(r);
+  }
+
+  async function saveGif(kind) {
+    try {
+      const r = await api.digestRecapSave({ period: view.period, scope: view.scope, kind });
+      if (r && r.path) toast(tr('{file} に保存しました', { file: r.path }), 'ok');
+    } catch (e) {
+      toast(e.message);
+    }
+  }
+
   async function post(target) {
     await runBusy(tr('まとめを投稿しています…'), async () => {
       const res = await api.postDigest({ period: view.period, scope: view.scope, targets: [target] });
@@ -65,13 +129,18 @@
     if (!state.board.settings.digestEnabled) return toast(tr('日・週のまとめは設定でオフになっています。設定の「全般」でオンにしてください'));
     if (!state.board.settings.repoPath) view.scope = 'all';
     openModal(formHtml(), () => {
-      $('digestPeriod').onchange = () => ((view.period = $('digestPeriod').value), refresh());
-      $('digestScope').onchange = () => ((view.scope = $('digestScope').value), refresh());
+      $('digestPeriod').onchange = () => ((view.period = $('digestPeriod').value), refresh(), loadGif());
+      $('digestScope').onchange = () => ((view.scope = $('digestScope').value), refresh(), loadGif());
+      $('digestGif').onclick = makeGif;
+      $('digestGifSave').onclick = () => saveGif('gif');
+      $('digestGifHtml').onclick = () => saveGif('html');
+      $('digestGifShow').onclick = () => api.digestRecapShow({ period: view.period, scope: view.scope }).catch((e) => toast(e.message));
       $('digestClose').onclick = closeModal;
       $('digestCopy').onclick = () => navigator.clipboard.writeText($('digestText').value).then(() => toast(tr('コピーしました'), 'ok'), () => toast(tr('コピーできませんでした')));
       $('digestSlack').onclick = () => post('slack');
       $('digestNotion').onclick = () => post('notion');
       refresh();
+      loadGif();
     });
   }
 

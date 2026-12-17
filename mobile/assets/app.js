@@ -1,4 +1,4 @@
-/* global I18n, tr, MobileApi, MobileMarkdown, MobileChat, BoardModel, AwayModel */
+/* global I18n, tr, MobileApi, MobileMarkdown, MobileChat, BoardModel, AwayModel, PromptLint, VoiceText */
 // スマホ用の画面（ペアリング・ボード・タスクの詳細・承認と質問・タスクを作る・通知）。
 // サーバーからの文字列は textContent で入れる（innerHTML は使わない）。Markdown は markdown-dom.js が DOM を組み立てる
 (function () {
@@ -66,6 +66,8 @@
     image: ['M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z', 'M9 7a2 2 0 1 0 0 4a2 2 0 1 0 0-4', 'M21 15l-5-5L5 21'],
     clock: ['M12 2a10 10 0 1 0 0 20a10 10 0 1 0 0-20', 'M12 6v6l4 2'],
     branch: ['M6 3v12', 'M18 9a3 3 0 1 0 0-6a3 3 0 1 0 0 6', 'M6 21a3 3 0 1 0 0-6a3 3 0 1 0 0 6', 'M18 9a9 9 0 0 1-9 9'],
+    mic: ['M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0z', 'M5 10v1a7 7 0 0 0 14 0v-1', 'M12 18v4', 'M8 22h8'],
+    zap: ['M13 2L4 14h7l-1 8 9-12h-7z'],
   };
   function icon(name, cls) {
     const NS = 'http://www.w3.org/2000/svg';
@@ -1278,6 +1280,160 @@
     }
   }
 
+  // ---------------- 指示の点検・音声で指示する ----------------
+
+  // 指示の点検: 書いているあいだに、足りない点（完了の条件・対象・あいまいな言葉）を出し、
+  // 似た過去のタスクの指示から書き足す案を出す（判断は renderer/prompt-lint.js。デスクトップと同じ）。
+  // 手を止めたときに出す。「×」で閉じたら、この画面ではもう出さない。デスクトップの設定でオフにできる
+  const PROMPT_LINT_DELAY = 600;
+  function promptLintIssueText(x) {
+    if (x.id === 'done') return tr('完了の条件がありません。どうなれば完了か（例: どのテストが通ればよいか・画面がどう動けばよいか）を書くと、エージェントが確かめてから終われます');
+    if (x.id === 'target') return tr('対象があいまいです。触るファイル・関数・画面などの場所を書くと、探し回らずに済みます');
+    return tr('あいまいな言葉があります（{words}）。どうしてほしいかを具体的に書くと、思った通りになりやすくなります', { words: x.words.map((w) => `「${w}」`).join(tr('、')) });
+  }
+  function bindPromptLint(box, input, titleInput, exclude) {
+    if (typeof PromptLint === 'undefined' || (S.board && S.board.settings && S.board.settings.promptLint === false)) return;
+    let timer = null;
+    let closed = false;
+    const draw = () => {
+      if (closed || !box.isConnected) return;
+      const issues = PromptLint.check(input.value);
+      clear(box);
+      if (!issues.length) return box.classList.add('hidden');
+      const pool = ((S.board && S.board.cards) || []).filter((c) => !BM.isChat(c) && c.id !== exclude && c.prompt);
+      let sugg = [];
+      try {
+        sugg = PromptLint.suggest(input.value, pool, { title: titleInput ? titleInput.value : '', issues });
+      } catch {
+        sugg = [];
+      }
+      append(box, [
+        h(
+          'div.pl-head',
+          null,
+          icon('zap'),
+          h('b', { text: tr('指示の点検') }),
+          h('button.pl-close', {
+            type: 'button',
+            'aria-label': tr('閉じる'),
+            title: tr('この画面では点検を出さない'),
+            text: '×',
+            onclick: () => {
+              closed = true;
+              clearTimeout(timer);
+              box.classList.add('hidden');
+            },
+          }),
+        ),
+        h('ul.pl-issues', null, issues.map((x) => h('li', { text: promptLintIssueText(x) }))),
+        sugg.map((sg) =>
+          h(
+            'div.pl-sugg',
+            null,
+            h('div.muted.small', { text: tr('似た過去のタスク「{title}」の指示から', { title: sg.card.title }) }),
+            sg.lines.map((l) =>
+              h(
+                'div.pl-line',
+                null,
+                h('span.pl-kind', { text: l.kind === 'done' ? tr('完了の条件') : tr('対象') }),
+                h('span.pl-text', { text: l.text }),
+                h('button.btn.small', {
+                  type: 'button',
+                  text: tr('書き足す'),
+                  onclick: () => {
+                    input.value = PromptLint.appendLine(input.value, l.text);
+                    draw();
+                  },
+                }),
+              ),
+            ),
+          ),
+        ),
+      ]);
+      box.classList.remove('hidden');
+    };
+    input.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(draw, PROMPT_LINT_DELAY);
+    });
+    if (input.value) draw();
+  }
+
+  // 音声で指示する: ブラウザの音声認識（Web Speech API）で文字にし、手元で整えて（renderer/voice-text.js）
+  // 指示の欄の最後に足す。足したら input を起こすので、指示の点検がそのまま動く。
+  // 音声認識の無いブラウザでは、ボタンを出さない
+  function voiceButton(input) {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR || typeof VoiceText === 'undefined') return null;
+    const label = h('span', { text: tr('音声で入力') });
+    const status = h('span.voice-status.muted.small', { 'aria-live': 'polite' });
+    const btn = h('button.voice-btn', { type: 'button', title: tr('話した内容を文字にして、指示に足します') }, icon('mic'), label);
+    let rec = null;
+    let heard = '';
+    let interim = '';
+    const setState = (on, text) => {
+      btn.classList.toggle('recording', on);
+      label.textContent = on ? tr('止める') : tr('音声で入力');
+      status.textContent = text || '';
+    };
+    const flush = () => {
+      const spoken = `${heard} ${interim}`.trim();
+      heard = '';
+      interim = '';
+      if (!spoken) return false;
+      const next = VoiceText.append(input.value, spoken);
+      if (next === input.value) return false;
+      input.value = next;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    };
+    btn.onclick = () => {
+      if (rec) {
+        rec.stop();
+        return;
+      }
+      try {
+        rec = new SR();
+      } catch {
+        rec = null;
+        return toast(tr('このブラウザでは音声入力が使えません'));
+      }
+      rec.lang = VoiceText.speechLang(I18n.getLanguage());
+      rec.continuous = true;
+      rec.interimResults = true;
+      heard = '';
+      interim = '';
+      rec.onresult = (e) => {
+        interim = '';
+        for (let i = e.resultIndex; i < e.results.length; i++) {
+          const r = e.results[i];
+          if (r.isFinal) heard += ` ${r[0].transcript}`;
+          else interim += r[0].transcript;
+        }
+        status.textContent = `${heard} ${interim}`.trim() || tr('聞いています… 話し終わったら「止める」を押してください');
+      };
+      rec.onerror = (e) => {
+        const err = e && e.error;
+        if (err === 'not-allowed' || err === 'service-not-allowed') toast(tr('マイクが許可されていません。ブラウザの設定でこのページにマイクを許可してください'));
+        else if (err && err !== 'no-speech' && err !== 'aborted') toast(tr('音声入力が止まりました: {error}', { error: err }));
+      };
+      rec.onend = () => {
+        rec = null;
+        const added = flush();
+        setState(false, added ? tr('指示に足しました。見直してから作成してください') : '');
+        if (added) input.focus();
+      };
+      try {
+        rec.start();
+        setState(true, tr('聞いています… 話し終わったら「止める」を押してください'));
+      } catch (err) {
+        rec = null;
+        toast((err && err.message) || String(err));
+      }
+    };
+    return h('div.voice-slot', null, btn, status);
+  }
+
   // ---------------- タスクを作る（編集にも使う） ----------------
 
   let skillsCache = null;
@@ -1328,7 +1484,9 @@
       if (choice.value) agent.value = choice.value;
       fields.push(h('label.field', null, h('span', { text: tr('エージェント') }), agent));
     }
-    fields.push(h('label.field', null, h('span', { text: tr('エージェントへの指示') }), prompt));
+    const lintBox = h('div.prompt-lint.hidden', { 'aria-live': 'polite' });
+    fields.push(h('div.field', null, h('label', { for: 'nPrompt' }, h('span', { text: tr('エージェントへの指示') })), prompt, voiceButton(prompt), lintBox));
+    bindPromptLint(lintBox, prompt, title, editCard ? editCard.id : null);
     fields.push(h('label.field', null, h('span', { text: tr('スキル') }), skill));
     if (!editCard) {
       readOnly = h('input', { type: 'checkbox', id: 'nReadOnly' });

@@ -130,6 +130,8 @@ const PROXY_CHANNELS = new Set([
   'shared:approveScripts',
   'flaky:list',
   'flaky:dismiss',
+  'models:routing',
+  'models:detect',
   'flow:generate',
   'columns:convert',
   'columns:save',
@@ -166,6 +168,9 @@ const PROXY_CHANNELS = new Set([
   'subtasks:accept',
   'subtasks:decline',
   'learnings:settle',
+  'repoMap:get',
+  'repoMap:generate',
+  'repoMap:save',
   'subtasks:approve',
   'subtasks:startOne',
   'subtasks:move',
@@ -185,6 +190,8 @@ const PROXY_CHANNELS = new Set([
   // まとめはホストのボードのもの
   'digest:preview',
   'digest:post',
+  'digest:recap',
+  'digest:recapResult',
   // サイクルもホストのボードのもの
   'cycles:create',
   'cycles:update',
@@ -227,6 +234,9 @@ const PROXY_CHANNELS = new Set([
   'card:discard',
   'card:complete',
   'base:catchUp',
+  'overlap:wait',
+  'overlap:release',
+  'overlap:continue',
   'conflict:resolve',
   'conflict:complete',
   'conflict:abort',
@@ -274,7 +284,7 @@ function terminalSide(channel, arg, localPrefix) {
 // 遠隔に接続中でも、操作側のマシンで動かすチャンネル（それ以外の非転送チャンネルは接続中は使えない）
 // mobile: はこのマシンのスマホ用の設定（スマホが見るのも、いつもこのマシンのボード）
 function isLocalChannel(channel) {
-  return channel === 'app:info' || channel === 'app:language' || channel === 'app:setLanguage' || channel === 'open:external' || String(channel).startsWith('file:') || String(channel).startsWith('remote:') || String(channel).startsWith('mobile:') || String(channel).startsWith('cli:') || String(channel).startsWith('api:') || String(channel).startsWith('update:') || String(channel).startsWith('browser:');
+  return channel === 'app:info' || channel === 'app:language' || channel === 'app:setLanguage' || channel === 'open:external' || String(channel).startsWith('file:') || String(channel).startsWith('remote:') || String(channel).startsWith('mobile:') || String(channel).startsWith('cli:') || String(channel).startsWith('hooks:') || String(channel).startsWith('api:') || String(channel).startsWith('update:') || String(channel).startsWith('browser:');
 }
 
 function isProxyChannel(channel) {

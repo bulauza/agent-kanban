@@ -8,7 +8,7 @@ The list of sections is on the left, and all sections run down the right side. P
 
 | Group | Sections |
 | --- | --- |
-| (no heading) | [General](#general), [App updates](#app-updates), [Integrations](#integrations), [CLI and MCP](#cli-and-mcp) |
+| (no heading) | [General](#general), [App updates](#app-updates), [Integrations](#integrations), [CLI and MCP](#cli-and-mcp), [Hooks](#hooks) |
 | This project | [Branches and landing](#branches-and-landing), [Issue sync](#issue-sync), [Permissions](#permissions), [Task defaults](#task-defaults), [Share with team](#share-with-team) |
 | Agent | [Agents to use](#agents-to-use), [Custom agents](#custom-agents), [Orchestration](#orchestration) |
 | This app | [About](#about) |
@@ -31,6 +31,7 @@ Projects that were in use before this version keep their existing settings (incl
 | --- | --- |
 | How many run at once | 1 to 10 |
 | Point out what’s missing while writing instructions | While you write a new task’s instructions, the box below the field points out a missing completion condition, target files, and so on, and suggests lines to add from similar past tasks (on by default) |
+| Voice input (Whisper on this PC) | The Whisper command and model used to transcribe what you record with the microphone button in "New task". If empty, common places are searched. This setting is per machine |
 | Offer to make a skill when similar work keeps coming up | When a task finishes, if similar work keeps appearing among earlier finished tasks, a notification asks you (the bell at the top right) |
 | Delete conversations after a merge | Deletes the Claude Code conversations used for work by a task finished with a merge (also when its PR is merged). The original conversation it continued from is kept (on by default) |
 | Use the daily & weekly digest | Lets you write up what was merged, what awaits review, what is stuck and how much was spent, and copy it or post it to Slack or Notion. The task scheduler can also run it at a set time every day ([how to use](usage.md#write-a-daily-or-weekly-digest)). An app-wide setting, off by default |
@@ -46,6 +47,61 @@ Enter the address and token for GitLab, Linear, Jira, and Slack. These are the s
 ## CLI and MCP
 
 Turns on the API that the `wtk` command and its MCP server use (on by default), installs `wtk`, shows the MCP settings to copy for agents, shows pairing codes for other computers, and lists paired computers so you can revoke them. These are the same for every project and are saved on the spot. See [cli.md](cli.md) for details.
+
+## Hooks
+
+Run your own command or webhook when something happens (a task is completed, merged, starts waiting for approval, and so on). Use it to build integrations the app doesn't offer, such as posting to your team chat, starting a deploy, or lighting up a lamp.
+
+- **"Add hook"** adds one: set a name, what to run (a command or a webhook), when to run it, and the project, then click **"Save hooks"** (this section saves on its own, separately from the "Save" button below)
+- **"Try"** runs it once with test data (`event` is `test`), even before saving
+- **"Recent runs"** shows the results (success, failure, output). Failures are also written to the task's log
+- Hooks are the same for every project and belong to this PC only. They are not written to the shared repository settings (`.worktree-kanban/settings.json`), and remote control, the phone, and the CLI can neither see nor change them. They also run in headless mode
+
+| When to run | When |
+| --- | --- |
+| When a task is completed | The task enters Done (merged, PR created and cleaned up, or "Mark done") |
+| When merged (including PR merges) | The app merges directly (also with "keep working"), or finds that the task's PR was merged |
+| When waiting for approval, an answer, or a check | Tool approval, a question, a spec check, a subtask proposal, a conflict, or the budget limit |
+| When ready for review | The work finished and waits for review, CI passed, a PR review comment arrived, and so on |
+| When something fails | The task failed, CI failed, or a scheduled run failed |
+
+A **command** runs in the project folder in a shell (cmd.exe on Windows, WSL's bash for WSL projects) and is stopped after 60 seconds. Details are passed in these environment variables:
+
+| Variable | Contents |
+| --- | --- |
+| `WORKTREE_KANBAN_EVENT` | `done`, `merged`, `awaiting`, `review`, `failed` (`test` when tried) |
+| `WORKTREE_KANBAN_TITLE`, `WORKTREE_KANBAN_MESSAGE` | The notification's title and body |
+| `WORKTREE_KANBAN_TASK_ID`, `WORKTREE_KANBAN_TASK_TITLE`, `WORKTREE_KANBAN_TASK_STATUS` | The task's ID, title, and status |
+| `WORKTREE_KANBAN_BRANCH`, `WORKTREE_KANBAN_BASE_BRANCH`, `WORKTREE_KANBAN_WORKTREE` | Branch, base branch, and worktree folder |
+| `WORKTREE_KANBAN_PR_URL`, `WORKTREE_KANBAN_ISSUE_URL` | PR and Issue URLs |
+| `WORKTREE_KANBAN_TARGET` | The branch merged into (when merged) |
+| `WORKTREE_KANBAN_ROOT`, `WORKTREE_KANBAN_PROJECT` | The project folder and name |
+| `WORKTREE_KANBAN_PAYLOAD`, `WORKTREE_KANBAN_PAYLOAD_FILE` | The JSON below, and a temporary file containing it (deleted afterwards) |
+
+Task titles can be written by outsiders (for example, from Issues), so always quote them, like `"$WORKTREE_KANBAN_TASK_TITLE"`.
+
+```sh
+# Example: show a macOS notification when a task is done
+osascript -e "display notification \"$WORKTREE_KANBAN_TASK_TITLE\" with title \"Done\""
+# Example: start a deploy when merged into main
+[ "$WORKTREE_KANBAN_TARGET" = main ] && ./scripts/deploy.sh
+```
+
+A **webhook** receives this JSON as a POST (`Content-Type: application/json`, with the event in `X-Worktree-Kanban-Event`). It is stopped after 10 seconds and redirects (3xx) are not followed. The message is also put in `text` and `content`, so it works as-is with Slack and Discord incoming webhooks. Webhook URLs often contain tokens, so errors and "Recent runs" never show the URL.
+
+```json
+{
+  "event": "merged",
+  "at": "2026-12-17T09:00:00.000Z",
+  "title": "Merged: Fix the login screen",
+  "message": "Merged into main",
+  "text": "Merged: Fix the login screen\nMerged into main",
+  "content": "(same as text)",
+  "project": { "path": "/Users/me/app", "name": "app" },
+  "task": { "id": "…", "title": "Fix the login screen", "status": "done", "branch": "agent/…", "baseBranch": "main", "worktreePath": "", "prUrl": "", "issueUrl": "", "mergedInto": ["main"], "agent": "claude" },
+  "target": "main"
+}
+```
 
 ## Branches and landing
 
@@ -89,6 +145,8 @@ See [usage.md](usage.md#update-issue-status-automatically) and [integrations.md]
 | --- | --- |
 | Skill selected by default on a new task | The skill already selected when you open "+ New task" (for both plain language and Issues) |
 | Pin down the spec | If a new task is not specific enough, the agent asks questions to pin down the spec before development starts (on by default) |
+| Repository map | When a repository is opened for the first time, the agent writes a map of its layout, main modules, how to run it, and how to test it to `.worktree-kanban/map.md`, and it is passed to new tasks (on by default) |
+| Choose the model to fit the task | If you do not choose a model when creating a task, the agent states the kind of work (small fix, regular, needs design) during the spec check, and development starts after switching to the model of the matching tier (cheap, standard, strong). The kind, model and number of send-backs of completed tasks are recorded in `.worktree-kanban/model-stats.json`; kinds that keep getting sent back with a cheaper model (2 of the last 3) move up one tier. Works only when the spec check is on (off by default) |
 | Notes on what was learned | When a task is completed or sent back, the agent suggests pitfalls of this repository. Approved ones are added to `.worktree-kanban/notes.md` and passed to the next tasks (on by default) |
 | When a subtask finishes | The default for whether to merge into the parent branch automatically or after you check it. Each task can change this before it starts |
 | Task cost limit (USD) | When a task's cost reaches this, the agent is stopped for you to confirm (the next Pipeline step and CI auto-fix do not start either). Raise the limit to continue from where it stopped. Blank means no limit. Each task can change it from "Budget" in the Progress tab |
@@ -124,6 +182,8 @@ Put this project's settings (scripts, ports, base branch, how to land, permissio
 | Agents to use | Check the ones you use out of Claude Code / Codex CLI / Antigravity CLI / Gemini CLI / Cursor CLI / OpenCode / Copilot CLI / Amp / Pi / Droid. Only checked agents can have the items below set, and only they can be chosen for tasks, conversations, Pipeline, and competition |
 | (per agent) Command path | Set the full path when the command is not found after launching from Finder or the like |
 | (per agent) Model | Passed to `--model` / `-m`. If empty, the default model is used |
+| Model tiers | The “cheap / standard / strong” models per agent used by “Choose the model to fit the task”. They are determined automatically and remembered (Claude Code: haiku / sonnet / opus; other agents are asked which models they can use). “Determine again” redoes it at any time |
+| Re-determine the model tiers regularly | Only when on, agents whose tiers were determined longer ago than “Check interval (days)” are determined again, switching to new models (off by default, 7 days) |
 | Selected by default for new tasks and chats | What is already selected when you open a new task or conversation (per project; one of the agents to use, this project's custom agents, Pipelines, or competitions; with a Pipeline or competition, conversations and cases where it cannot be used get the first of the agents to use; if you delete the chosen item or uncheck its base agent, it goes back to the first of the agents to use) |
 
 ## Custom agents

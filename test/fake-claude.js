@@ -190,6 +190,13 @@ async function turn(prompt, sessionId) {
     out({ type: 'result', subtype: 'success', is_error: false, result: '対象の画面はどれですか？', session_id: sessionId, total_cost_usd: 0, duration_ms: 10 });
     return;
   }
+  // 作業の種類（モデルの振り分け）を頼まれたら、決まった仕様と [[KIND:…]]（FAKE_KIND、なければ small）を書いて止まる
+  if (prompt.includes('## 作業の種類（モデルの振り分け）')) {
+    const kind = process.env.FAKE_KIND || 'small';
+    out({ type: 'assistant', message: { content: [{ type: 'text', text: `## 決まった仕様\n- そのまま作る\n\n[[KIND:${kind}]]` }] } });
+    out({ type: 'result', subtype: 'success', is_error: false, result: '決まった仕様', session_id: sessionId, total_cost_usd: 0, duration_ms: 10 });
+    return;
+  }
   // [q] があれば、最後に文章で質問して止まる
   // [progress] があれば（進み具合の報告を頼まれていれば）、進み具合の印を付けて返事をする
   if (prompt.includes('[progress]') && prompt.includes('[[PROGRESS:')) {
@@ -253,6 +260,16 @@ async function turn(prompt, sessionId) {
     let all = '';
     process.stdin.setEncoding('utf8');
     for await (const chunk of process.stdin) all += chunk;
+    // リポジトリの地図を頼まれたら、FAKE_MAP（なければ短い地図）を返す
+    if (all.includes('このリポジトリの「地図」を書いてください')) {
+      if (process.env.FAKE_ARGS_LOG) fs.appendFileSync(process.env.FAKE_ARGS_LOG, `${JSON.stringify({ kind: 'map', prompt: all, cwd: process.cwd() })}\n`);
+      if (process.env.FAKE_MAP_FAIL) {
+        process.stderr.write('map boom\n');
+        process.exit(1);
+      }
+      process.stdout.write(`${process.env.FAKE_MAP || '# 地図\n\n## 概要\nテスト用のリポジトリです。README.md だけがあります。\n\n## テストのやり方\n```sh\nnpm test\n```'}\n`);
+      process.exit(0);
+    }
     // 「学んだこと」を頼まれたら、FAKE_LEARN（なければ「なし」）を返す
     if (all.includes('このリポジトリでのはまりどころ')) {
       if (process.env.FAKE_ARGS_LOG) fs.appendFileSync(process.env.FAKE_ARGS_LOG, `${JSON.stringify({ kind: 'learn', prompt: all })}\n`);

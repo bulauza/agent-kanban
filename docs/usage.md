@@ -153,6 +153,13 @@ While you write instructions in "New task", pause and the box below the field sh
 
 When something is missing and the same repository has similar past tasks, lines from their instructions that could fill the gap (for example “npm test passes” or “fix renderer/login.js”) are offered. Press "Add" to append one as a bullet at the end of the instructions. The check only compares text locally and does not use an agent (Issue boilerplate is never suggested). Press "×" to hide it in that dialog, or turn it off in Settings → "General".
 
+## Dictate instructions by voice (PC and phone)
+
+When typing is a hassle, for example while you are out, you can speak a task’s instructions. What you say is tidied up locally first (fillers such as “um” and “uh”, or `えー` and `あのー` in Japanese, are removed, and spacing and punctuation are cleaned up) and then appended to the end of the instructions. Existing text is kept. The instruction check above then runs as usual and shows what’s missing and lines you could add. The task is not created right away: review the text and press "Create". Tidying is plain local text processing and does not use an agent.
+
+- **PC (desktop app)**: press **"Voice input"** below the instructions in "New task" to start recording, and press it again to stop. The recording is transcribed by [Whisper](https://github.com/ggml-org/whisper.cpp) on this PC, and your voice is not sent outside the PC. You need Whisper (whisper.cpp’s `whisper-cli` or the Python `whisper`) and ffmpeg (on a Mac, `brew install whisper-cpp ffmpeg`). whisper.cpp also needs a model (such as `ggml-small.bin`), which is looked up in common places such as `~/.cache/whisper.cpp` or the `WHISPER_MODEL` environment variable. If you keep it elsewhere, enter the command and model under Settings → "General" → "Voice input" (this setting is per machine). When Whisper is not found, the microphone button is not shown; instead the app explains how to use the OS’s dictation (fn twice on a Mac, Win + H on Windows). The OS asks for microphone permission the first time you record.
+- **Phone**: press **"Voice input"** below the instructions in "New task", speak, and press "Stop" when you are done. The browser’s speech recognition (Safari on iPhone, Chrome on Android, and so on) transcribes it, so your voice may be sent to the browser’s speech recognition service. Browsers without speech recognition do not show the button. The phone’s create screen also shows the instruction check (what’s missing and lines to add), just like on the PC.
+
 ## Pin down the spec through dialogue when a task is not specific enough
 When you start a new task (written by hand or created from an Issue), the agent first reads the instructions and the repository, and judges whether the spec is settled enough to start development.
 
@@ -161,6 +168,16 @@ When you start a new task (written by hand or created from an Issue), the agent 
 - Each time you answer, the agent judges again and asks further questions if needed. Once the spec is settled, it summarizes the decided spec and starts development in the same conversation
 - During the spec check, the Issue's Status in Projects does not move to review (it stays In progress)
 - You can turn this off with "If a new task is not specific enough, talk with the agent to pin down the spec before development starts" in Settings
+
+## Repository map
+When you open a repository for the first time, the agent reads it and writes a "map": an overview, the layout, the main modules, how to run it, how to test it, and things to watch out for. It is passed to the agent as background for every new task, and people can read it as an introduction to the repository. The "what was learned" notes below collect lessons from mistakes; the map prepares what is known from the start.
+
+- The map is saved to `.worktree-kanban/map.md` in the repository. Commit it to share the same map with your team
+- It is passed along with the first instruction of new tasks (if it is very long, the beginning is passed and the agent is told to read the rest from the file)
+- See it from "…" at the top right → "Repository map". There you can edit it by hand, or press "Remake" to have the agent rewrite it to match the current code. Repositories that were already open before this feature can make one with "Make the map"
+- To write the map, the default agent is called once on its own in the repository folder (it only reads files; it does not change them or run commands). It runs in the background, and a message appears when it is done
+- Folders not managed by git do not get a map
+- You can turn this off with "When a repository is opened for the first time, have the agent make a "map" …" in Settings (per project)
 
 ## The repository's "what was learned" notes
 When a task is completed or sent back (you send a follow-up asking for fixes to a task in review), the agent writes down short "pitfalls in this repository" (for example, "Run tests with npm run test:unit; e2e is slow, so do not use it"). This keeps the same send-backs from happening again.
@@ -242,6 +259,7 @@ Turn on "Use the daily & weekly digest" under General in Settings (off by defaul
 - **Period**: "Last 24 hours" or "Last 7 days"
 - **Scope**: "This project" or "All projects". For all projects, each line starts with the project name
 - **What you can do with it**: "Copy" puts the text on the clipboard. "Post to Slack" posts to Slack's notification channel, and "Post to Notion" creates a subpage under Notion's "Page for the digest" (see [Integrations](integrations.md))
+- **Make a GIF and slides**: "Make GIF & slides" turns the digest into a GIF and slides in the same style as a [task recap](#recap-a-task-as-a-gif-and-slides). The frames are: totals (how many were merged, are waiting for review and are stuck, and how much was spent) → merged → waiting for review → stuck; empty ones are skipped (up to 8 items each). You can choose "Hide cost". Save and open the PNG folder with the same buttons as for a task recap. The last one made is kept for each period and scope
 - **Post at a set time every day**: in the task scheduler, choose "Write the daily & weekly digest" as the type, and set the period, scope, and where to post (Slack, Notion, or both). At the set time the digest is posted without creating a card, and the result is kept in the run history. You are notified if posting fails. While the digest is turned off in Settings, scheduled runs are skipped
 
 ## Estimate before you start
@@ -296,6 +314,17 @@ Press "+ New task", choose "Create from a GitHub Issue" in the tabs at the top, 
 
 ## Resolve conflicts
 When a merge conflicts, you can ask the agent to resolve it or fix it yourself. If the merge target moves on after a PR is created and the PR conflicts, you can resolve it the same way in the app and update the PR.
+
+## Early warning when tasks touch the same files
+When tasks running in parallel, before they are merged, start changing the same file, both cards show something like "auth.js overlaps with #15" and you get a notification (tasks made from an Issue are named by the Issue number, others by their title). If both change the same function, the function is named too: "login() in auth.js overlaps with #15". The check runs every 30 seconds, when an agent finishes, and after a merge. It compares each task's changes since it branched off the base branch, including uncommitted and untracked files. A parent and its subtasks, a Pipeline step and its branches, and competing tasks are expected to overlap, so they are not reported.
+
+Open the card and choose in the Chat tab:
+
+- **Make one wait**: make "This task" or the other one wait until the other is merged. If it is running, it is stopped; once the other task is merged or finished (or discarded), it continues automatically (if the other task was merged into the base branch, the agent is told to merge that in first). "Stop waiting and continue" continues right away. Sending a follow-up also stops the wait.
+- **Merge one first**: opens the "Merge…" dialog for the task you pick. Disabled while that task is running.
+- **Keep going**: hides this overlap. You are told again if more files start to overlap.
+
+Catching up with the base branch after a merge is handled by the "commits behind" notice and the "Catch up" buttons; this warning is the earlier step, while the tasks are still in progress.
 
 ## Talk to an agent without a task (💬 Conversation)
 Press "💬 Conversation" at the top to start a conversation not tied to a task (questions about this repository, lookups, advice, and so on). You can choose which of your agents to talk to. Conversations do not appear in board columns; open the list from the "💬 Conversation" button (the number on the button is the number of conversations, and a yellow count appears when any are waiting for your reply). Choose a conversation to open it in a modal at the center of the screen, and continue in the box below.

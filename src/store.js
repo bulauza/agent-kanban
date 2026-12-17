@@ -276,6 +276,8 @@ const DEFAULT_SETTINGS = {
   reviewAutoFix: false, // PR にレビューコメントが付いたら、エージェントに直してもらって push し、返信して解決する
   requireTodos: false, // エージェントに、作業を始めるときに必ず TODO リストを作ってもらう（「あと約○分」の見込みを出しやすくする。プロジェクトごと）
   learnNotes: true, // タスクが完了・差し戻されたときに、エージェントに「このリポジトリでのはまりどころ」を提案してもらい、承認したものを .worktree-kanban/notes.md に足して次からのタスクに渡す
+  repoMap: true, // 初めて開いたリポジトリで、構成・主なモジュール・動かし方・テストのやり方の「地図」をエージェントに作ってもらい（.worktree-kanban/map.md）、タスクの最初の指示に添える
+  autoModel: false, // タスクを作るときにモデルを選ばなかったら、仕様の確認で作業の種類（小さな直し・ふつう・設計を伴う）を答えてもらい、合う段階のモデルを選ぶ（src/model-routing.js。プロジェクトごと）
   specCheck: true, // 新しいタスクの内容が詰まっていなければ、開発を始める前にエージェントと対話して仕様を詰める
   subtaskMerge: 'auto', // サブタスクが終わったら親のブランチへ自動でマージする（'review' ならユーザーが確かめてから）。タスクごとに開始前に変えられる
   sprintBranch: false, // スプリントごとにブランチを作り、スプリントに入っているタスクはそこから始めてそこへマージする（プロジェクトごと）
@@ -291,6 +293,10 @@ const DEFAULT_SETTINGS = {
   autoUpdate: false, // 新しい版が出たら、実行中・待機中のタスクがないときに自動で入れ替えて起動し直す
   updatePending: null, // 更新のために終了したときの { from, to, at }（次の起動で、更新できたかを知らせる）
   // ---- エージェント ----
+  modelTiers: {}, // エージェントごとの「安い / ふつう / 強い」のモデル { [エージェント]: { small, normal, design, at: 判定した時刻, source: 'builtin'|'agent' } }（自動で判定して覚える）
+  modelTierCheck: false, // モデルの段階を定期的に判定し直す（新しいモデルが出たら入れ替える）
+  modelTierCheckDays: 7, // 定期チェックの間隔（日）
+  modelTierCheckedAt: 0, // 最後に定期チェックした時刻
   skillsOffAgents: [], // スキルを選べないようにするエージェント（ここにないエージェントは、タスク・会話でスキルを選べる）
   enabledAgents: DEFAULT_ENABLED_AGENTS, // 使うエージェント（チェックを付けたものだけ、コマンド・モデルを設定してタスクや会話で選べる）
   defaultAgent: 'claude', // 新しいタスク・会話で最初から選んでおくもの（プロジェクトごと。claude / codex / antigravity / gemini / cursor / opencode / copilot / amp / pi / droid か、このプロジェクトのカスタムエージェント「custom:<ID>」・Pipeline「relay:<ID>」・競争「compete:<ID>」。会話では Pipeline・競争のときは使うエージェントの先頭）
@@ -372,7 +378,7 @@ const MAX_NOTIFICATIONS = 200;
 
 // ---------- プロジェクト（リポジトリ）ごとの設定 ----------
 // リポジトリに関わる設定だけをプロジェクトごとに持つ。コマンドのパス・モデル・同時に動かす数・自動更新などはアプリ全体で1つ
-const REPO_SETTING_KEYS = ['baseBranch', 'integration', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'issueProvider', 'issueComments', 'codeHost', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'permissionMode', 'allowedTools', 'defaultSkill', 'specCheck', 'learnNotes', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'pushAfterMerge', 'relayFlow', 'relayFlows', 'relayFlowId', 'customAgents', 'competeCustomAgents', 'competes', 'defaultAgent', 'setupScript', 'teardownScript', 'runScript', 'portStart', 'portCount', 'budgetUsd', 'budgetMinutes', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'visualCompareDesignMax', 'agentVerify'];
+const REPO_SETTING_KEYS = ['baseBranch', 'integration', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'issueProvider', 'issueComments', 'codeHost', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'permissionMode', 'allowedTools', 'defaultSkill', 'specCheck', 'autoModel', 'learnNotes', 'repoMap', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'pushAfterMerge', 'relayFlow', 'relayFlows', 'relayFlowId', 'customAgents', 'competeCustomAgents', 'competes', 'defaultAgent', 'setupScript', 'teardownScript', 'runScript', 'portStart', 'portCount', 'budgetUsd', 'budgetMinutes', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'visualCompareDesignMax', 'agentVerify'];
 const MAX_REPO_SETTINGS = 200;
 
 // 初めて開いたプロジェクトの設定（初期値。取り込み方は PR を作成。GitHub でないリポジトリは開いたときに直接マージにする）
@@ -714,7 +720,7 @@ class Store {
     this.file = file;
     // 言語は main.js が setLanguage したあとに new Store する。ここでは setLanguage しない
     // 読めないときの初期 language は、その時点の表示言語（欠けたファイルは en、壊れたファイルは ja）
-    this.data = { settings: { ...DEFAULT_SETTINGS, language: I18n.getLanguage(), relaySteps: defaultRelaySteps(), relayFlow: cloneFlow(defaultRelayFlow()), agentsUnset: true }, cards: [], removedCost: {}, costLog: [], weeklyResetAt: 0, notifications: [], schedules: [], cycles: [], ciRuns: [], flakyDismissed: {} };
+    this.data = { settings: { ...DEFAULT_SETTINGS, language: I18n.getLanguage(), relaySteps: defaultRelaySteps(), relayFlow: cloneFlow(defaultRelayFlow()), agentsUnset: true }, cards: [], removedCost: {}, costLog: [], weeklyResetAt: 0, notifications: [], schedules: [], cycles: [], ciRuns: [], flakyDismissed: {}, hooks: [] };
     this.timer = null;
     this.load();
   }
@@ -733,6 +739,8 @@ class Store {
       this.data.cycles = cleanCycles(raw.cycles);
       this.data.ciRuns = Flaky.cleanRuns(raw.ciRuns);
       this.data.flakyDismissed = Flaky.cleanDismissed(raw.flakyDismissed);
+      // フック（src/hooks.js）。この PC の中だけの設定なので、settings（遠隔操作・スマホにも渡る）には入れない
+      this.data.hooks = require('./hooks').cleanHooks(raw.hooks);
       migrateSettings(this.data.settings, raw.settings || {}, this.data.cards);
       this.data.settings.cycleView = cleanCycleView(this.data.settings.cycleView);
       this.data.settings.sharedRepos = cleanSharedRepos(this.data.settings.sharedRepos);
