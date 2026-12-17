@@ -38,6 +38,8 @@ function taskDetail(c) {
     prompt: c.prompt || '',
     worktreePath: c.worktreePath || '',
     baseBranch: c.baseBranch || '',
+    // 画面の比較（変更の前と後）の結果。レビューの判断に使えるよう、ページごとの違いの割合を出す
+    visualCompare: c.visualCompare ? { state: c.visualCompare.state, error: c.visualCompare.error || '', pages: (c.visualCompare.pages || []).map((p) => ({ path: p.path, changed: !!p.changed, ratio: p.ratio || 0, error: p.error || '' })) } : null,
     error: c.error || '',
     permissions: (c.permissions || []).map((p) => ({ reqId: p.id, toolName: p.toolName, summary: p.summary || '', at: p.at || 0 })),
     questions: (c.questions || []).map((q) => ({ reqId: q.id, questions: (q.questions || []).map((x) => ({ question: x.question, header: x.header || '', multiSelect: !!x.multiSelect, options: (x.options || []).map((o) => ({ label: o.label, description: o.description || '' })) })), at: q.at || 0 })),

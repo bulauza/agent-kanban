@@ -58,6 +58,7 @@ Turns on the API that the `wtk` command and its MCP server use (on by default), 
 | PR rules | Rules for PR titles and descriptions. Take priority over the rules in the repository's docs |
 | Setup, teardown, and run scripts | Scripts run right after a worktree is created, just before it is removed, and from the button in the detail panel ([Usage](usage.md)) |
 | First port to search for tasks, Ports assigned to each task | The development server ports given to each task. By default, 10 at a time from 20000 |
+| Compare screens before and after the change | Off by default. When on, each time a task becomes ready for review, the app runs the run script for both the base branch (in a dedicated worktree inside the app's data folder) and the task's worktree on separate ports, captures the "Pages to capture" (one path per line), and shows Before, After and Differences (in red) side by side in the **Screens** tab of the detail panel. A summary is also written to the task's log. The run script must start the dev server on `PORT` (`WORKTREE_KANBAN_PORT`). With a login page, account and password, the app logs in before capturing, and the built-in browser logs in automatically on this project's dev servers. The password is encrypted with the OS secure storage key, kept only on this PC, and never written to the shared file |
 
 "After merging, push to origin", chosen in the merge dialog, is also remembered per project.
 

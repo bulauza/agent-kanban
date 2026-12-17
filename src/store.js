@@ -246,6 +246,10 @@ const DEFAULT_SETTINGS = {
   runScript: '', // タスク詳細の「実行」ボタンで動かすスクリプト（開発サーバーなど）
   portStart: 20000, // タスクごとに分ける開発サーバーのポートを探し始める番号（プロジェクトごと）
   portCount: 10, // 1つのタスクに割り当てるポートの数（フロントと API など、複数のサーバーを動かせるように）
+  visualCompare: false, // レビュー待ちになったら、ベースとタスクの同じページを撮って並べて比べる（src/visual-compare.js）
+  visualComparePages: '/', // 撮るページ（1行に1つのパス）
+  visualCompareLoginPath: '', // 先にログインするページ（空ならログインしない）
+  visualCompareUsername: '', // そのログインのアカウント（パスワードは secrets に暗号化して保存する）
   integration: 'pr', // レビュー後の取り込み方: merge（ローカルで直接マージ） / pr（push してプルリクエストを作る）
   issueProvider: 'github', // このプロジェクトで使う課題管理サービス（src/trackers に登録したプロバイダの ID）
   trackerConfigs: {}, // 連携するサービスの設定（アプリ全体。プロバイダの ID ごと）。トークンは入れない（src/secrets.js に保存する）
@@ -364,7 +368,7 @@ const MAX_NOTIFICATIONS = 200;
 
 // ---------- プロジェクト（リポジトリ）ごとの設定 ----------
 // リポジトリに関わる設定だけをプロジェクトごとに持つ。コマンドのパス・モデル・同時に動かす数・自動更新などはアプリ全体で1つ
-const REPO_SETTING_KEYS = ['baseBranch', 'integration', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'issueProvider', 'issueComments', 'codeHost', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'permissionMode', 'allowedTools', 'defaultSkill', 'specCheck', 'learnNotes', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'pushAfterMerge', 'relayFlow', 'relayFlows', 'relayFlowId', 'customAgents', 'competeCustomAgents', 'competes', 'defaultAgent', 'setupScript', 'teardownScript', 'runScript', 'portStart', 'portCount', 'budgetUsd', 'budgetMinutes'];
+const REPO_SETTING_KEYS = ['baseBranch', 'integration', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'issueProvider', 'issueComments', 'codeHost', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'permissionMode', 'allowedTools', 'defaultSkill', 'specCheck', 'learnNotes', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'pushAfterMerge', 'relayFlow', 'relayFlows', 'relayFlowId', 'customAgents', 'competeCustomAgents', 'competes', 'defaultAgent', 'setupScript', 'teardownScript', 'runScript', 'portStart', 'portCount', 'budgetUsd', 'budgetMinutes', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername'];
 const MAX_REPO_SETTINGS = 200;
 
 // 初めて開いたプロジェクトの設定（初期値。取り込み方は PR を作成。GitHub でないリポジトリは開いたときに直接マージにする）
@@ -393,6 +397,10 @@ function pickRepoSettings(src) {
   out.sprintBranch = out.sprintBranch === true;
   out.portCount = cleanPortCount(out.portCount);
   out.portStart = cleanPortStart(out.portStart, out.portCount);
+  out.visualCompare = out.visualCompare === true;
+  out.visualComparePages = cleanVisualText(out.visualComparePages, 2000) || '/';
+  out.visualCompareLoginPath = cleanVisualText(out.visualCompareLoginPath, 500);
+  out.visualCompareUsername = cleanVisualText(out.visualCompareUsername, 500);
   out.issueProvider = String(out.issueProvider || '') || DEFAULT_SETTINGS.issueProvider;
   // 既定の Pipeline のフローは relayFlow を正とする（前の版の設定・relayFlow を直接変えたときも、一覧の既定の分に入る）
   Object.assign(out, cleanRelayFlows(out.relayFlows, out.relayFlowId, src.relayFlow !== undefined ? src.relayFlow : undefined));
@@ -407,6 +415,11 @@ function pickRepoSettings(src) {
 }
 
 const MAX_PORT_COUNT = 100;
+
+// 画面の比較の文字の設定（ページの一覧・ログインのページ・アカウント）
+function cleanVisualText(v, max) {
+  return typeof v === 'string' ? v.replace(/\r\n?/g, '\n').trim().slice(0, max) : '';
+}
 
 // 1つのタスクに割り当てるポートの数（1〜100）
 function cleanPortCount(v) {
@@ -981,6 +994,7 @@ module.exports = {
   SHARED_SPEC,
   cleanPortCount,
   cleanPortStart,
+  cleanVisualText,
   MAX_PORT_COUNT,
   cleanSharedRepos,
   sharedInfoOf,
