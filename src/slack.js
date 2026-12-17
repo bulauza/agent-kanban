@@ -54,6 +54,7 @@ const NOTIFY_FIELDS = {
   conflict: 'notifyAwaiting',
   budget: 'notifyAwaiting', // 予算（金額）の上限で止めた
   budgetTime: 'notifyAwaiting', // 時間の目安を超えた
+  overlap: 'notifyAwaiting', // 走っているタスクどうしで、同じファイルを触り始めた
 };
 
 class SlackError extends Error {
