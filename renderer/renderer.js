@@ -651,6 +651,7 @@ function cardHtml(c) {
       ${isSpecPending(c) ? tr('<div class="card-msg card-spec">{v}内容が詰まっていないので、開発を開始できません。開いて質問に答えてください</div>', { v: (icon('note')) }) : ''}
       ${hasSubtaskProposal(c) ? tr('<div class="card-msg card-spec">{v}サブタスクに分けて進めることを提案しています。開いて、サブタスクでやるかを選んでください</div>', { v: (icon('branch')) }) : ''}
       ${baseSyncCardHtml(c)}
+      ${cardRiskHtml(c)}
       ${subtasksRunning(c) ? `<div class="card-msg card-sub${subNeedsYou(c) ? ' card-act' : ''}">${icon('branch')}<span>${esc(subPhaseText(c))}</span></div>` : ''}
       ${c.budgetHold ? `<div class="card-msg card-act">${icon('pause')}<span>${esc(tr('予算の上限で止めました。開いて、続けるかを選んでください'))}</span></div>` : ''}
       ${isInterrupted(c) ? tr('<div class="int-quick"><button class="btn small primary" data-resume="{id}" title="中断したところから続けます">{v}再開</button></div>', { id: (c.id), v: (icon('play')) }) : ''}
@@ -662,6 +663,14 @@ function cardHtml(c) {
         ${c.costUsd ? `<span class="card-cost">$${c.costUsd.toFixed(2)}</span>` : ''}
       </div>
     </div>`;
+}
+
+// 差分の「危ないところ」（renderer/diff-risk.js。c.risk はアプリ本体がレビュー待ちの差分から作る）
+function cardRiskHtml(c) {
+  const r = c.risk;
+  if (!r || !r.reasons || !r.reasons.length || !(c.status === 'review' || c.status === 'failed')) return '';
+  const tip = [tr('注意して見るところ（差分のタブで印を付けています）'), ...DiffRisk.detailLines(r)].join('\n');
+  return `<div class="card-skill-row"><span class="risk-chip lvl-${esc(r.level)}" title="${esc(tip)}">${icon('alert')}${esc(DiffRisk.summary(r))}</span></div>`;
 }
 
 // 進捗の見える化（renderer/agent-sprite.js）: エージェントのロボットと TODO の進み具合を Canvas で動かす
@@ -3326,7 +3335,7 @@ const DIFF_BIG = 600; // これより行数が多いファイルは最初は折�
 // 折りたたみ・表示状態（更新しても保つ）
 // split: 左右に並べて表示する（次に開いたときも同じ表示にする）。full: 画面に大きくモーダルで出す
 const DIFF_SPLIT_KEY = 'agent-kanban.diffSplit';
-const diffUi = { cardId: null, collapsedDirs: new Set(), collapsedFiles: new Set(), openedBig: new Set(), tree: true, active: null, split: localStorage.getItem(DIFF_SPLIT_KEY) === '1', full: false, files: [], comments: new Map(), form: null, nextComment: 1, sending: false };
+const diffUi = { cardId: null, collapsedDirs: new Set(), collapsedFiles: new Set(), openedBig: new Set(), tree: true, active: null, split: localStorage.getItem(DIFF_SPLIT_KEY) === '1', full: false, files: [], risk: null, comments: new Map(), form: null, nextComment: 1, sending: false };
 
 function diffTreeHtml(node, depth) {
   const pad = (d) => `style="padding-left:${8 + d * 14}px"`;
@@ -3339,7 +3348,7 @@ function diffTreeHtml(node, depth) {
   for (const f of node.files) {
     const [, cls] = DIFF_STATUS[f.file.status] || ['', 'fm'];
     const nums = f.file.binary ? '' : `<span class="dv-n"><span class="add">+${f.file.add}</span> <span class="del">-${f.file.del}</span></span>`;
-    html += `<li><div class="dv-row dv-file ${diffUi.active === f.file.path ? 'active' : ''}" data-file="${f.index}" ${pad(depth)} title="${esc(f.file.path)}"><span class="dv-dot ${cls}"></span><span class="dv-name">${esc(f.name)}</span>${nums}</div></li>`;
+    html += `<li><div class="dv-row dv-file ${diffUi.active === f.file.path ? 'active' : ''}" data-file="${f.index}" ${pad(depth)} title="${esc(f.file.path)}"><span class="dv-dot ${cls}"></span><span class="dv-name">${esc(f.name)}</span>${diffRiskMark(f.file.path)}${nums}</div></li>`;
   }
   return html;
 }
@@ -3504,6 +3513,32 @@ function diffLinesHtml(file) {
   return `<table class="dv-tbl"><tbody>${rows.join('')}</tbody></table>`;
 }
 
+// 差分のファイルに付ける「危ないところ」の印（diffUi.risk は今の差分から作る）
+function diffRiskMark(path, withText) {
+  const rs = DiffRisk.reasonsForFile(diffUi.risk, path);
+  if (!rs.length) return '';
+  const level = rs[0].level;
+  const names = rs.map((r) => DiffRisk.labelOf(r.kind)).join(tr('・'));
+  const tip = tr('注意: {names}', { names });
+  return withText
+    ? `<span class="risk-chip lvl-${level}" title="${esc(tip)}">${icon('alert')}${esc(names)}</span>`
+    : `<span class="dv-risk-dot lvl-${level}" title="${esc(tip)}"></span>`;
+}
+
+// 差分の上に出す「どこから読むか」: 度合いの高い順に、理由と当てはまったファイル
+function diffRiskHtml(files) {
+  const r = diffUi.risk;
+  if (!r || !r.reasons.length) return '';
+  const indexOf = new Map(files.map((f, i) => [f.path, i]));
+  const rows = r.reasons.map((x) => {
+    const links = x.files.map((p) => `<button class="dv-risk-file" data-risk-file="${indexOf.get(p)}" title="${esc(p)}">${esc(p.split('/').pop())}</button>`).join('');
+    const more = x.count > x.files.length ? `<span class="muted">${esc(tr('ほか {n} ファイル', { n: x.count - x.files.length }))}</span>` : '';
+    const lines = x.kind === 'large' ? `<span class="muted">${esc(tr('{n} 行', { n: r.lines }))}</span>` : '';
+    return `<li><span class="risk-chip lvl-${x.level}">${esc(DiffRisk.levelLabel(x.level))}</span><b>${esc(DiffRisk.labelOf(x.kind))}</b>${links}${more}${lines}</li>`;
+  });
+  return `<div class="dv-risk lvl-${r.level}"><div class="dv-risk-head">${icon('alert')}<b>${esc(DiffRisk.summary(r))}</b><span class="muted">${esc(tr('注意して見るところです。ファイル名を押すと、その差分へ移ります'))}</span></div><ul>${rows.join('')}</ul></div>`;
+}
+
 function diffFileHtml(file, index) {
   const [label, cls] = DIFF_STATUS[file.status] || [file.status, 'fm'];
   const lines = file.hunks.reduce((n, h) => n + h.lines.length, 0);
@@ -3515,12 +3550,13 @@ function diffFileHtml(file, index) {
     ? tr('<div class="dv-note">差分が大きいので折りたたんでいます（{lines} 行）<button class="btn small ghost" data-open-big="{index}">表示する</button></div>', { lines, index })
     : diffLinesHtml(file);
   return `<section class="dv-fileblock ${collapsed ? 'collapsed' : ''}" id="dvf-${index}" data-path="${esc(file.path)}">
-    <header class="dv-fhead" data-toggle="${index}"><span class="dv-caret">▾</span><span class="wt-fs ${cls}">${label}</span><span class="dv-fpath" title="${esc(file.path)}">${name}</span><span class="dv-fnums">${nums}</span>${changeBar(file.add, file.del, Math.max(file.add + file.del, 1))}</header>
+    <header class="dv-fhead" data-toggle="${index}"><span class="dv-caret">▾</span><span class="wt-fs ${cls}">${label}</span><span class="dv-fpath" title="${esc(file.path)}">${name}</span>${diffRiskMark(file.path, true)}<span class="dv-fnums">${nums}</span>${changeBar(file.add, file.del, Math.max(file.add + file.del, 1))}</header>
     <div class="dv-fbody">${body}</div></section>`;
 }
 
 function diffHtml(text, files) {
   if (!text.trim() || !files.length) return tr('<div class="muted pad">まだ変更はありません</div>');
+  diffUi.risk = DiffRisk.analyze(files);
   const tree = DiffParse.buildTree(files);
   const order = DiffParse.treeOrder(tree);
   const add = files.reduce((n, f) => n + f.add, 0);
@@ -3584,6 +3620,17 @@ function bindDiff(body, c, files, rerender) {
       filesEl.scrollTop = Math.max(0, sec.offsetTop - 10);
     };
   });
+  body.querySelectorAll('[data-risk-file]').forEach((el) => {
+    el.onclick = () => {
+      const i = el.dataset.riskFile;
+      const f = files[i];
+      const sec = $(`dvf-${i}`);
+      if (!f || !sec) return;
+      if (diffUi.collapsedFiles.delete(f.path)) sec.classList.remove('collapsed');
+      setActive(f.path);
+      filesEl.scrollTop = Math.max(0, sec.offsetTop - 10);
+    };
+  });
   body.querySelectorAll('.dv-fhead').forEach((el) => {
     el.onclick = () => {
       const f = files[el.dataset.toggle];
@@ -3640,7 +3687,7 @@ async function renderDiff(c) {
     const r = $('refreshDiff');
     if (r) r.onclick = () => renderDiff(card(c.id) || c);
     const stat = body.querySelector('.diff-stat');
-    if (stat) stat.insertAdjacentHTML('afterend', '<div class="dv-cbar hidden" id="diffCommentBar"></div>');
+    if (stat) stat.insertAdjacentHTML('afterend', '<div class="dv-cbar hidden" id="diffCommentBar"></div>' + diffRiskHtml(files));
     bindDiff(body, c, files, draw);
     drawDiffCommentBar(card(c.id) || c);
     if ($('diffFiles')) $('diffFiles').scrollTop = keep;

@@ -39,6 +39,8 @@ const BoardColumns = require('../renderer/board-columns');
 const AgentSprite = require('../renderer/agent-sprite');
 const ProgressEta = require('../renderer/progress-eta');
 const Budget = require('../renderer/budget');
+const DiffParse = require('../renderer/diff-parse');
+const DiffRisk = require('../renderer/diff-risk');
 const APP_VERSION = require('../package.json').version;
 const RPC_PROBE_TIMEOUT_MS = 20000; // 承認のやりとりができるかを確かめるときに、CLI の返事を待つ長さ
 const RPC_RECHECK_MS = 10 * 60 * 1000; // 使えなかった CLI を、もう一度確かめるまでの長さ
@@ -1061,6 +1063,7 @@ class AgentManager extends EventEmitter {
     this.shuttingDown = true;
     this.unwatchPullRequests();
     this.unwatchBaseSync();
+    for (const t of (this.riskTimers || new Map()).values()) clearTimeout(t);
     clearInterval(this.budgetTimer);
     const runs = [...(this.runs || new Map()).values()];
     // スクリプトは別のプロセスグループで動くので、止めないとアプリの終了後も残る
@@ -1128,6 +1131,8 @@ class AgentManager extends EventEmitter {
     if (card) {
       this.queueIssueSync(card);
       this.queueIssueComments(card);
+      // レビュー待ちになったら危ないところを見つける・レビュー待ちでなくなったら消す
+      if (this.riskTarget(card) ? !card.risk : !!card.risk) this.queueRisk(card);
     }
   }
 
@@ -6328,6 +6333,11 @@ class AgentManager extends EventEmitter {
         } catch {
           /* git が動かないなど。次の回にまた確かめる */
         }
+        try {
+          await this.refreshRisk(c);
+        } catch {
+          /* 同上 */
+        }
       }
     })();
     this.checkingBaseSync = run;
@@ -6364,6 +6374,48 @@ class AgentManager extends EventEmitter {
     if (!this.store.card(c.id)) return;
     if (JSON.stringify(prev ? { ...prev, at: 0 } : null) === JSON.stringify(next ? { ...next, at: 0 } : null)) return;
     c.baseSync = next;
+    this.changed(c);
+  }
+
+  // ---------- 差分の「危ないところ」 ----------
+
+  // 危ないところを見つけるタスク（レビュー待ちで worktree があるもの）
+  riskTarget(c) {
+    return !!c && !isChat(c) && !isNoGit(c) && !c.readOnly && ['review', 'failed'].includes(c.status) && !!c.worktreePath && !!c.baseCommit;
+  }
+
+  // changed() から呼ぶ。続けて変わっても1回にまとめる
+  queueRisk(c) {
+    this.riskTimers = this.riskTimers || new Map();
+    if (this.shuttingDown || this.riskTimers.has(c.id)) return;
+    const t = setTimeout(() => {
+      this.riskTimers.delete(c.id);
+      const cur = this.store.card(c.id);
+      if (cur && !this.shuttingDown) this.refreshRisk(cur).catch(() => {});
+    }, 300);
+    t.unref?.();
+    this.riskTimers.set(c.id, t);
+  }
+
+  /**
+   * レビュー待ちの差分から、注意して見るべきところ（認証・お金・データの削除・マイグレーション・設定ファイル・公開 API など）を c.risk に入れる
+   * （差分が前と同じなら、前の結果を使う）。c.risk: { level, reasons, files, lines, key, at }（renderer/diff-risk.js）
+   */
+  async refreshRisk(c) {
+    if (!this.store.card(c.id)) return;
+    if (!this.riskTarget(c) || !fs.existsSync(c.worktreePath)) {
+      if (c.risk) {
+        c.risk = null;
+        this.changed(c);
+      }
+      return;
+    }
+    const text = await git.diff(c.worktreePath, c.baseCommit);
+    const key = crypto.createHash('sha1').update(text).digest('hex');
+    if (c.risk && c.risk.key === key) return;
+    const r = DiffRisk.analyze(DiffParse.parseDiff(text));
+    if (!this.store.card(c.id) || !this.riskTarget(c)) return;
+    c.risk = { ...r, key, at: Date.now() };
     this.changed(c);
   }
 

@@ -1473,3 +1473,17 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 /* 「学んだこと」の提案 */
 .d-learn .ln-item { margin: 6px 0 8px; }
 .d-learn .ln-text { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: inherit; }
+
+/* 差分の「危ないところ」（renderer/diff-risk.js） */
+.risk-chip { --rk: var(--muted, #888); display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--rk); background: color-mix(in srgb, var(--rk) 16%, transparent); border: 1px solid color-mix(in srgb, var(--rk) 40%, transparent); flex-shrink: 0; }
+.risk-chip svg { width: 11px; height: 11px; flex-shrink: 0; }
+.risk-chip.lvl-high, .dv-risk.lvl-high, .dv-risk-dot.lvl-high { --rk: var(--err); }
+.risk-chip.lvl-medium, .dv-risk.lvl-medium, .dv-risk-dot.lvl-medium { --rk: var(--warn); }
+.dv-risk-dot { --rk: var(--muted, #888); width: 7px; height: 7px; border-radius: 50%; background: var(--rk); flex-shrink: 0; }
+.dv-risk { --rk: var(--muted, #888); flex-shrink: 0; max-height: 30%; overflow: auto; padding: 6px 12px; border-bottom: 1px solid var(--line); border-left: 3px solid var(--rk); background: color-mix(in srgb, var(--rk) 7%, transparent); font-size: 12px; }
+.dv-risk-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dv-risk-head svg { width: 13px; height: 13px; color: var(--rk); }
+.dv-risk ul { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+.dv-risk li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dv-risk-file { font-family: var(--mono); font-size: 11px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--line); background: var(--panel-2); color: inherit; cursor: pointer; }
+.dv-risk-file:hover { border-color: var(--accent); }
