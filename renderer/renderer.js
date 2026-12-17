@@ -6052,7 +6052,8 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らないので、変えていなければエラーにしない）
         ...(String($('sPortStart').value) !== String(s.portStart || 20000) ? { portStart: $('sPortStart').value } : {}),
         ...(String($('sPortCount').value) !== String(s.portCount || 10) ? { portCount: $('sPortCount').value } : {}),
-        executionBackend: $('sExecutionBackend').checked ? 'devcontainer' : 'host',
+        ...($('sExecutionBackend').checked !== (s.executionBackend === 'devcontainer')
+          ? { executionBackend: $('sExecutionBackend').checked ? 'devcontainer' : 'host' } : {}),
         permissionMode: $('sMode').value,
         allowedTools: $('sAllowed').value,
         maxParallel: $('sMax').value,

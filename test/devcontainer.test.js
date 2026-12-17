@@ -329,3 +329,40 @@ test('container exec and resume preserve approval policy', () => {
   }
   for (const mode of ['plan', 'bypassPermissions']) assert.throws(() => buildArgs('codex', { mode, devcontainer: true }), /Dev Container/);
 });
+
+test('only bind the workspace root and allow ordinary volumes', () => {
+  const workspace = '/work/task';
+  audit({
+    workspaceMount: 'source=${localWorkspaceFolder},target=/workspace,type=bind',
+    mounts: [
+      { type: 'bind', source: workspace, target: '/project' },
+      'type=volume,src=deps-cache,target=/deps,readonly',
+      { type: 'volume', target: '/cache' },
+      'type=tmpfs,target=/tmp',
+    ],
+  }, workspace);
+  audit({ workspaceMount: 'type=bind,src=/work/task,dst=/repo' }, workspace);
+  for (const mount of [
+    'type=bind,source=/etc,target=/data,readonly',
+    { type: 'bind', source: '/work/task/../other', target: '/data' },
+    'type=bind,src=${localWorkspaceFolder}/.ssh,target=/data',
+    'source=/etc,target=/data',
+    'type=bind,source=/work/task,src=/etc,target=/data',
+    'type=bind,source=/etc,type=volume,target=/data',
+    'type=volume,source=cache,volume-opt=device=/etc,target=/data',
+  ]) {
+    assert.throws(() => audit({ mounts: [mount] }, workspace), /mounts/);
+    assert.throws(() => audit({ workspaceMount: mount }, workspace), /workspaceMount/);
+  }
+  assert.throws(() => audit({ mounts: ['type=volume,target=/docker.sock'] }), /docker\.sock/);
+});
+
+test('reject host access options in runArgs with separate and attached values', () => {
+  for (const flag of ['-v', '--volume', '--mount', '--env-file', '--device-cgroup-rule', '--gpus', '--runtime']) {
+    for (const runArgs of [[flag, 'value'], [flag + '=value']]) {
+      assert.throws(() => audit({ runArgs }), new RegExp(flag));
+    }
+  }
+  for (const arg of ['-v/etc:/data', '-itv/etc:/data']) assert.throws(() => audit({ runArgs: [arg] }), /-v/);
+  audit({ runArgs: ['-it', '--env', 'NAME=value', '--network=bridge'] });
+});

@@ -16,7 +16,28 @@ function unsupported(feature) {
 }
 
 // A small guard against common mistakes, not a sandbox or a full Docker parser.
-function audit(config) {
+function auditMount(mount, key, workspace) {
+  const invalid = () => unsupported(key + ' (bind mount)');
+  if (!mount || (typeof mount !== 'string' && (typeof mount !== 'object' || Array.isArray(mount)))) throw invalid();
+  // Only accept unambiguous fields. Docker also accepts src as an alias for source.
+  const fields = Object.create(null);
+  const entries = typeof mount === 'string'
+    ? mount.split(',').map(part => part.split(/=(.*)/s, 2))
+    : Object.entries(mount);
+  for (const [name, value] of entries) {
+    let field = name.trim().toLowerCase();
+    if (field === 'src') field = 'source';
+    if (field in fields || field === 'volume-opt' || /[=",\r\n]/.test(name) || /[",\r\n]/.test(value)) throw invalid();
+    fields[field] = value;
+  }
+  const { type, source } = fields;
+  if (type === 'bind' && (source === '${localWorkspaceFolder}' || (workspace && source === workspace))) return;
+  if (type === 'volume' && (!('source' in fields) || (typeof source === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(source)))) return;
+  if (type === 'tmpfs' && !('source' in fields)) return;
+  throw invalid();
+}
+
+function audit(config, workspace) {
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw unsupported('devcontainer.json');
   if ('dockerComposeFile' in config || 'service' in config) throw unsupported('Docker Compose');
   if ('initializeCommand' in config) throw unsupported('initializeCommand');
@@ -24,12 +45,16 @@ function audit(config) {
     if (config[key] != null && (!Array.isArray(config[key]) || config[key].length)) throw unsupported(key);
   }
   const args = (config.runArgs || []).join(' ');
-  const option = args.match(/(?:^|\s)(--(?:security-opt|cap-add|device))(?=[=\s]|$)/i);
+  if (/docker\.sock/i.test(JSON.stringify([config.mounts, config.workspaceMount, args]))) throw unsupported('docker.sock');
+  const option = args.match(/(?:^|\s)(--(?:security-opt|cap-add|device|volume|mount|env-file|device-cgroup-rule|gpus|runtime))(?=[=\s]|$)/i);
   if (option) throw unsupported(option[1]);
+  if ((config.runArgs || []).some(arg => /^-[ditPq]*v/.test(arg))) throw unsupported('-v');
   const namespace = args.match(/(?:^|\s)(--(?:pid|ipc|uts|userns))[=\s]+host\b/i);
   if (namespace) throw unsupported(namespace[1] + '=host');
   if (config.privileged || /(?:^|\s)--privileged\b/i.test(args)) throw unsupported('privileged');
-  if (/docker\.sock/i.test(JSON.stringify([config.mounts, config.workspaceMount, args]))) throw unsupported('docker.sock');
+  if (config.mounts != null && !Array.isArray(config.mounts)) throw unsupported('mounts');
+  for (const mount of config.mounts || []) auditMount(mount, 'mounts', workspace);
+  if (config.workspaceMount != null) auditMount(config.workspaceMount, 'workspaceMount', workspace);
   if (/--net(?:work)?[=\s]+host\b/i.test(args)) throw unsupported('--network=host');
 }
 
@@ -83,8 +108,8 @@ class Execution {
     if (this.w) this.shellPath = await wsl.shellPath(this.w.distro);
     const workspace = ['--workspace-folder', this.cwd, '--id-label', this.label];
     const info = JSON.parse(await this.run(this.cli, ['read-configuration', '--include-merged-configuration', ...workspace]));
-    audit(info.configuration);
-    audit(info.mergedConfiguration);
+    audit(info.configuration, this.cwd);
+    audit(info.mergedConfiguration, this.cwd);
 
     // Absolute worktree pointers break inside the container. Mount the common
     // directory read-only and point Git at this worktree's administrative dir.

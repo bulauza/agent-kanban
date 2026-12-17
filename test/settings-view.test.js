@@ -369,3 +369,17 @@ test('ダイアログがなければ設定画面の gh の欄に描く。どち�
   const b = ghHarness({ modal: false, settings: false });
   assert.doesNotThrow(() => b.ctx.renderGh({ installed: false }));
 });
+
+test('実行環境は旧ホストでの未設定をホスト扱いにし、変更時だけ送る', () => {
+  const save = fnSource('renderSettingsView');
+  const fields = save.slice(save.indexOf("...(String($('sPortCount')"), save.indexOf("permissionMode: $('sMode')"));
+  for (const executionBackend of [undefined, 'host', 'devcontainer']) {
+    for (const checked of [false, true]) {
+      const patch = vm.runInNewContext('({' + fields + '})', {
+        s: { executionBackend }, $: () => ({ checked, value: '10' }),
+      });
+      const next = checked ? 'devcontainer' : 'host';
+      assert.deepStrictEqual({ ...patch }, next === (executionBackend || 'host') ? {} : { executionBackend: next });
+    }
+  }
+});
