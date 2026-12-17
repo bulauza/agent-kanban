@@ -834,7 +834,7 @@ test('ボード: サブタスクのカードも出し、親と同じ色の帯と
 
   // ボードはサブタスクのカードを外さない
   const src = read('renderer.js');
-  assert.match(src, /const boardCards = cards\.filter\(\(c\) => !isChat\(c\)\);/);
+  assert.match(src, /const boardCards = cards\.filter\(\(c\) => !isChat\(c\) && !c\.later\);/); // あとでに置いたタスクだけ外す
 });
 
 test('使い方: 並列の枝のカードに「サブタスク」のラベルが付くと書いてある', () => {

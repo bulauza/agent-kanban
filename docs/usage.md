@@ -202,6 +202,16 @@ Choose "Issue watch" under "Type" in a schedule, and at each repeat it checks th
 
 > The Issue body and comments become instructions to the agent as they are. Anyone can write them in a public repository, so narrow the target by label or author when you choose "Start automatically". Only people with write access can add labels. Also, even when the project's permission mode is "Allow everything automatically", tasks created from Issues run with file edits automatic and commands needing approval (`acceptEdits`). A malicious Issue can never run commands without approval.
 
+## Set a task aside for later (pause it and bring it back at a set time)
+
+Tasks you won't work on right away, or ideas you don't want to run yet, can be taken off the board and kept aside. This is separate from "Stop" (which stops a running agent): the task keeps its state (Todo, Review, or Error) and is just hidden from the columns.
+
+- **Setting aside**: press "Later" in a task's details and choose when to bring it back (in 1 hour, tonight 8:00 PM, tomorrow 9:00 AM, next Monday 9:00 AM, a date and time you pick, or no time). In "New task", "Save for later" creates the task without starting it, sets it aside, and then lets you choose the time (closing that dialog keeps it aside with no time).
+- **The Later list**: the "Later" button at the top shows how many tasks are set aside. It lists them with the soonest first, and you can "Change time" or "Bring back now"; click a title to open its details.
+- **Coming back**: at the chosen time the task goes back to its column and you get a bell and desktop notification. If the app was closed at that time, it comes back the next time the app starts. Tasks with no time stay aside until you bring them back. Starting a task that is set aside, or sending it a follow-up, also puts it back on the board.
+- **Which tasks**: Todo, Review and Error tasks. Running or queued tasks (stop them first), completed tasks, conversations, subtasks, tasks running subtasks or Pipeline parallel branches, and tasks in the merge queue can't be set aside.
+- Unlike the Task scheduler (which creates and runs a new task at a set time), this is for putting an existing task aside and being reminded of it later. It is not started automatically when it comes back.
+
 ## Split work into subtasks
 A large task can be split into several subtasks that separate agents work on in parallel or in order.
 

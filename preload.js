@@ -81,6 +81,8 @@ contextBridge.exposeInMainWorld('api', {
   setBudget: (id, budget) => call('card:setBudget', { id, ...(budget || {}) }),
   continueBudget: (id, budget) => call('card:continueBudget', { id, ...(budget || {}) }),
   dismissBudget: (id) => call('card:dismissBudget', id),
+  setLater: (id, at) => call('card:setLater', { id, at: at == null ? null : at }),
+  returnLater: (id) => call('card:returnLater', id),
   markSeen: (id) => call('card:markSeen', id),
   stop: (id) => call('card:stop', id),
   send: (id, message, skill, attachments, opts) => call('card:send', { id, message, skill, attachments, ...(opts || {}) }),

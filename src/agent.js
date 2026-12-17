@@ -40,6 +40,7 @@ const BoardColumns = require('../renderer/board-columns');
 const AgentSprite = require('../renderer/agent-sprite');
 const ProgressEta = require('../renderer/progress-eta');
 const Budget = require('../renderer/budget');
+const Later = require('../renderer/later');
 const APP_VERSION = require('../package.json').version;
 const RPC_PROBE_TIMEOUT_MS = 20000; // 承認のやりとりができるかを確かめるときに、CLI の返事を待つ長さ
 const RPC_RECHECK_MS = 10 * 60 * 1000; // 使えなかった CLI を、もう一度確かめるまでの長さ
@@ -956,11 +957,17 @@ class AgentManager extends EventEmitter {
     }
     this.recoverInterrupted();
     // タスクの時間の目安（動いた時間の合計）を超えたら知らせる
-    this.budgetTimer = setInterval(() => this.checkBudgetTimes(), BUDGET_CHECK_MS);
+    // あとでに置いたタスクも、同じ間隔で時刻を確かめて列に戻す
+    this.budgetTimer = setInterval(() => {
+      this.checkBudgetTimes();
+      this.wakeLater();
+    }, BUDGET_CHECK_MS);
     if (this.budgetTimer.unref) this.budgetTimer.unref();
     // 前回の終了で止まっていたサブタスクの続き（終わっていたサブタスクのマージなど）
     setImmediate(() => {
       for (const c of this.store.cards) if (c.subtasks && c.subtasks.phase === 'run') this.advanceSubtasks(c.id);
+      // アプリを閉じているあいだに時刻が来ていた「あとで」を戻す
+      this.wakeLater();
       // 前回の終了で止まっていたマージキューの続き
       if (!(opts && opts.noMergeQueueResume)) this.resumeMergeQueues().catch(() => {});
     });
@@ -3328,6 +3335,11 @@ class AgentManager extends EventEmitter {
     if (opts && opts.delegateFollow) c.delegateFollow = true;
     else delete c.delegateFollow;
     c.pendingAttachments = atts && atts.length ? atts : null;
+    if (c.later) {
+      // あとでに置いていたタスクを動かした: 列に戻す
+      c.later = null;
+      this.log(c, 'system', tr('開始したので、あとでから戻しました'));
+    }
     c.interrupted = null;
     c.awaitingReply = false;
     c.lastText = '';
@@ -3498,6 +3510,49 @@ class AgentManager extends EventEmitter {
       this.enqueue(c, BUDGET_CONTINUE_PROMPT, null, { progressFollow: true });
     } else this.changed(c);
     return this.publicBudget(c);
+  }
+
+  // ---------- あとで（列から外して置いておき、決めた時刻に戻す） ----------
+
+  /**
+   * タスクをあとでに置く。もう置いているときは、戻す時刻だけ変える
+   * @param {number|null} at 戻す時刻（ミリ秒）。null なら、手で戻すまで置いておく
+   */
+  setLater(id, at, now = Date.now()) {
+    const c = this.must(id);
+    this.assertNotRewinding(c);
+    const err = Later.parkError(c);
+    if (err) throw new Error(err);
+    const t = Later.cleanAt(at, now);
+    if (t.error) throw new Error(t.error);
+    const was = c.later;
+    c.later = { at: t.at, since: (was && was.since) || now };
+    const when = t.at ? new Date(t.at).toLocaleString(I18n.locale(), { dateStyle: 'medium', timeStyle: 'short' }) : '';
+    this.log(c, 'system', was
+      ? (when ? tr('あとでから戻す日時を {when} にしました', { when }) : tr('あとでから戻す日時を決めずに置いておきます'))
+      : (when ? tr('あとでに置きました（{when} に列へ戻します）', { when }) : tr('あとでに置きました（戻す日時は決めていません）')));
+    this.changed(c);
+    return c.later;
+  }
+
+  // あとでから、今すぐ列に戻す
+  returnLater(id) {
+    const c = this.must(id);
+    if (!c.later) return;
+    c.later = null;
+    this.log(c, 'system', tr('あとでから戻しました'));
+    this.changed(c);
+  }
+
+  // 戻す時刻が来たタスクを列に戻して知らせる
+  wakeLater(now = Date.now()) {
+    for (const c of Later.due(this.store.cards, now)) {
+      c.later = null;
+      const body = tr('決めた時刻になったので、ボードの列に戻しました。');
+      this.log(c, 'system', body);
+      this.notify(c, 'later', tr('あとでにしていたタスクを戻しました: {title}', { title: c.title }), body);
+      this.changed(c);
+    }
   }
 
   // 止めた表示だけ消す（続けない）。上限に届いたままなら、次に動かそうとしたときにまた止める

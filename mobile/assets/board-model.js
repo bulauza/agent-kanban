@@ -119,9 +119,9 @@
     }
     // 対応が必要なものを上に、あとは新しい順
     const byAttention = (a, b) => (needsYou(b) ? 1 : 0) - (needsYou(a) ? 1 : 0) || (b.createdAt || 0) - (a.createdAt || 0);
-    // 列ごとのカード（会話は出さない。サブタスクのカードも出し、同じ列に親がいれば親のすぐ下に並べる）
+    // 列ごとのカード（会話と、あとでに置いたタスクは出さない。サブタスクのカードも出し、同じ列に親がいれば親のすぐ下に並べる）
     function columnCards(key) {
-      const sorted = list.filter((c) => c && !isChat(c) && columnOf(c) === key).sort(byAttention);
+      const sorted = list.filter((c) => c && !isChat(c) && !c.later && columnOf(c) === key).sort(byAttention);
       const ids = new Set(sorted.map((c) => c.id));
       const kids = new Map();
       const rest = [];
