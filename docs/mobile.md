@@ -81,6 +81,10 @@ The code works **once, for 10 minutes**. To connect a second phone, click "Conne
 - Anyone with the URL can open the pairing page, but seeing or operating the board needs the code shown on the PC or a token. With a named tunnel, you can also put a login in front of it with Cloudflare Access
 - Click **Stop** when you are not using it, and nothing can reach it from outside
 
+## While you were away
+
+The clock button above the board shows, on one screen, what happened since you last looked on the phone (done, waiting for you, stuck on CI…), in the order it needs your attention. When you open the page or come back to it after 10 minutes or more and something new happened, this screen is shown first. Tap an item to open that task; "Mark as seen" makes the next summary count from now. See [See what happened while you were away](usage.md#see-what-happened-while-you-were-away).
+
 ## Terminal
 
 If you turn on "Allow the terminal from phones" in "Use from your phone" in the desktop app, the phone can open a shell on the PC. A terminal button appears at the top of the board, and a "Terminal" button appears in a task's details once its worktree exists. Keys that are hard to type on a phone keyboard (Esc, Tab, Ctrl, arrows, ^C) are in a row at the bottom.

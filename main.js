@@ -265,6 +265,15 @@ function boardState() {
   return { settings: store.settings, repoTabs, issueProviders: trackersRegistry.issueProviderMeta(), trackerStatus: trackers.statusMap(), cards: agents.publicCards(store.settings.repoPath), totalCostUsd: store.totalCost(store.settings.repoPath), notifications: agents.listNotifications(store.settings.repoPath), schedules: store.schedulesOf(store.settings.repoPath), cycles: store.cyclesOf(store.settings.repoPath), boardColumns: boardColumnsState(store.settings.repoPath) };
 }
 
+// 留守のあいだのまとめ。タブで開いているリポジトリのカードを、優先順にまとめる
+function awaySummary(arg) {
+  const { cleanRepoTabs } = require('./src/store');
+  const AwayModel = require('./renderer/away-model');
+  const repos = cleanRepoTabs(store.settings.repoTabs, store.settings.repoPath);
+  const since = arg && typeof arg === 'object' ? Number(arg.since) || 0 : 0;
+  return { ...AwayModel.summarize(store.cards, { since, repos }), repos };
+}
+
 // 画面に渡すボードの列の設定（ファイルがあるか・読めなかった理由も）
 function boardColumnsState(dir) {
   const r = boardColumns.get(dir);
@@ -498,7 +507,7 @@ async function startRemoteHost() {
 // スマホが見るのは、いつもこのマシンのボード（このマシンが別のホストにつないでいても、そのホストのボードは混ぜない）
 const MOBILE_TOKEN_SECRET = 'mobile:namedTunnelToken';
 // 見るだけの操作。これ以外の操作は、どのスマホから行ったかを記録に残す
-const MOBILE_READ_CHANNELS = new Set(['board:get', 'card:logs', 'card:diff', 'card:markSeen', 'notifications:read', 'skills:list', 'sessions:list']);
+const MOBILE_READ_CHANNELS = new Set(['board:get', 'away:summary', 'card:logs', 'card:diff', 'card:markSeen', 'notifications:read', 'skills:list', 'sessions:list']);
 
 function mobileCloudflared() {
   const found = findCloudflared(store.settings.cloudflaredPath || '');
@@ -1021,6 +1030,8 @@ app.whenReady().then(async () => {
   });
 
   handle('board:get', () => viewBoard());
+  // 留守のあいだのまとめ（開いているリポジトリのタブすべて）。{ since: 前に見た時刻 }
+  handle('away:summary', (arg) => awaySummary(arg));
   handle('app:info', () => ({ version: app.getVersion(), packaged: app.isPackaged }));
   // 言語はこのマシンの設定。sendSync で読み、選んだらすぐ保存する（画面の読み直しはレンダラが行う）
   ipcMain.on('app:language', (e) => {

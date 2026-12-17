@@ -370,6 +370,17 @@ A task created from an Issue automatically changes the **Status in GitHub Projec
 - gh needs the **project scope**. Press "Add the Projects scope" under the same "Issue sync" to add it in the browser (or run `gh auth refresh -h github.com -s project` in a terminal)
 - You can also turn this off with "Update Issue status automatically" in Settings
 
+## See what happened while you were away
+
+Open "While you were away" from the menu at the top left to see, on one screen, what happened since you last looked at the app, in the order it needs your attention. It covers every repository open in the tabs.
+
+- At the top is a one-line summary such as "Since you last looked: 3 done, 2 waiting for you, 1 stuck on CI", with a count for each group
+- The order is **Waiting for you** (questions, permission requests, spec questions, subtask proposals → reviews) → **Stuck on CI** → **Stopped with errors** (errors, conflicts, interruptions) → **Done** → **Running**. Items that happened since you last looked are marked "New"
+- Click an item to open that task (if it belongs to another repository, the tab switches first)
+- "Mark as seen" makes the next summary count from now
+
+When you come back after 10 minutes or more away from the app (including when it starts), a banner with the same one-line summary and "View summary" appears above the board if anything new happened. The last-seen time is remembered separately on the computer and on the phone.
+
 ## Notifications (🔔 at the top right)
 
 Events such as waiting for approval, questions, waiting for an answer, waiting for review, failures, and completions collect in the bell at the top right (desktop notifications also appear). The bell shows the unread count, and pressing a notification opens that task's detail panel. "Mark all read" and "Clear all" are available too. Completions, failures, and items waiting for you can also be posted to Slack ([integrations.md](integrations.md#slack)).
