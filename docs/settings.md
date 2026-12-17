@@ -85,6 +85,7 @@ See [usage.md](usage.md#update-issue-status-automatically) and [integrations.md]
 | --- | --- |
 | Skill selected by default on a new task | The skill already selected when you open "+ New task" (for both plain language and Issues) |
 | Pin down the spec | If a new task is not specific enough, the agent asks questions to pin down the spec before development starts (on by default) |
+| Choose the model to fit the task | If you do not choose a model when creating a task, the agent states the kind of work (small fix, regular, needs design) during the spec check, and development starts after switching to the model of the matching tier (cheap, standard, strong). The kind, model and number of send-backs of completed tasks are recorded in `.worktree-kanban/model-stats.json`; kinds that keep getting sent back with a cheaper model (2 of the last 3) move up one tier. Works only when the spec check is on (off by default) |
 | Notes on what was learned | When a task is completed or sent back, the agent suggests pitfalls of this repository. Approved ones are added to `.worktree-kanban/notes.md` and passed to the next tasks (on by default) |
 | When a subtask finishes | The default for whether to merge into the parent branch automatically or after you check it. Each task can change this before it starts |
 | Task cost limit (USD) | When a task's cost reaches this, the agent is stopped for you to confirm (the next Pipeline step and CI auto-fix do not start either). Raise the limit to continue from where it stopped. Blank means no limit. Each task can change it from "Budget" in the Progress tab |
@@ -120,6 +121,8 @@ Put this project's settings (scripts, ports, base branch, how to land, permissio
 | Agents to use | Check the ones you use out of Claude Code / Codex CLI / Antigravity CLI / Gemini CLI / Cursor CLI / OpenCode / Copilot CLI / Amp / Pi / Droid. Only checked agents can have the items below set, and only they can be chosen for tasks, conversations, Pipeline, and competition |
 | (per agent) Command path | Set the full path when the command is not found after launching from Finder or the like |
 | (per agent) Model | Passed to `--model` / `-m`. If empty, the default model is used |
+| Model tiers | The “cheap / standard / strong” models per agent used by “Choose the model to fit the task”. They are determined automatically and remembered (Claude Code: haiku / sonnet / opus; other agents are asked which models they can use). “Determine again” redoes it at any time |
+| Re-determine the model tiers regularly | Only when on, agents whose tiers were determined longer ago than “Check interval (days)” are determined again, switching to new models (off by default, 7 days) |
 | Selected by default for new tasks and chats | What is already selected when you open a new task or conversation (per project; one of the agents to use, this project's custom agents, Pipelines, or competitions; with a Pipeline or competition, conversations and cases where it cannot be used get the first of the agents to use; if you delete the chosen item or uncheck its base agent, it goes back to the first of the agents to use) |
 
 ## Custom agents
