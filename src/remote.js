@@ -220,6 +220,7 @@ const PROXY_CHANNELS = new Set([
   'conflict:retrySubtask',
   'conflict:inSubtask',
   'ci:fix',
+  'tests:fix',
   'review:fix',
   'card:permission',
   'card:answer',

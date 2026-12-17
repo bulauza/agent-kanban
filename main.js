@@ -1898,6 +1898,7 @@ app.whenReady().then(async () => {
   handle('conflict:retrySubtask', (id) => agents.retrySubtaskMerge(id));
   handle('conflict:inSubtask', (id) => agents.resolveSubtaskConflictInChild(id));
   handle('ci:fix', (id) => agents.fixCi(id));
+  handle('tests:fix', ({ id, source, name } = {}) => agents.fixTests(id, { source, name }));
   handle('review:fix', (id) => agents.fixReviewComments(id));
   handle('card:permission', ({ id, reqId, decision, message }) => agents.answerPermission(id, reqId, decision, message));
   handle('card:answer', ({ id, reqId, answers }) => agents.answerQuestion(id, reqId, answers));
