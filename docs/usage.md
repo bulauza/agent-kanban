@@ -70,6 +70,14 @@ Scripts run in sh / bash on macOS, Linux, and WSL, and stop at the first line th
 | `WORKTREE_KANBAN_PORT_COUNT` | How many ports this task can use |
 | `PORT` | The same number as `WORKTREE_KANBAN_PORT` |
 
+### Done criteria checklist
+
+When a task starts, the agent writes down 3–7 items for "what counts as done" from the instructions, and the card shows "Done criteria 0/5 met · Not checked yet". Besides what the instructions say, the items include what was decided in the spec check and conditions added when the request was reviewed.
+
+When the agent finishes and the task goes to review, it marks each item "met" or "unverified" with evidence: the names of the tests it checked, the screens it looked at (such as the screen comparison), or places in the diff (such as `src/foo.js:120`). A "met" without evidence is treated as "unverified". The card shows "3/5 met · 2 unverified", and the detail panel's "Info" tab lists each item with its result and evidence, so a reviewer can tell from the checklist alone whether anything was left undone.
+
+After a follow-up instruction, the agent is shown the current checklist and asked to add or change items for the follow-up and report them again. The agent writes the checklist as a ` ```done-checklist ` block (JSON) at the end of its reply; the block is not shown in the chat.
+
 ### Test results on the card
 
 Test results are read from the output of the setup and run scripts and from the PR's CI, and the card shows "◯ passed / ◯ failed / ◯ newly failed". "Newly failed" means tests that did not fail in the previous result from the same source (script or CI); it is 0 for the first result.
@@ -125,6 +133,16 @@ Multiple-choice questions can be answered on the spot (multiple selection and fr
 When a question comes as text, the card becomes "Waiting for an answer", and you can answer in the box below.
 
 ![Waiting for an answer](images/en/awaiting.png)
+
+## Point out what’s missing while you write instructions (instruction check)
+
+While you write instructions in "New task", pause and the box below the field shows what’s missing. It catches gaps while you are still writing, before the agent starts and has to ask about the spec.
+
+- **No completion condition**: it doesn’t say what “done” looks like (which tests should pass, how the screen should behave)
+- **Vague target**: it doesn’t name the file, function, or screen to change
+- **Vague words**: words like “nicely” or “somehow” that leave the agent to decide by its own taste
+
+When something is missing and the same repository has similar past tasks, lines from their instructions that could fill the gap (for example “npm test passes” or “fix renderer/login.js”) are offered. Press "Add" to append one as a bullet at the end of the instructions. The check only compares text locally and does not use an agent (Issue boilerplate is never suggested). Press "×" to hide it in that dialog, or turn it off in Settings → "General".
 
 ## Pin down the spec through dialogue when a task is not specific enough
 When you start a new task (written by hand or created from an Issue), the agent first reads the instructions and the repository, and judges whether the spec is settled enough to start development.
@@ -200,6 +218,22 @@ Choose "Issue watch" under "Type" in a schedule, and at each repeat it checks th
 - **Check now**: "Check now" in the detail view checks without waiting. Cards are handled according to the schedule's setting
 
 > The Issue body and comments become instructions to the agent as they are. Anyone can write them in a public repository, so narrow the target by label or author when you choose "Start automatically". Only people with write access can add labels. Also, even when the project's permission mode is "Allow everything automatically", tasks created from Issues run with file edits automatic and commands needing approval (`acceptEdits`). A malicious Issue can never run commands without approval.
+
+## Write a daily or weekly digest
+
+Turn on "Use the daily & weekly digest" under General in Settings (off by default), and "Daily & weekly digest" appears in the "More" menu (…) of the header. Choose a period and a scope, and the app writes up these four things:
+
+| Item | What it covers |
+|---|---|
+| Merged | Tasks merged during the period (including merged PRs), with the PR URL |
+| Awaiting review | Tasks now in Review that are not stuck |
+| Stuck | Tasks that failed, wait for an answer to a question or a spec check, wait for approval, or have a conflict, with the reason |
+| Spent | The total amount spent during the period |
+
+- **Period**: "Last 24 hours" or "Last 7 days"
+- **Scope**: "This project" or "All projects". For all projects, each line starts with the project name
+- **What you can do with it**: "Copy" puts the text on the clipboard. "Post to Slack" posts to Slack's notification channel, and "Post to Notion" creates a subpage under Notion's "Page for the digest" (see [Integrations](integrations.md))
+- **Post at a set time every day**: in the task scheduler, choose "Write the daily & weekly digest" as the type, and set the period, scope, and where to post (Slack, Notion, or both). At the set time the digest is posted without creating a card, and the result is kept in the run history. You are notified if posting fails. While the digest is turned off in Settings, scheduled runs are skipped
 
 ## Split work into subtasks
 A large task can be split into several subtasks that separate agents work on in parallel or in order.
@@ -425,6 +459,8 @@ When a task enters "Done", if there are **tasks with similar work** among earlie
   - Images: click an image in Chat or Log to enlarge it, and use the button at its top right ("Download" when enlarged) to save it to a file
   - worktree: the state of the worktree. It shows the flow from base → commits → uncommitted (in progress), a list of touched files (most recently edited first, with change bars), how many commits the base branch has moved since, and the list of worktrees running in parallel in the same repository (updated automatically while running)
   - Diff: changes from the base branch, shown GitHub-style as a file tree (folders) plus per-file diffs with line numbers. Hover over a line and press "+" to write a comment. Comments collect as drafts (you can edit and delete them), and "Send to agent" at the top sends them together as a follow-up instruction, with the file name, line number, and line attached. While the agent is working you can only write them; you can send when follow-up instructions can be sent. Drafts disappear when the app closes
+  - Guided tour (Diff tab): "Create guided tour" asks the agent to reorder the diff into the order it is best read in (what the change is for, then how it is used, then UI, settings, tests and docs) and to add a one- or two-line explanation to each file. While the tour is on, the left side lists the files as numbered steps with their explanations, the files are shown in that order with the explanation under each header, and "← Previous" / "Next →" step through them one file at a time. "Guided tour" switches between the tour order and the usual folder tree. If the diff changes after the tour was made, the tour says so and "Recreate" makes a new one. The tour is kept on the card
+  - Risk markers: in a diff waiting for review, places to look at carefully are found from file paths and changed lines (high: authentication, payments, data deletion, DB migrations, secrets; medium: config files, public API shape changes such as removed or rewritten exports and routes, and large diffs of 800+ lines). The card shows e.g. "Risk: High (DB migration)" (hover for reasons and files), and the Diff tab lists the files per reason at the top (click to jump to the diff) and marks them in the file tree and file headers. Tests and docs are not judged by their contents, and lock files are skipped. The rules are fixed patterns, so some risky changes may not be caught
   - Instruction: the first instruction (editable before starting)
   - Follow-up instruction: runs as a continuation of the same session (`--resume`)
   - Switch the agent or model in a follow-up: the "Agent" and "Model" fields above the input box change who works on the task from that follow-up on (tasks and conversations; leave them as they are to keep the current one). Changing only the model or the custom agent on the same CLI continues the same conversation. When the CLI changes (for example Claude Code → Codex), the old conversation cannot be reused, so a new conversation starts with a short handoff: the task's instructions, the latest part of the conversation up to 6,000 characters, the previous agent's TODOs, and `git log` / `git diff` commands to check the changes (the full diff is not pasted; the new agent reads only what it needs). The new agent stays for later follow-ups. You cannot switch in the middle of a Pipeline, on a finished task, while answering a question, or while waiting on background work
