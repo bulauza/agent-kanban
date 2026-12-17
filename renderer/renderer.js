@@ -4299,6 +4299,7 @@ CompareView.init({ api, icon, esc, run, settings: () => state.board.settings || 
 
 function openModal(html, onReady) {
   state.chatListOpen = false;
+  $('modalBox').className = 'modal-box'; // 前のダイアログが付けた大きさのクラス（成果物のギャラリーなど）を外す
   $('modalBox').innerHTML = html;
   $('modal').classList.remove('hidden');
   onReady?.();
@@ -7450,6 +7451,7 @@ $('detail').addEventListener('animationend', (e) => {
 });
 $('sessionsBtn').onclick = openSessionManager;
 $('worktreesBtn').onclick = openWorktreeCleanup;
+$('galleryBtn').onclick = () => GalleryView.open();
 $('rcBtn').onclick = openRemoteSettings;
 $('mobileBtn').onclick = openMobileSettings;
 // アプリの中のターミナル（renderer/terminal-view.js）。画面下のパネルと、タスク詳細の「ターミナル」タブ

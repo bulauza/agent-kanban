@@ -1,0 +1,28 @@
+// 成果物のギャラリー（その他 → 成果物のギャラリー、renderer/gallery-view.js・src/gallery.js）。原文（日本語）がキー。
+(typeof module === 'object' && module.exports ? require('../i18n.js') : I18n).add({
+  "成果物のギャラリー": {"en":"Output gallery","es":"Galería de resultados","fr":"Galerie des productions","zh":"成果库"},
+  "タスクをまたいで、できた画像・動画・GIF と撮った画面を一覧にします（日付・タスク・種類で絞り込めます）": {"en":"Lists the images, videos, GIFs and screenshots produced across tasks (filter by date, task and type)","es":"Muestra las imágenes, vídeos, GIF y capturas generados en todas las tareas (filtra por fecha, tarea y tipo)","fr":"Liste les images, vidéos, GIF et captures produits dans toutes les tâches (filtre par date, tâche et type)","zh":"跨任务列出生成的图片、视频、GIF 和截图（可按日期、任务、类型筛选）"},
+  "タスクをまたいで、できた画像・GIF・動画と、エージェントが撮った画面を新しい順に出します。期間・タスク・種類で絞り込めます。": {"en":"Shows the images, GIFs and videos produced across tasks, plus screenshots taken by agents, newest first. Filter by period, task and type.","es":"Muestra las imágenes, GIF y vídeos generados en todas las tareas, y las capturas que tomaron los agentes, de más reciente a más antiguo. Filtra por periodo, tarea y tipo.","fr":"Affiche les images, GIF et vidéos produits dans toutes les tâches, ainsi que les captures prises par les agents, du plus récent au plus ancien. Filtre par période, tâche et type.","zh":"按从新到旧显示各任务生成的图片、GIF、视频，以及智能体拍下的截图。可按时间段、任务、类型筛选。"},
+  "GIF": {"en":"GIF","es":"GIF","fr":"GIF","zh":"GIF"},
+  "動画": {"en":"Videos","es":"Vídeos","fr":"Vidéos","zh":"视频"},
+  "いつでも": {"en":"Any time","es":"Cualquier fecha","fr":"Toutes les dates","zh":"全部时间"},
+  "今日": {"en":"Today","es":"Hoy","fr":"Aujourd’hui","zh":"今天"},
+  "この7日": {"en":"Last 7 days","es":"Últimos 7 días","fr":"7 derniers jours","zh":"最近 7 天"},
+  "この30日": {"en":"Last 30 days","es":"Últimos 30 días","fr":"30 derniers jours","zh":"最近 30 天"},
+  "期間": {"en":"Period","es":"Periodo","fr":"Période","zh":"时间段"},
+  "ファイル名で探す": {"en":"Search by file name","es":"Buscar por nombre de archivo","fr":"Rechercher par nom de fichier","zh":"按文件名搜索"},
+  "成果物を集めています…": {"en":"Collecting outputs…","es":"Reuniendo resultados…","fr":"Collecte des productions…","zh":"正在收集成果…"},
+  "{n} 件（全部で {total} 件）": {"en":"{n} items ({total} in total)","es":"{n} elementos ({total} en total)","fr":"{n} éléments ({total} au total)","zh":"{n} 项（共 {total} 项）"},
+  "多すぎるので、新しいものだけを出しています": {"en":"Too many to show; only the newest are listed","es":"Hay demasiados; solo se muestran los más recientes","fr":"Trop nombreux : seuls les plus récents sont affichés","zh":"数量过多，只显示最新的"},
+  "条件に合う成果物はありません": {"en":"No outputs match the filters","es":"Ningún resultado coincide con los filtros","fr":"Aucune production ne correspond aux filtres","zh":"没有符合条件的成果"},
+  "（まだ成果物はありません。タスクが画像・GIF・動画を作ったり、画面を撮ったりすると、ここに出ます）": {"en":"(No outputs yet. Images, GIFs and videos that tasks create, and screenshots they take, show up here)","es":"(Aún no hay resultados. Aquí aparecerán las imágenes, GIF y vídeos que creen las tareas y las capturas que tomen)","fr":"(Aucune production pour l’instant. Les images, GIF et vidéos créés par les tâches et les captures qu’elles prennent apparaîtront ici)","zh":"（还没有成果。任务生成的图片、GIF、视频以及拍下的截图会显示在这里）"},
+  "ブランチの中のファイル": {"en":"File in the branch","es":"Archivo en la rama","fr":"Fichier dans la branche","zh":"分支中的文件"},
+  "前へ": {"en":"Previous","es":"Anterior","fr":"Précédent","zh":"上一个"},
+  "次へ": {"en":"Next","es":"Siguiente","fr":"Suivant","zh":"下一个"},
+  "フォルダで表示": {"en":"Show in folder","es":"Mostrar en la carpeta","fr":"Afficher dans le dossier","zh":"在文件夹中显示"},
+  "タスクを開く": {"en":"Open task","es":"Abrir tarea","fr":"Ouvrir la tâche","zh":"打开任务"},
+  "大きいファイル（{size}）なので、ここでは出しません。「フォルダで表示」から開いてください。": {"en":"This file is large ({size}), so it isn’t previewed here. Open it with “Show in folder”.","es":"El archivo es grande ({size}), así que no se previsualiza aquí. Ábrelo con «Mostrar en la carpeta».","fr":"Ce fichier est volumineux ({size}) : il n’est pas prévisualisé ici. Ouvrez-le avec « Afficher dans le dossier ».","zh":"文件较大（{size}），此处不预览。请通过“在文件夹中显示”打开。"},
+  "画面の比較: {path}": {"en":"Screen comparison: {path}","es":"Comparación de pantallas: {path}","fr":"Comparaison d’écrans : {path}","zh":"界面对比：{path}"},
+  "ファイルが見つかりません": {"en":"File not found","es":"No se encontró el archivo","fr":"Fichier introuvable","zh":"找不到文件"},
+  "このファイルはブランチの中にだけあります（worktree を消したため）": {"en":"This file exists only in the branch (the worktree was deleted)","es":"Este archivo solo está en la rama (se borró el worktree)","fr":"Ce fichier n’existe que dans la branche (le worktree a été supprimé)","zh":"此文件只存在于分支中（worktree 已删除）"}
+});

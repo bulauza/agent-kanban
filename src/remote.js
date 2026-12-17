@@ -197,6 +197,9 @@ const PROXY_CHANNELS = new Set([
   'card:worktree',
   'worktrees:usage',
   'worktrees:cleanup',
+  // 成果物のギャラリー（ホストのタスクの成果物）。gallery:reveal はホストの Finder を開くだけなので転送しない
+  'gallery:list',
+  'gallery:read',
   'card:scripts',
   'card:runScript',
   'card:stopScript',

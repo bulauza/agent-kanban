@@ -1861,6 +1861,14 @@ app.whenReady().then(async () => {
   handle('card:diff', (id) => agents.diff(id));
   handle('card:worktree', (id) => agents.worktree(id));
   handle('worktrees:usage', (opts = {}) => agents.worktreeUsage({ staleDays: opts.staleDays }));
+  // 成果物のギャラリー（src/gallery.js）: 一覧・1 つ分の中身・フォルダで表示
+  {
+    const gallery = require('./src/gallery');
+    const vcDir = () => (visualCompare ? visualCompare.dir : '');
+    handle('gallery:list', () => gallery.list(store.cards));
+    handle('gallery:read', (id) => gallery.read(store.cards, vcDir(), String(id || '')));
+    handle('gallery:reveal', (id) => shell.showItemInFolder(gallery.filePath(store.cards, vcDir(), String(id || ''))));
+  }
   handle('worktrees:cleanup', ({ paths, staleDays } = {}) => agents.cleanupWorktrees(paths, { staleDays }));
   handle('card:scripts', (id) => agents.scriptState(id));
   // 画面の比較: 撮り直す・結果（画像は data URL）・ログインのパスワード（今のプロジェクト。画面には有無だけを返す）
