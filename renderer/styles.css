@@ -936,6 +936,20 @@ body.resizing-row { cursor: row-resize; user-select: none; }
 .relay-branch .rLoops { width: 52px; }
 .relay-branch [hidden] { display: none; }
 
+/* 指示の点検（新しいタスクの指示の入力欄の下） */
+.prompt-lint { margin: 6px 0 2px; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--warn) 45%, var(--line)); border-radius: 8px; background: color-mix(in srgb, var(--warn) 7%, transparent); font-size: 12.5px; }
+.prompt-lint.hidden { display: none; }
+.prompt-lint .pl-head { display: flex; align-items: center; gap: 6px; }
+.prompt-lint .pl-head .ic { width: 14px; height: 14px; margin: 0; color: var(--warn); }
+.prompt-lint .pl-close { margin-left: auto; border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 15px; line-height: 1; padding: 0 2px; }
+.prompt-lint .pl-issues { margin: 4px 0 0; padding-left: 20px; }
+.prompt-lint .pl-issues li { margin: 2px 0; }
+.prompt-lint .pl-sugg { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); }
+.prompt-lint .pl-line { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+.prompt-lint .pl-kind { flex: none; padding: 0 6px; border-radius: 4px; font-size: 11px; color: var(--muted); border: 1px solid var(--line); }
+.prompt-lint .pl-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prompt-lint .pl-line .btn { flex: none; }
+
 /* 添付ファイル（指示の入力欄の下の一覧） */
 .attach-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 6px 0 2px; }
 .attach-bar.hidden { display: none; }

@@ -260,6 +260,7 @@ const DEFAULT_SETTINGS = {
   relayFlows: [], // Pipeline の一覧 [{ id, name, flow }]（プロジェクトごと。空なら relayFlow から1つ作る）
   relayFlowId: '', // 既定の Pipeline の ID（タスクを作るときに最初から選んでおく）
   pushAfterMerge: true, // マージしたあと origin にも push する（マージのダイアログで最後に選んだもの）
+  promptLint: true, // 新しいタスクの指示を書いているあいだに、足りない点（完了の条件・対象など）を指摘し、似たタスクから書き足す案を出す
   suggestSkillsOnDone: true, // タスクが完了したとき、前に完了したタスクと似た作業なら「スキルにしませんか？」と通知する
   deleteSessionsOnMerge: true, // マージして完了したら、そのタスクが作業に使った Claude Code の会話を消す
   ciAutoFix: true, // PR の CI が失敗したら、エージェントに直してもらって push する

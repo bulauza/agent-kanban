@@ -4296,7 +4296,7 @@ function newTask(opts = {}) {
      : from ? `<p class="muted small">${tr('会話「{title}」の続きとして、タスクを始めます（会話の内容をエージェントが引き継ぎます。会話そのものはそのまま残ります）。', { title: esc(from.title) })}</p>` : ''}
      <label class="field"><span>${tr('タイトル（省略すると指示の1行目）')}</span><input id="nTitle" placeholder="${esc(tr('例: ログイン画面にパスワード表示ボタンを追加'))}" /></label>
      ${agentFieldHtml('n', from && from.persona && findCustomAgent(from.persona.id) && !from.relay ? CUSTOM_PREFIX + from.persona.id : from && enabledAgents().includes(agentOf(from)) ? agentOf(from) : undefined)}
-     <div class="field"><span>${tr('エージェントへの指示')}</span><div id="nSkill" class="skill-slot"></div><textarea id="nPrompt" rows="10" placeholder="${esc(tr('やってほしいことを具体的に書いてください。テストの実行方法なども書いておくと確実です。画像やファイルは貼り付け・ドラッグ＆ドロップでも添付できます。'))}"></textarea><div id="nAttach" class="attach-bar"></div></div>
+     <div class="field"><span>${tr('エージェントへの指示')}</span><div id="nSkill" class="skill-slot"></div><textarea id="nPrompt" rows="10" placeholder="${esc(tr('やってほしいことを具体的に書いてください。テストの実行方法なども書いておくと確実です。画像やファイルは貼り付け・ドラッグ＆ドロップでも添付できます。'))}"></textarea><div id="nAttach" class="attach-bar"></div><div id="nLint" class="prompt-lint hidden" aria-live="polite"></div></div>
      <details class="more-opts" id="nMore">
        <summary>${icon('settings')}<span>${tr('詳しい設定')}</span><small class="muted">${tr('モデル・引き継ぐ会話・スプリント・ソースを変えないタスク')}</small></summary>
        ${modelFieldHtml('n', from && enabledAgents().includes(agentOf(from)) ? from.model || '' : '')}
@@ -4330,6 +4330,7 @@ function newTask(opts = {}) {
       drawSkill();
       $('nAgent').addEventListener('change', drawSkill);
       const att = attachField({ box: $('nAttach'), input: $('nPrompt'), drop: $('nPrompt').closest('.field'), initial: opts.attachments });
+      bindPromptLint({ box: $('nLint'), input: $('nPrompt'), titleInput: $('nTitle'), exclude: from ? from.id : null });
       const submit = async () => {
         const files = att.list();
         const id = await runBusy(tr('タスクを作成しています…'), () => api.createCard({ title: $('nTitle').value, prompt: $('nPrompt').value, autoStart: $('nStart').checked, session: readSessionField('n'), skill: skillsOnFor(skillAgentOf($('nAgent').value)) ? skill : null, agent: $('nAgent').value, model: readModelField('n', $('nAgent').value), fromChat: from ? from.id : undefined, attachments: files.length ? files : undefined, readOnly: $('nReadOnly').checked || undefined, cycleIds: CycleView.readField('n') }));
@@ -4346,6 +4347,59 @@ function newTask(opts = {}) {
       });
     },
   );
+}
+
+// 指示の点検: 書いているあいだに、足りない点（完了の条件・対象・あいまいな言葉）を軽く指摘し、
+// 似た過去のタスクの指示から書き足す案を出す（判断は renderer/prompt-lint.js）。
+// 打つたびではなく、手を止めたときに出す。「×」で閉じたら、このダイアログではもう出さない。設定で止められる
+const PROMPT_LINT_DELAY = 600;
+function promptLintIssueText(x) {
+  if (x.id === 'done') return tr('完了の条件がありません。どうなれば完了か（例: どのテストが通ればよいか・画面がどう動けばよいか）を書くと、エージェントが確かめてから終われます');
+  if (x.id === 'target') return tr('対象があいまいです。触るファイル・関数・画面などの場所を書くと、探し回らずに済みます');
+  return tr('あいまいな言葉があります（{words}）。どうしてほしいかを具体的に書くと、思った通りになりやすくなります', { words: x.words.map((w) => `「${esc(w)}」`).join(tr('、')) });
+}
+function bindPromptLint({ box, input, titleInput, exclude }) {
+  if (!box || !input || typeof PromptLint === 'undefined' || state.board.settings.promptLint === false) return;
+  let timer = null;
+  let closed = false;
+  const draw = () => {
+    if (closed) return;
+    const issues = PromptLint.check(input.value);
+    if (!issues.length) {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      return;
+    }
+    const pool = state.board.cards.filter((c) => !isChat(c) && c.id !== exclude && c.prompt);
+    const sugg = PromptLint.suggest(input.value, pool, { title: titleInput ? titleInput.value : '', issues });
+    box.innerHTML = `<div class="pl-head">${icon('zap')}<b>${tr('指示の点検')}</b><button type="button" class="pl-close" data-pl-close title="${esc(tr('このダイアログでは点検を出さない'))}" aria-label="${esc(tr('閉じる'))}">×</button></div>
+      <ul class="pl-issues">${issues.map((x) => `<li>${promptLintIssueText(x)}</li>`).join('')}</ul>
+      ${sugg
+        .map(
+          (s) => `<div class="pl-sugg"><div class="muted small">${tr('似た過去のタスク「{title}」の指示から', { title: esc(s.card.title) })}</div>
+        ${s.lines.map((l) => `<div class="pl-line"><span class="pl-kind">${l.kind === 'done' ? tr('完了の条件') : tr('対象')}</span><span class="pl-text">${esc(l.text)}</span><button type="button" class="btn ghost small" data-pl-add="${esc(l.text)}">${tr('書き足す')}</button></div>`).join('')}</div>`,
+        )
+        .join('')}`;
+    box.classList.remove('hidden');
+  };
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(draw, PROMPT_LINT_DELAY);
+  });
+  box.addEventListener('click', (e) => {
+    if (e.target.closest('[data-pl-close]')) {
+      closed = true;
+      clearTimeout(timer);
+      box.classList.add('hidden');
+      return;
+    }
+    const add = e.target.closest('[data-pl-add]');
+    if (!add) return;
+    input.value = PromptLint.appendLine(input.value, add.dataset.plAdd);
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+    draw();
+  });
 }
 
 // カードのコードのホスト。MR を作ったあとは URL で、作る前はプロジェクトの設定で決める
@@ -5611,6 +5665,7 @@ function renderSettingsView() {
       <label class="field"><span>${tr('進捗のアニメーション')}</span>
         <select id="sProgressScene">${PROGRESS_SCENES.map(([v, l]) => `<option value="${v}" ${AgentSprite.cleanScene(s.progressScene) === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
         <small>${tr('ボードのカードと「進捗」タブで、エージェントが動くアニメーションです。「ランダム」にすると、タスクごとにどれかを選びます（同じタスクはいつも同じ）。')}</small></label>
+      <label class="check"><input type="checkbox" id="sPromptLint" ${s.promptLint !== false ? 'checked' : ''} /> ${tr('新しいタスクの指示を書いているあいだに、足りない点（完了の条件・対象のファイルなど）を指摘し、似た過去のタスクから書き足す案を出す')}</label>
       <label class="check"><input type="checkbox" id="sSuggestSkills" ${s.suggestSkillsOnDone !== false ? 'checked' : ''} /> ${tr('タスクが完了したとき、前に完了したタスクと似た作業が続いていたら、スキルにしないか通知で聞く（右上のベル）')}</label>
       <label class="check"><input type="checkbox" id="sDeleteSessions" ${s.deleteSessionsOnMerge !== false ? 'checked' : ''} /> ${tr('マージして完了したら、そのタスクの作業に使った Claude Code の会話（セッション）を消す（引き継いだ元の会話は残します）')}</label>`,
     update: `<div id="updPanel" class="gh-panel upd-panel">${updatePanelHtml(state.update)}</div>`,
@@ -6360,6 +6415,8 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         ...($('sIssueComments').checked !== (s.issueComments !== false) ? { issueComments: $('sIssueComments').checked } : {}),
         issueStatusSync: $('sIssueSync').checked,
         suggestSkillsOnDone: $('sSuggestSkills').checked,
+        // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
+        ...($('sPromptLint').checked !== (s.promptLint !== false) ? { promptLint: $('sPromptLint').checked } : {}),
         deleteSessionsOnMerge: $('sDeleteSessions').checked,
         specCheck: $('sSpecCheck').checked,
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
