@@ -265,6 +265,7 @@ const DEFAULT_SETTINGS = {
   relayFlows: [], // Pipeline の一覧 [{ id, name, flow }]（プロジェクトごと。空なら relayFlow から1つ作る）
   relayFlowId: '', // 既定の Pipeline の ID（タスクを作るときに最初から選んでおく）
   pushAfterMerge: true, // マージしたあと origin にも push する（マージのダイアログで最後に選んだもの）
+  promptLint: true, // 新しいタスクの指示を書いているあいだに、足りない点（完了の条件・対象など）を指摘し、似たタスクから書き足す案を出す
   suggestSkillsOnDone: true, // タスクが完了したとき、前に完了したタスクと似た作業なら「スキルにしませんか？」と通知する
   deleteSessionsOnMerge: true, // マージして完了したら、そのタスクが作業に使った Claude Code の会話を消す
   ciAutoFix: true, // PR の CI が失敗したら、エージェントに直してもらって push する
@@ -284,6 +285,7 @@ const DEFAULT_SETTINGS = {
   weeklyResetDay: '', // Claude の週間上限がリセットされる曜日（'0'=日〜'6'=土）。空なら claude が知らせてくる日時を使う
   weeklyResetTime: '00:00', // 週間上限がリセットされる時刻（HH:MM・ローカル時刻）。weeklyResetDay を決めたときに使う
   language: I18n.DEFAULT_LANGUAGE, // 画面の言葉。初めて入れたときは英語。language のない既存の board.json は読み込み時に ja にする
+  digestEnabled: false, // 日・週のまとめ（src/digest.js）を使う。アプリ全体の設定。オフのあいだはメニューに出さず、まとめのスケジュールも見送る
   autoUpdate: false, // 新しい版が出たら、実行中・待機中のタスクがないときに自動で入れ替えて起動し直す
   updatePending: null, // 更新のために終了したときの { from, to, at }（次の起動で、更新できたかを知らせる）
   // ---- エージェント ----
