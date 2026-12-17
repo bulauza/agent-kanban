@@ -28,6 +28,7 @@ const Subtasks = require('./subtasks');
 const FixTask = require('./fix-task');
 const PrMessage = require('./pr-message');
 const CommitMessage = require('./commit-message');
+const Learnings = require('./learnings');
 const Checkpoints = require('./checkpoints');
 const { SCRIPT_KINDS, SCRIPT_SETTINGS, PORT_START, PORT_END, PORT_COUNT, portsFree, cleanScript, appendOutput, startScript } = require('./worktree-scripts');
 const { SHARED_REL } = require('./shared-settings');
@@ -1343,6 +1344,7 @@ class AgentManager extends EventEmitter {
   completed(c) {
     const body = (c.mergedInto || []).length ? tr('{targets} に取り込みました', { targets: c.mergedInto.join(', ') }) : c.prUrl ? this.prText(c, tr('PR を作って片付けました: {url}'), { url: c.prUrl }) : tr('タスクを完了にしました');
     this.notify(c, 'done', tr('完了: {title}', { title: c.title }), body);
+    this.proposeLearnings(c, 'done');
     if (this.store.settings.suggestSkillsOnDone === false || !c.sessionId || c.skillSuggestNotified) return;
     const similar = this.similarDoneTasks(c);
     if (!similar.length) return;
@@ -1375,6 +1377,97 @@ class AgentManager extends EventEmitter {
     return findSimilarTasks(c, pool)
       .map((r) => r.card)
       .filter((x) => !related(x));
+  }
+
+  // ---------- 「学んだこと」メモ（.worktree-kanban/notes.md） ----------
+
+  // 提案してもらえるか（プロジェクトの設定でオン・git のタスク・会話のカードでない・作業をした）
+  canLearn(c) {
+    if (!c || isChat(c) || isNoGit(c) || c.readOnly || !c.repoPath) return false;
+    if (this.store.repoSettings(c.repoPath).learnNotes === false) return false;
+    return (c.logs || []).some((l) => l.kind === 'text');
+  }
+
+  /**
+   * タスクが完了したり差し戻されたりしたときに、補助のエージェントに「このリポジトリでのはまりどころ」を短く書いてもらう。
+   * 書いてもらったものはカードに「承認待ち」として残し、人が承認したら notes.md に足す（裏で動かし、失敗しても何もしない）
+   * @param {'done'|'sendback'} reason
+   * @param {string} [message] 差し戻しの指示
+   * @returns {Promise<string[]>} 新しく出た提案
+   */
+  proposeLearnings(c, reason, message) {
+    if (!this.canLearn(c)) return Promise.resolve([]);
+    if (!this.learnRuns) this.learnRuns = new Map();
+    // 同じカードで動いているあいだに来たら、終わってから1回だけ続けて頼む（差し戻しの指示が続いたときなど）
+    const prev = this.learnRuns.get(c.id);
+    const job = (prev || Promise.resolve()).then(() => this.runLearnings(c, reason, message)).catch(() => []);
+    this.learnRuns.set(c.id, job);
+    job.then(() => {
+      if (this.learnRuns.get(c.id) === job) this.learnRuns.delete(c.id);
+    });
+    return job;
+  }
+
+  async runLearnings(c, reason, message) {
+    const notes = Learnings.readNotes(c.repoPath);
+    const pending = (c.learnings || []).filter((x) => x.state === 'pending').map((x) => `- ${x.text}`);
+    const prompt = Learnings.buildLearnPrompt({
+      title: agentTitle(c),
+      prompt: c.prompt,
+      talk: talkExcerpt(c, { size: 5000 }),
+      reason,
+      message,
+      notes: [notes, ...pending].join('\n'),
+    });
+    const agent = this.helperAgent(c);
+    const cwd = c.worktreePath && fs.existsSync(c.worktreePath) ? c.worktreePath : c.repoPath;
+    let text;
+    try {
+      text = await this.askOnce(agent, cwd, prompt, agent === agentOf(c) ? c.model : '', 180000);
+    } catch {
+      return [];
+    }
+    if (!this.store.card(c.id)) return [];
+    const have = new Set([...Learnings.noteItems(notes), ...(c.learnings || []).map((x) => x.text)].map(Learnings.normalize));
+    const fresh = Learnings.parseLearnings(text).filter((t) => !have.has(Learnings.normalize(t)));
+    if (!fresh.length) return [];
+    const now = Date.now();
+    c.learnings = [...(c.learnings || []), ...fresh.map((t) => ({ id: crypto.randomBytes(4).toString('hex'), text: t, reason, at: now, state: 'pending' }))];
+    this.log(c, 'system', tr('{agentShort} が、このリポジトリで学んだことを {n} 件提案しました。チャットの最後で確かめて、承認すると {file} に足します', { agentShort: agentShort(agent), n: fresh.length, file: Learnings.NOTES_REL }));
+    this.notify(c, 'learn', tr('学んだことの提案: {title}', { title: c.title }), fresh.map((t) => `・${t}`).join('\n'));
+    this.store.save();
+    this.changed(c);
+    return fresh;
+  }
+
+  /**
+   * 提案を承認して notes.md に足す（text で直した文にできる）。承認しない（reject）こともできる
+   * @param {string} id カード
+   * @param {string[]|string} ids 提案の ID（省くと承認待ちのものすべて）
+   * @param {{ approve?: boolean, texts?: object }} opts texts: { [提案の ID]: 直した文 }
+   */
+  settleLearnings(id, ids, { approve = true, texts = {} } = {}) {
+    const c = this.must(id);
+    const want = ids == null ? null : new Set([].concat(ids));
+    const items = (c.learnings || []).filter((x) => x.state === 'pending' && (!want || want.has(x.id)));
+    if (!items.length) throw new Error(tr('承認待ちの提案がありません'));
+    let added = [];
+    if (approve) {
+      for (const x of items) {
+        const t = Learnings.cleanItem(texts && typeof texts[x.id] === 'string' ? texts[x.id] : x.text);
+        if (t) x.text = t;
+      }
+      added = Learnings.appendNotes(c.repoPath, items.map((x) => x.text).filter(Boolean));
+      this.log(c, 'system', added.length ? tr('学んだことを {n} 件、{file} に足しました。次からのタスクに渡します', { n: added.length, file: Learnings.NOTES_REL }) : tr('同じことがもう {file} にあったので、足しませんでした', { file: Learnings.NOTES_REL }));
+    }
+    const now = Date.now();
+    for (const x of items) {
+      x.state = approve ? 'added' : 'dismissed';
+      x.settledAt = now;
+    }
+    this.store.save();
+    this.changed(c);
+    return { added };
   }
 
   // ---------- カード操作 ----------
@@ -1621,6 +1714,8 @@ class AgentManager extends EventEmitter {
     if (this.canHaveSubtasks(c) && !c.readOnly && (!c.subtasks || c.subtasks.phase === 'done')) body = this.withDelegate(c, c.prompt, body);
     if (c.readOnly) body = withReadOnlyNote(body);
     if (!isChat(c)) body = withProgressNote(body, this.requireTodos(c));
+    // このリポジトリで学んだこと（.worktree-kanban/notes.md）を添える
+    if (!isChat(c) && !isNoGit(c) && this.store.repoSettings(c.repoPath).learnNotes !== false) body = Learnings.withNotes(body, Learnings.readNotes(c.repoPath));
     const p = this.skillPrompt(c, c.skill, providers.withPersona(c.persona, inSpecCheck(c) ? withSpecCheck(body) : body));
     return c.relay && !isChat(c) ? buildRelayFirstPrompt(c, p) : p;
   }
@@ -2943,6 +3038,8 @@ class AgentManager extends EventEmitter {
     // 追加指示で続けるときも、もう一度レビュー待ちになるまでの進み具合を報告してもらう（カード・進捗タブの「あと約○分」）
     // 追加の指示でエージェントを指定されたら（「ここは codex-astra でやって」）、その作業を委託してもらう
     const delegate = !noPropose && !isChat(c) && this.canFollowWithSubtasks(c) && Subtasks.mentionedAgents(message, this.delegateChoices(c.repoPath)).length > 0;
+    // レビューで差し戻した（質問への答えや仕様の確認ではない追加の指示）: このリポジトリでのはまりどころを書き残してもらう
+    if (c.status === 'review' && !answering && !inSpecCheck(c) && !noPropose) this.proposeLearnings(c, 'sendback', message.trim());
     this.enqueue(c, this.skillPrompt(c, skill, body), atts, { progressFollow: !isChat(c), subtaskFollow: propose, delegateFollow: delegate });
   }
 

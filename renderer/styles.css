@@ -1444,3 +1444,6 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 .wc-kind.wc-done { color: var(--ok); }
 .wc-kind.wc-stale { color: var(--warn); }
 .wc-kind.wc-orphan, .wc-kind.wc-external { color: var(--err); }
+/* 「学んだこと」の提案 */
+.d-learn .ln-item { margin: 6px 0 8px; }
+.d-learn .ln-text { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: inherit; }

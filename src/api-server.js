@@ -57,6 +57,7 @@ const API_CHANNELS = new Set([
   'card:markSeen',
   'subtasks:accept',
   'subtasks:decline',
+  'learnings:settle',
   'subtasks:approve',
   'subtasks:startOne',
   'notifications:read',
