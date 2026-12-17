@@ -7,6 +7,7 @@ const { cleanSchedules } = require('../renderer/schedule-model');
 const { cleanCycles, cleanCycleView } = require('../renderer/cycle-model');
 const I18n = require('../renderer/i18n');
 const Shared = require('./shared-settings');
+const Flaky = require('./flaky-checks');
 const { tr } = I18n;
 
 // Pipelineのフローチャート（プロジェクトごと）の初期値: 前と同じ「実装 → レビュー」
@@ -245,6 +246,10 @@ const DEFAULT_SETTINGS = {
   runScript: '', // タスク詳細の「実行」ボタンで動かすスクリプト（開発サーバーなど）
   portStart: 20000, // タスクごとに分ける開発サーバーのポートを探し始める番号（プロジェクトごと）
   portCount: 10, // 1つのタスクに割り当てるポートの数（フロントと API など、複数のサーバーを動かせるように）
+  visualCompare: false, // レビュー待ちになったら、ベースとタスクの同じページを撮って並べて比べる（src/visual-compare.js）
+  visualComparePages: '/', // 撮るページ（1行に1つのパス）
+  visualCompareLoginPath: '', // 先にログインするページ（空ならログインしない）
+  visualCompareUsername: '', // そのログインのアカウント（パスワードは secrets に暗号化して保存する）
   integration: 'pr', // レビュー後の取り込み方: merge（ローカルで直接マージ） / pr（push してプルリクエストを作る）
   issueProvider: 'github', // このプロジェクトで使う課題管理サービス（src/trackers に登録したプロバイダの ID）
   trackerConfigs: {}, // 連携するサービスの設定（アプリ全体。プロバイダの ID ごと）。トークンは入れない（src/secrets.js に保存する）
@@ -263,8 +268,11 @@ const DEFAULT_SETTINGS = {
   suggestSkillsOnDone: true, // タスクが完了したとき、前に完了したタスクと似た作業なら「スキルにしませんか？」と通知する
   deleteSessionsOnMerge: true, // マージして完了したら、そのタスクが作業に使った Claude Code の会話を消す
   ciAutoFix: true, // PR の CI が失敗したら、エージェントに直してもらって push する
+  budgetUsd: 0, // タスクの金額の上限（USD・プロジェクトごと）。タスクの金額がこれに届いたら止めて確認する。0 なら上限なし。タスクごとに上書きできる
+  budgetMinutes: 0, // タスクの時間の目安（分・プロジェクトごと）。タスクが動いた時間の合計がこれを超えたら知らせる。0 なら知らせない。タスクごとに上書きできる
   reviewAutoFix: false, // PR にレビューコメントが付いたら、エージェントに直してもらって push し、返信して解決する
   requireTodos: false, // エージェントに、作業を始めるときに必ず TODO リストを作ってもらう（「あと約○分」の見込みを出しやすくする。プロジェクトごと）
+  learnNotes: true, // タスクが完了・差し戻されたときに、エージェントに「このリポジトリでのはまりどころ」を提案してもらい、承認したものを .worktree-kanban/notes.md に足して次からのタスクに渡す
   specCheck: true, // 新しいタスクの内容が詰まっていなければ、開発を始める前にエージェントと対話して仕様を詰める
   subtaskMerge: 'auto', // サブタスクが終わったら親のブランチへ自動でマージする（'review' ならユーザーが確かめてから）。タスクごとに開始前に変えられる
   sprintBranch: false, // スプリントごとにブランチを作り、スプリントに入っているタスクはそこから始めてそこへマージする（プロジェクトごと）
@@ -360,7 +368,7 @@ const MAX_NOTIFICATIONS = 200;
 
 // ---------- プロジェクト（リポジトリ）ごとの設定 ----------
 // リポジトリに関わる設定だけをプロジェクトごとに持つ。コマンドのパス・モデル・同時に動かす数・自動更新などはアプリ全体で1つ
-const REPO_SETTING_KEYS = ['baseBranch', 'integration', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'issueProvider', 'issueComments', 'codeHost', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'permissionMode', 'allowedTools', 'defaultSkill', 'specCheck', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'pushAfterMerge', 'relayFlow', 'relayFlows', 'relayFlowId', 'customAgents', 'competeCustomAgents', 'competes', 'defaultAgent', 'setupScript', 'teardownScript', 'runScript', 'portStart', 'portCount'];
+const REPO_SETTING_KEYS = ['baseBranch', 'integration', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'issueProvider', 'issueComments', 'codeHost', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'permissionMode', 'allowedTools', 'defaultSkill', 'specCheck', 'learnNotes', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'pushAfterMerge', 'relayFlow', 'relayFlows', 'relayFlowId', 'customAgents', 'competeCustomAgents', 'competes', 'defaultAgent', 'setupScript', 'teardownScript', 'runScript', 'portStart', 'portCount', 'budgetUsd', 'budgetMinutes', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername'];
 const MAX_REPO_SETTINGS = 200;
 
 // 初めて開いたプロジェクトの設定（初期値。取り込み方は PR を作成。GitHub でないリポジトリは開いたときに直接マージにする）
@@ -389,6 +397,10 @@ function pickRepoSettings(src) {
   out.sprintBranch = out.sprintBranch === true;
   out.portCount = cleanPortCount(out.portCount);
   out.portStart = cleanPortStart(out.portStart, out.portCount);
+  out.visualCompare = out.visualCompare === true;
+  out.visualComparePages = cleanVisualText(out.visualComparePages, 2000) || '/';
+  out.visualCompareLoginPath = cleanVisualText(out.visualCompareLoginPath, 500);
+  out.visualCompareUsername = cleanVisualText(out.visualCompareUsername, 500);
   out.issueProvider = String(out.issueProvider || '') || DEFAULT_SETTINGS.issueProvider;
   // 既定の Pipeline のフローは relayFlow を正とする（前の版の設定・relayFlow を直接変えたときも、一覧の既定の分に入る）
   Object.assign(out, cleanRelayFlows(out.relayFlows, out.relayFlowId, src.relayFlow !== undefined ? src.relayFlow : undefined));
@@ -403,6 +415,11 @@ function pickRepoSettings(src) {
 }
 
 const MAX_PORT_COUNT = 100;
+
+// 画面の比較の文字の設定（ページの一覧・ログインのページ・アカウント）
+function cleanVisualText(v, max) {
+  return typeof v === 'string' ? v.replace(/\r\n?/g, '\n').trim().slice(0, max) : '';
+}
 
 // 1つのタスクに割り当てるポートの数（1〜100）
 function cleanPortCount(v) {
@@ -691,7 +708,7 @@ class Store {
     this.file = file;
     // 言語は main.js が setLanguage したあとに new Store する。ここでは setLanguage しない
     // 読めないときの初期 language は、その時点の表示言語（欠けたファイルは en、壊れたファイルは ja）
-    this.data = { settings: { ...DEFAULT_SETTINGS, language: I18n.getLanguage(), relaySteps: defaultRelaySteps(), relayFlow: cloneFlow(defaultRelayFlow()), agentsUnset: true }, cards: [], removedCost: {}, costLog: [], weeklyResetAt: 0, notifications: [], schedules: [], cycles: [] };
+    this.data = { settings: { ...DEFAULT_SETTINGS, language: I18n.getLanguage(), relaySteps: defaultRelaySteps(), relayFlow: cloneFlow(defaultRelayFlow()), agentsUnset: true }, cards: [], removedCost: {}, costLog: [], weeklyResetAt: 0, notifications: [], schedules: [], cycles: [], ciRuns: [], flakyDismissed: {} };
     this.timer = null;
     this.load();
   }
@@ -708,6 +725,8 @@ class Store {
       this.data.weeklyResetAt = Number(raw.weeklyResetAt) || 0;
       this.data.schedules = cleanSchedules(raw.schedules);
       this.data.cycles = cleanCycles(raw.cycles);
+      this.data.ciRuns = Flaky.cleanRuns(raw.ciRuns);
+      this.data.flakyDismissed = Flaky.cleanDismissed(raw.flakyDismissed);
       migrateSettings(this.data.settings, raw.settings || {}, this.data.cards);
       this.data.settings.cycleView = cleanCycleView(this.data.settings.cycleView);
       this.data.settings.sharedRepos = cleanSharedRepos(this.data.settings.sharedRepos);
@@ -820,6 +839,37 @@ class Store {
   }
 
   // タスクスケジューラのスケジュール（全リポジトリの分。動かすときはタブを開いていないリポジトリの分も使う）
+  // ---------- 不安定なテスト（CI のチェック・マージキューのテスト） ----------
+
+  /** チェックの結果を1つ記録する（同じ結果が続くときは記録しない） @returns {boolean} */
+  recordCheck(entry) {
+    const added = Flaky.recordRun(this.data.ciRuns, entry);
+    Flaky.prune(this.data.ciRuns);
+    if (added) this.save();
+    return added;
+  }
+
+  /** そのタスクで前に落ちたことのあるチェックの名前 */
+  checksFailedBefore(repo, cardId) {
+    return Flaky.failedBefore(this.data.ciRuns, repo, cardId);
+  }
+
+  isFlakyCheck(repo, name) {
+    return Flaky.isFlaky(this.data.ciRuns, repo, name, { dismissed: this.data.flakyDismissed });
+  }
+
+  /** リポジトリの不安定なチェックの一覧（新しい順） */
+  flakyChecks(repo) {
+    return Flaky.flakyList(this.data.ciRuns, repo, { dismissed: this.data.flakyDismissed });
+  }
+
+  /** 一覧から外す（今までの記録は数えない。このあとまた揺れたら、また不安定と出す） */
+  dismissFlakyCheck(repo, name) {
+    const m = (this.data.flakyDismissed[repo] = this.data.flakyDismissed[repo] || {});
+    m[name] = Date.now();
+    this.save();
+  }
+
   get schedules() {
     return this.data.schedules;
   }
@@ -944,6 +994,7 @@ module.exports = {
   SHARED_SPEC,
   cleanPortCount,
   cleanPortStart,
+  cleanVisualText,
   MAX_PORT_COUNT,
   cleanSharedRepos,
   sharedInfoOf,

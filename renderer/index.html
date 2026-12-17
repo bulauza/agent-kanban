@@ -32,6 +32,7 @@
         <button id="moreBtn" class="btn ghost more-btn" type="button" title="その他" aria-label="その他" aria-haspopup="menu" aria-expanded="false" aria-controls="moreMenu"><span data-icon="more"></span></button>
         <div id="moreMenu" class="nav-menu more-menu hidden" role="menu" aria-label="その他">
           <button id="mobileBtn" class="nav-item" role="menuitem" title="スマホから使う: 外からスマホのブラウザでボードを見て、指示・承認・回答をします"><span data-icon="phone"></span><span>スマホ</span></button>
+          <button id="worktreesBtn" class="nav-item" role="menuitem" title="完了・放置した worktree を、大きさ（node_modules を含む）と一緒に一覧して、まとめて消します"><span data-icon="folder"></span><span>worktree の片付け</span></button>
           <button id="sessionsBtn" class="nav-item" role="menuitem" title="Claude Code の会話（セッション）を一覧して消します（タスクとは別に管理できます）"><span data-icon="clock"></span><span>セッション</span></button>
         </div>
       </div>
@@ -57,6 +58,7 @@
           <button data-tab="worktree" class="tab" title="worktree の作業状況（コミット・未コミットの変更・ベースとの関係）を見ます">worktree</button>
           <button data-tab="diff" class="tab">差分</button>
           <button data-tab="browser" class="tab" id="browserTab" title="このタスクの開発サーバーを内蔵ブラウザで開きます。デザインモードで画面の部品をクリックすると、その HTML・CSS とスクリーンショットをエージェントに渡せます">ブラウザ</button>
+          <button data-tab="compare" class="tab hidden" id="compareTab" title="変更の前（ベース）と後（このタスク）の同じページを並べて、違うところに色を付けて見ます">画面</button>
           <button data-tab="progress" class="tab" id="progressTab" title="全体の進み具合（エージェントの TODO・Pipelineのどの工程まで終わったか・サブタスクがいくつ終わったか）を見ます">進捗</button>
           <button data-tab="subtasks" class="tab hidden" id="subtasksTab" title="サブタスクごとの状態を見ます。開始・取り込み・状態の変更もここでできます">サブタスク</button>
           <button data-tab="btw" class="tab" id="btwTab" title="実行中のエージェントに、作業を止めずにメッセージを送ります">btw</button>
@@ -104,6 +106,8 @@
     <script src="locales/browser.js"></script>
     <script src="locales/cli.js"></script>
     <script src="locales/columns.js"></script>
+    <script src="locales/worktrees.js"></script>
+    <script src="locales/flaky.js"></script>
     <script src="issue-ref.js"></script>
     <script src="icons.js"></script>
     <script src="diff-parse.js"></script>
@@ -124,11 +128,14 @@
     <script src="flow-view.js"></script>
     <script src="agent-sprite.js"></script>
     <script src="progress-eta.js"></script>
+    <script src="budget.js"></script>
     <script src="locales/terminal.js"></script>
     <script src="../node_modules/@xterm/xterm/lib/xterm.js"></script>
     <script src="../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
     <script src="terminal-view.js"></script>
+    <script src="locales/compare.js"></script>
     <script src="browser-view.js"></script>
+    <script src="compare-view.js"></script>
     <script src="renderer.js"></script>
     <script src="columns-editor.js"></script>
     <script src="scheduler-view.js"></script>

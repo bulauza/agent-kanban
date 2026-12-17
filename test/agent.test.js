@@ -524,6 +524,94 @@ test('CI が失敗したら、エージェントが直して push し、通っ�
   assert.throws(() => agents.fixCi(c.id), /CI は失敗していません/);
 });
 
+test('不安定なテスト: 記録して見分け、不安定なものだけが落ちたら、直させる前に1回だけやり直す', async () => {
+  const { agents, store, c, setPr } = await setupPr('flaky');
+  const head = () => execFileSync('git', ['rev-parse', 'HEAD'], { cwd: c.worktreePath }).toString().trim();
+  const logText = () => agents.logs(c.id).map((l) => l.text).join('\n');
+  const sha = head();
+  const name = 'Test / e2e';
+  const failed = (s) => ({ state: 'FAILURE', sha: s, total: 2, passed: 1, pending: 0, failed: [{ name, url: 'https://github.com/o/r/actions/runs/7/job/1' }], ok: ['Test / unit'] });
+  const reruns = [];
+  agents.rerunChecks = async (card, checks) => {
+    reruns.push(checks.map((x) => x.name));
+    return { rerun: 1, skipped: [] };
+  };
+
+  // ほかのタスクで、同じコミットのまま落ちたあとに通った記録がある → 不安定
+  store.recordCheck({ repo: c.repoPath, name, card: 'other', sha: 'x1', ok: false, at: Date.now() - 1000 });
+  store.recordCheck({ repo: c.repoPath, name, card: 'other', sha: 'x1', ok: true, at: Date.now() - 500 });
+  assert.strictEqual(store.isFlakyCheck(c.repoPath, name), true);
+  assert.deepStrictEqual(store.flakyChecks(c.repoPath).map((x) => x.name), [name]);
+
+  // 落ちたのが不安定なテストだけなら、エージェントに直させずにやり直す
+  setPr({ headRefOid: sha, checks: failed(sha) });
+  await agents.checkPullRequests();
+  assert.deepStrictEqual(reruns, [[name]]);
+  assert.strictEqual(c.status, 'review');
+  assert.ok(!c.ciFix);
+  assert.match(logText(), /1回だけ自動でやり直します/);
+
+  // やり直しが動き出す前に、前の失敗が見えても待つ
+  await agents.checkPullRequests();
+  assert.strictEqual(reruns.length, 1);
+  assert.ok(!c.ciFix);
+
+  // 動き出して通ったら、通ったと記録する
+  setPr({ headRefOid: sha, checks: { state: 'PENDING', sha, total: 2, passed: 1, pending: 1, failed: [], ok: ['Test / unit'] } });
+  await agents.checkPullRequests();
+  setPr({ headRefOid: sha, checks: { state: 'SUCCESS', sha, total: 2, passed: 2, pending: 0, failed: [], ok: ['Test / unit', name] } });
+  await agents.checkPullRequests();
+  assert.match(logText(), /やり直したら CI が通りました/);
+  assert.strictEqual(c.flakyRetry, null);
+  assert.strictEqual(store.flakyChecks(c.repoPath)[0].tasks, 2);
+
+  // 新しいコミット: やり直しても落ちたら、そこでエージェントに直してもらう（不安定なテストだと伝える）
+  fs.writeFileSync(path.join(c.worktreePath, 'f.txt'), '1');
+  execFileSync('git', ['add', 'f.txt'], { cwd: c.worktreePath });
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'f'], { cwd: c.worktreePath });
+  const sha2 = head();
+  setPr({ headRefOid: sha2, checks: failed(sha2) });
+  await agents.checkPullRequests();
+  assert.strictEqual(reruns.length, 2);
+  setPr({ headRefOid: sha2, checks: { state: 'PENDING', sha: sha2, total: 2, passed: 1, pending: 1, failed: [], ok: [] } });
+  await agents.checkPullRequests();
+  setPr({ headRefOid: sha2, checks: failed(sha2) });
+  await agents.checkPullRequests();
+  assert.strictEqual(reruns.length, 2, 'やり直しは同じコミットで1回だけ');
+  assert.match(logText(), /やり直しても CI が落ちました/);
+  assert.strictEqual(c.ciFix.attempts, 1);
+  assert.match(logText(), /不安定なテスト: このタスクと関係なく/);
+  await waitFor(() => c.status === 'review' && !c.ciFix.running);
+
+  // 一覧から外すと、それまでの記録は数えない
+  store.dismissFlakyCheck(c.repoPath, name);
+  assert.deepStrictEqual(store.flakyChecks(c.repoPath), []);
+});
+
+test('不安定なテスト: 不安定でないチェックも落ちたときは、やり直さずに直してもらう。やり直せないときも直してもらう', async () => {
+  const { agents, store, c, setPr } = await setupPr('flaky mixed');
+  const head = () => execFileSync('git', ['rev-parse', 'HEAD'], { cwd: c.worktreePath }).toString().trim();
+  const sha = head();
+  store.recordCheck({ repo: c.repoPath, name: 'flaky', card: 'o', sha: 'a', ok: false, at: Date.now() - 10 });
+  store.recordCheck({ repo: c.repoPath, name: 'flaky', card: 'o', sha: 'a', ok: true, at: Date.now() - 5 });
+  let reruns = 0;
+  agents.rerunChecks = async () => {
+    reruns++;
+    throw new Error('no');
+  };
+  setPr({ headRefOid: sha, checks: { state: 'FAILURE', sha, total: 2, passed: 0, pending: 0, failed: [{ name: 'flaky', url: null }, { name: 'real', url: null }], ok: [] } });
+  await agents.checkPullRequests();
+  assert.strictEqual(reruns, 0);
+  assert.strictEqual(c.ciFix.attempts, 1);
+  await waitFor(() => c.status === 'review' && !c.ciFix.running);
+
+  const card2 = agents.createCard({ title: 'x', prompt: 'x' });
+  const r = await agents.runTestWithFlakyRetry(card2, { name: 'flaky', sha: 's', runTest: async () => (reruns++ === 0 ? false : true) });
+  assert.deepStrictEqual(r, { ok: true, retried: true, flaky: true });
+  const r2 = await agents.runTestWithFlakyRetry(card2, { name: 'stable', sha: 's', runTest: async () => false });
+  assert.deepStrictEqual(r2, { ok: false, retried: false, flaky: false });
+});
+
 test('PR のレビューコメント: カードに載せ、直してもらって push し、返信して解決する。自動は設定で、続けて 3 回まで', async () => {
   const { agents, store, c, setPr } = await setupPr('review fix');
   const head = () => execFileSync('git', ['rev-parse', 'HEAD'], { cwd: c.worktreePath }).toString().trim();

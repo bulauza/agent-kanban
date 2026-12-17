@@ -814,6 +814,8 @@ body.resizing-row { cursor: row-resize; user-select: none; }
 .int-banner { padding: 8px 16px; background: color-mix(in srgb, var(--warn) 12%, var(--panel)); border-bottom: 1px solid color-mix(in srgb, var(--warn) 50%, transparent); font-size: 12.5px; display: flex; align-items: center; gap: 10px; }
 .int-box { margin-top: 10px; padding: 10px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--warn) 50%, transparent); background: color-mix(in srgb, var(--warn) 8%, var(--panel)); }
 .int-box p { margin: 6px 0; }
+.budget-raise { display: inline-flex; align-items: center; gap: 4px; margin-right: 6px; font-size: 12px; }
+.budget-raise input { width: 90px; }
 .int-quick { margin-top: 6px; }
 
 /* ローディング（マージ・push など時間のかかる操作の最中） */
@@ -872,6 +874,10 @@ body.resizing-row { cursor: row-resize; user-select: none; }
 .orch-chip.agent { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
 .orch-chip.relay { background: color-mix(in srgb, var(--run) 16%, transparent); color: var(--run); }
 .orch-chip.compete { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.orch-chip.mqueue { background: color-mix(in srgb, var(--ok, #22c55e) 14%, transparent); color: var(--ok, #16a34a); }
+.orch-chip.mqueue.active { animation: mq-pulse 1.6s ease-in-out infinite; }
+@keyframes mq-pulse { 50% { opacity: 0.55; } }
+.d-actions > .orch-chip.mqueue { align-self: center; }
 .orch-chip.slack { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
 .orch-chip.schedule { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
 .relay-bar { display: flex; gap: 3px; margin: 2px 0 4px; }
@@ -1320,7 +1326,7 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 .bv-design { flex: none; white-space: nowrap; }
 .bv-server { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 4px 10px; border-bottom: 1px solid var(--line); }
 .bv-server:empty { display: none; }
-.bv-ok { color: var(--ok, #3fb950); }
+.bv-ok { color: var(--ok); }
 .bv-stage { position: relative; flex: 1; min-height: 120px; background: #fff; }
 .bv-stage webview { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .d-browser.designing .bv-stage { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -1433,3 +1439,37 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 .card-parent .fam-dot { flex-shrink: 0; width: 8px; height: 8px; border-radius: 999px; background: var(--fam); }
 .card-parent .cp-label { flex-shrink: 0; font-weight: 700; color: var(--muted); }
 .card-parent .cp-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+
+/* worktree の片付け */
+.wc-tools { flex-wrap: wrap; gap: 8px 12px; }
+.wc-days { width: 64px; display: inline-block; margin-left: 4px; }
+.wc-summary { margin: 0 0 8px; }
+.wc-repo { padding: 8px 10px 4px; border-bottom: 1px solid var(--line); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wc-size { flex: none; align-self: center; text-align: right; white-space: nowrap; }
+.wc-kind { font-size: 11px; padding: 0 6px; margin-right: 4px; }
+.wc-kind.wc-done { color: var(--ok); }
+.wc-kind.wc-stale { color: var(--warn); }
+.wc-kind.wc-orphan, .wc-kind.wc-external { color: var(--err); }
+
+/* 詳細の「画面」タブ: 変更の前と後を並べる（renderer/compare-view.js） */
+.vc-head { display: flex; align-items: center; gap: 10px; justify-content: space-between; margin-bottom: 10px; }
+.vc-status { display: flex; align-items: center; gap: 8px; font-size: 13px; white-space: pre-wrap; }
+.vc-status.err { color: var(--danger, #e5534b); }
+.vc-page { margin: 14px 0 22px; }
+.vc-page-title { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 13px; }
+.vc-badge { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); }
+.vc-badge.diff { color: #fff; background: #d73a3a; border-color: #d73a3a; }
+.vc-badge.same { color: var(--muted); }
+.vc-badge.err { color: var(--danger, #e5534b); }
+.vc-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; align-items: start; }
+.vc-grid figure { margin: 0; min-width: 0; }
+.vc-grid figcaption { font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+.vc-grid img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 4px; cursor: zoom-in; background: #fff; }
+.vc-grid.vc-zoom-base, .vc-grid.vc-zoom-task, .vc-grid.vc-zoom-diff { grid-template-columns: minmax(0, 1fr); }
+.vc-grid.vc-zoom-base figure:not(:nth-child(1)), .vc-grid.vc-zoom-task figure:not(:nth-child(2)), .vc-grid.vc-zoom-diff figure:not(:nth-child(3)) { display: none; }
+.vc-grid[class*='vc-zoom-'] img { cursor: zoom-out; }
+.vc-settings-box { margin-top: 8px; padding-left: 22px; }
+.vc-pw-row { display: flex; align-items: center; gap: 8px; margin: 2px 0 6px; }
+/* 「学んだこと」の提案 */
+.d-learn .ln-item { margin: 6px 0 8px; }
+.d-learn .ln-text { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: inherit; }

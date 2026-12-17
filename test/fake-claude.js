@@ -242,6 +242,12 @@ async function turn(prompt, sessionId) {
     let all = '';
     process.stdin.setEncoding('utf8');
     for await (const chunk of process.stdin) all += chunk;
+    // 「学んだこと」を頼まれたら、FAKE_LEARN（なければ「なし」）を返す
+    if (all.includes('このリポジトリでのはまりどころ')) {
+      if (process.env.FAKE_ARGS_LOG) fs.appendFileSync(process.env.FAKE_ARGS_LOG, `${JSON.stringify({ kind: 'learn', prompt: all })}\n`);
+      process.stdout.write(`${process.env.FAKE_LEARN || 'なし'}\n`);
+      process.exit(0);
+    }
     if (process.env.FAKE_BRANCH_FAIL) {
       process.stderr.write('boom\n');
       process.exit(1);
