@@ -167,6 +167,7 @@
   function cardHtml(s) {
     const tags = [];
     if (s.issues) tags.push(`<span class="sched-tag">${tr('Issue の監視')}</span>`);
+    if (s.digest) tags.push(`<span class="sched-tag">${tr('日・週のまとめ')}</span>`);
     if (!s.enabled) tags.push(`<span class="sched-tag off">${tr('停止中')}</span>`);
     if (s.lastStatus === 'failed') tags.push(`<span class="sched-tag err">${icon('alert')}${tr('前回は失敗')}</span>`);
     return `<button type="button" class="sched-card ${s.enabled ? '' : 'off'}" data-sched-id="${esc(s.id)}">
@@ -239,7 +240,46 @@
     return fmtDateTime(s.nextRunAt) || tr('予定なし');
   }
 
+  // まとめの設定を、画面に出す言葉にする
+  function digestPeriodText(d) {
+    return d.period === 'week' ? tr('この7日間') : tr('この24時間');
+  }
+  function digestTargetText(d) {
+    return [d.scope === 'all' ? tr('すべてのプロジェクト') : tr('このプロジェクト'), d.targets.map((t) => (t === 'slack' ? 'Slack' : 'Notion')).join(tr('・'))].join(' → ');
+  }
+
+  function digestDetailHtml(s) {
+    const row = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
+    const resumable = canResume(s);
+    const toggle = s.enabled
+      ? `<button class="btn ghost" data-sched-do="toggle">${tr('停止')}</button>`
+      : `<button class="btn ghost" data-sched-do="toggle" ${resumable ? '' : `disabled title="${esc(tr('日時が過ぎています。「編集」で日時を変えてください'))}"`}>${tr('再開')}</button>`;
+    const off = !state.board.settings.digestEnabled;
+    return `<h2>${icon('calendar')}${esc(s.title)}</h2>
+      <dl class="sched-info">
+        ${row(tr('種類'), esc(tr('日・週のまとめを書く')))}
+        ${row(tr('繰り返し'), esc(ruleText(s)))}
+        ${row(tr('次回の実行'), esc(nextRunText(s)))}
+        ${row(tr('最終実行日'), esc(fmtDateTime(s.lastRunAt) || tr('未実行')))}
+        ${row(tr('まとめる期間'), esc(digestPeriodText(s.digest)))}
+        ${row(tr('投稿先'), esc(digestTargetText(s.digest)))}
+      </dl>
+      ${off ? `<p class="sched-error">${icon('alert')}${esc(tr('日・週のまとめは設定でオフになっています。オンにするまで、時刻になっても見送ります'))}</p>` : ''}
+      ${s.lastStatus === 'failed' && s.lastError ? `<p class="sched-error">${icon('alert')}${esc(s.lastError)}</p>` : ''}
+      <h3 class="sched-h3">${tr('実行履歴')}</h3>
+      ${(s.runs || []).length ? `<ul class="sched-runs">${s.runs.map(runRowHtml).join('')}</ul>` : `<p class="muted small">${tr('まだ実行していません')}</p>`}
+      <div class="modal-actions sched-actions">
+        <button class="btn danger" data-sched-do="delete">${tr('削除')}</button>
+        <span class="spacer"></span>
+        <button class="btn ghost" data-sched-do="close">${tr('閉じる')}</button>
+        <button class="btn ghost" data-sched-do="edit">${tr('編集')}</button>
+        ${toggle}
+        <button class="btn primary" data-sched-do="digest" title="${esc(tr('まとめを作って、次回を待たずに投稿します'))}">${tr('今すぐ実行')}</button>
+      </div>`;
+  }
+
   function detailHtml(s) {
+    if (s.digest) return digestDetailHtml(s);
     const row = (k, v) => `<dt>${k}</dt><dd>${v}</dd>`;
     const resumable = canResume(s);
     const toggle = s.enabled
@@ -307,6 +347,7 @@
     const act = b.dataset.schedDo;
     if (act === 'close') closeModal();
     else if (act === 'edit') openEditor({ schedule: s });
+    else if (act === 'digest') await runBusy(tr('まとめを投稿しています…'), async () => toast(await api.runSchedule({ id: s.id }), 'ok'));
     else if (act === 'run') await runBusy(tr('タスクを作って開始しています…'), () => api.runSchedule({ id: s.id, start: true }), tr('タスクを作って開始しました'));
     else if (act === 'check') {
       await runBusy(tr('Issue を確認しています…'), async () => {
@@ -372,6 +413,21 @@
     </div>`;
   }
 
+  // 日・週のまとめの入力欄
+  function digestFieldsHtml(d) {
+    const opt = (v, cur, label) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${label}</option>`;
+    const on = new Set(d.targets);
+    return `<div id="schedDigestBox">
+      <label class="field"><span>${tr('まとめる期間')}</span><select id="schedDigestPeriod">${opt('day', d.period, tr('この24時間'))}${opt('week', d.period, tr('この7日間'))}</select></label>
+      <label class="field"><span>${tr('対象')}</span><select id="schedDigestScope">${opt('repo', d.scope, tr('このプロジェクト'))}${opt('all', d.scope, tr('すべてのプロジェクト'))}</select></label>
+      <div class="field"><span>${tr('投稿先（複数選べます）')}</span><div class="sched-wds">
+        <label class="sched-wd"><input type="checkbox" id="schedDigestSlack" ${on.has('slack') ? 'checked' : ''} /><span>Slack</span></label>
+        <label class="sched-wd"><input type="checkbox" id="schedDigestNotion" ${on.has('notion') ? 'checked' : ''} /><span>Notion</span></label>
+      </div></div>
+      <p class="field-note">${tr('時刻になったら、カードは作らずに、マージしたもの・レビュー待ち・止まっているもの・使った金額の文章を投稿します。投稿先は設定の「連携」の Slack（通知を投稿するチャンネル）と Notion（まとめを書き込むページ）です。')}</p>
+    </div>`;
+  }
+
   // ソースを変更しないタスクで使えない組み合わせは、無人で失敗する前にここで止める
   function readOnlyError(agent, readOnly) {
     if (!readOnly) return '';
@@ -388,6 +444,8 @@
     if (!state.board.settings.repoPath) return chooseRepo();
     const base = defaultRule();
     const draft = schedule || (fromCard ? draftFromCard(fromCard) : { issues: null, title: '', prompt: '', skill: state.board.settings.defaultSkill || null, agent: undefined, model: '', readOnly: false });
+    // まとめは設定でオンのときだけ選べる（オフのあとで、もう登録してあるまとめを編集するときは選んだままにする）
+    const digestOk = !!state.board.settings.digestEnabled || !!draft.digest;
     const rule = { ...base, ...(schedule ? schedule.rule : {}) };
     const files = fromCard ? (fromCard.attachments || []).length : 0;
     openModal(
@@ -396,15 +454,19 @@
        <label class="field"><span>${tr('種類')}</span><select id="schedType">
          <option value="" ${draft.issues ? '' : 'selected'}>${tr('タスクを実行する')}</option>
          <option value="issues" ${draft.issues ? 'selected' : ''}>${tr('Issue の監視（新しい Issue ごとにカードを作る）')}</option>
+         ${digestOk ? `<option value="digest" ${draft.digest ? 'selected' : ''}>${tr('日・週のまとめを書く（カードは作らずに投稿する）')}</option>` : ''}
        </select></label>
        ${issueFieldsHtml(draft.issues || { labels: [], author: '', autoStart: false })}
+       ${digestOk ? digestFieldsHtml(draft.digest || { period: 'day', scope: 'repo', targets: ['slack'] }) : ''}
        <label class="field"><span id="schedTitleLabel"></span><input id="schedTitle" value="${esc(draft.title)}" /></label>
+       <div id="schedTaskBox">
        ${agentFieldHtml('sched', draft.agent)}
        <p id="schedAgentLost" class="field-note warn hidden"></p>
        ${modelFieldHtml('sched', draft.model || '')}
        <div class="field"><span id="schedPromptLabel"></span><div id="schedSkill" class="skill-slot"></div><textarea id="schedPrompt" rows="8">${esc(draft.prompt)}</textarea></div>
+       </div>
        ${ruleFieldsHtml(rule)}
-       <label class="check" title="${esc(tr('SQL を作るだけ・調べるだけなど、ソースコードを変えないタスクにします'))}"><input type="checkbox" id="schedReadOnly" ${draft.readOnly ? 'checked' : ''} /> ${tr('ソースを変更しない（調べもの・SQL などの生成だけ）')}</label>
+       <label class="check" id="schedReadOnlyBox" title="${esc(tr('SQL を作るだけ・調べるだけなど、ソースコードを変えないタスクにします'))}"><input type="checkbox" id="schedReadOnly" ${draft.readOnly ? 'checked' : ''} /> ${tr('ソースを変更しない（調べもの・SQL などの生成だけ）')}</label>
        <label class="check" id="schedCatchUpBox" title="${esc(tr('アプリを閉じていた・スリープしていたなどで10分より遅れたときは、ふつうは見送って次回へ進みます。チェックを付けると、起動してから1回だけ実行します'))}"><input type="checkbox" id="schedCatchUp" ${draft.catchUp ? 'checked' : ''} /> ${tr('時刻を過ぎていたら、起動後に1回だけ追いつく')}</label>
        <div class="modal-actions"><button class="btn ghost" id="schedCancel">${tr('キャンセル')}</button><button class="btn primary" id="schedOk">${schedule ? tr('保存（Ctrl/⌘ + Enter）') : tr('登録（Ctrl/⌘ + Enter）')}</button></div>`,
       () => {
@@ -422,12 +484,17 @@
         $('schedKind').onchange = showRuleFields;
         showRuleFields();
         const watching = () => $('schedType').value === 'issues';
+        const digesting = () => $('schedType').value === 'digest';
         const showType = () => {
           const on = watching();
+          const dg = digesting();
           $('schedIssueBox').classList.toggle('hidden', !on);
+          if ($('schedDigestBox')) $('schedDigestBox').classList.toggle('hidden', !dg);
+          $('schedTaskBox').classList.toggle('hidden', dg); // まとめはエージェントを動かさない
+          $('schedReadOnlyBox').classList.toggle('hidden', dg);
           $('schedCatchUpBox').classList.toggle('hidden', on); // 監視は遅れても必ず確認する
           $('schedAutoWarn').classList.toggle('hidden', !on || !$('schedAutoStart').value);
-          $('schedTitleLabel').textContent = on ? tr('スケジュール名（省略できます）') : tr('タスク名（省略すると指示の1行目）');
+          $('schedTitleLabel').textContent = on || dg ? tr('スケジュール名（省略できます）') : tr('タスク名（省略すると指示の1行目）');
           $('schedPromptLabel').textContent = on ? tr('追加の指示（省略できます。Issue の内容に加えてエージェントに伝えます）') : tr('エージェントへの指示');
           $('schedPrompt').placeholder = on ? '' : tr('毎回エージェントに頼むことを具体的に書いてください。');
         };
@@ -443,12 +510,17 @@
         showType();
         const leave = () => (schedule ? openDetail(schedule.id) : closeModal());
         const submit = async () => {
-          const prompt = $('schedPrompt').value.trim();
-          if (!prompt && !watching()) return toast(tr('エージェントへの指示を入れてください'));
+          const dg = digesting();
+          const prompt = dg ? '' : $('schedPrompt').value.trim();
+          if (!prompt && !watching() && !dg) return toast(tr('エージェントへの指示を入れてください'));
           const { rule: nextRule, error } = readRule(schedule && schedule.rule ? schedule.rule.at : undefined);
           if (error) return toast(error);
+          const digest = dg
+            ? { period: $('schedDigestPeriod').value, scope: $('schedDigestScope').value, targets: [...($('schedDigestSlack').checked ? ['slack'] : []), ...($('schedDigestNotion').checked ? ['notion'] : [])] }
+            : null;
+          if (digest && !digest.targets.length) return toast(tr('まとめの投稿先を1つ以上選んでください'));
           const agent = sel.value;
-          const readOnly = $('schedReadOnly').checked;
+          const readOnly = !dg && $('schedReadOnly').checked;
           const roErr = readOnlyError(agent, readOnly);
           if (roErr) return toast(roErr);
           const data = {
@@ -461,6 +533,7 @@
             catchUp: $('schedCatchUp').checked,
             rule: nextRule,
             issues: watching() ? { labels: $('schedLabels').value, author: $('schedAuthor').value, autoStart: !!$('schedAutoStart').value } : null,
+            digest,
           };
           let done = false;
           await runBusy(tr('スケジュールを保存しています…'), async () => {
