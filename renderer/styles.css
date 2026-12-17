@@ -1613,3 +1613,19 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 .dv-risk li { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .dv-risk-file { font-family: var(--mono); font-size: 11px; padding: 0 6px; border-radius: 4px; border: 1px solid var(--line); background: var(--panel-2); color: inherit; cursor: pointer; }
 .dv-risk-file:hover { border-color: var(--accent); }
+
+/* 詳細の「動作確認」タブ: エージェントが内蔵ブラウザで操作したときの録画（renderer/verify-view.js） */
+.av-status { display: flex; align-items: center; gap: 8px; font-size: 13px; margin-bottom: 10px; }
+.av-run { margin: 12px 0 22px; }
+.av-run-title { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.av-badge { font-size: 11px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); }
+.av-badge.pass { color: #fff; background: var(--ok, #2da44e); border-color: var(--ok, #2da44e); }
+.av-badge.fail { color: #fff; background: #d73a3a; border-color: #d73a3a; }
+.av-badge.unfinished { color: var(--muted); }
+.av-summary { margin: 4px 0 8px; font-size: 13px; white-space: pre-wrap; }
+.av-body { display: grid; grid-template-columns: minmax(0, 3fr) minmax(180px, 1fr); gap: 12px; align-items: start; }
+.av-gif { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
+.av-steps { margin: 0; padding-left: 20px; font-size: 12px; line-height: 1.6; word-break: break-word; }
+.av-steps li.err { color: var(--danger, #e5534b); }
+.av-step-err { font-size: 11px; opacity: 0.85; }
+@media (max-width: 720px) { .av-body { grid-template-columns: minmax(0, 1fr); } }

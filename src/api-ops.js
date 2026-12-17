@@ -40,6 +40,8 @@ function taskDetail(c) {
     baseBranch: c.baseBranch || '',
     // 画面の比較（変更の前と後）の結果。レビューの判断に使えるよう、ページごとの違いの割合を出す
     visualCompare: c.visualCompare ? { state: c.visualCompare.state, error: c.visualCompare.error || '', pages: (c.visualCompare.pages || []).map((p) => ({ path: p.path, changed: !!p.changed, ratio: p.ratio || 0, error: p.error || '' })) } : null,
+    // エージェント自身による画面での動作確認（録画の結果）。GIF の中身は入れない
+    agentVerify: c.agentVerify ? { active: !!c.agentVerify.active, runs: (c.agentVerify.runs || []).map((r) => ({ id: r.id, result: r.result, summary: r.summary || '', steps: (r.steps || []).map((x) => ({ action: x.action, detail: x.detail || '', ok: !!x.ok, error: x.error || '' })), frames: r.frames || 0, endedAt: r.endedAt || 0 })) } : null,
     // 差分の「危ないところ」（renderer/diff-risk.js）。自動レビューの指摘の重みづけに使えるよう、理由とファイルごとの度合いを出す
     risk: c.risk ? { level: c.risk.level, reasons: (c.risk.reasons || []).map((r) => ({ kind: r.kind, level: r.level, files: r.files || [], count: r.count || 0 })), files: c.risk.files || {}, lines: c.risk.lines || 0 } : null,
     error: c.error || '',
