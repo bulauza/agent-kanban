@@ -43,9 +43,9 @@
       ${it.summary ? `<code class="perm-summary">${esc(it.summary)}</code>` : ''}
       <details><summary>${tr('入力の全文')}</summary><pre>${esc(it.detail)}</pre></details>
       <div class="ib-actions">
-        <button class="btn ib-btn allow" data-ib="allow">${tr('許可')} ${kbd('Y')}</button>
-        <button class="btn ib-btn deny" data-ib="deny">${tr('拒否')} ${kbd('N')}</button>
-        <button class="btn ib-btn ghost" data-ib="always" title="${esc(tr('このタスクでは {toolName} を今後も自動で許可', { toolName: it.toolName }))}">${tr('常に許可')} ${kbd('A')}</button>
+        <button class="btn ib-btn allow" data-ib="allow">${icon('check')}${tr('許可')} ${kbd('Y')}</button>
+        <button class="btn ib-btn deny" data-ib="deny">${icon('x')}${tr('拒否')} ${kbd('N')}</button>
+        <button class="btn ib-btn always" data-ib="always" title="${esc(tr('このタスクでは {toolName} を今後も自動で許可', { toolName: it.toolName }))}">${icon('zap')}${tr('常に許可')} ${kbd('A')}</button>
         <input class="deny-reason" placeholder="${esc(tr('拒否する理由（任意）'))}" />
       </div>`;
   }
@@ -58,16 +58,16 @@
         (it) => `<li class="ib-row" data-item="${esc(it.key)}">
           ${metaHtml(it)}
           ${it.summary ? `<code class="perm-summary">${esc(it.summary)}</code>` : ''}
-          <span class="ib-row-actions"><button class="btn ib-btn-one allow" data-ib-one="allow">${tr('許可')}</button><button class="btn ib-btn-one deny" data-ib-one="deny">${tr('拒否')}</button></span>
+          <span class="ib-row-actions"><button class="btn ib-btn-one allow" data-ib-one="allow">${icon('check')}${tr('許可')}</button><button class="btn ib-btn-one deny" data-ib-one="deny">${icon('x')}${tr('拒否')}</button></span>
         </li>`,
       )
       .join('');
     return `<div class="perm-title">${icon('alert')}${tr('似た承認が {n} 件: <b>{label}</b>', { n, label: esc(e.label) })}</div>
       <ul class="ib-rows">${rows}</ul>
       <div class="ib-actions">
-        <button class="btn ib-btn allow" data-ib="allow">${tr('この {n} 件をまとめて許可', { n })} ${kbd('Y')}</button>
-        <button class="btn ib-btn deny" data-ib="deny">${tr('まとめて拒否')} ${kbd('N')}</button>
-        <button class="btn ib-btn ghost" data-ib="always" title="${esc(tr('これらのタスクでは {toolName} を今後も自動で許可', { toolName: tools }))}">${tr('まとめて常に許可')} ${kbd('A')}</button>
+        <button class="btn ib-btn allow" data-ib="allow">${icon('check')}${tr('この {n} 件をまとめて許可', { n })} ${kbd('Y')}</button>
+        <button class="btn ib-btn deny" data-ib="deny">${icon('x')}${tr('まとめて拒否')} ${kbd('N')}</button>
+        <button class="btn ib-btn always" data-ib="always" title="${esc(tr('これらのタスクでは {toolName} を今後も自動で許可', { toolName: tools }))}">${icon('zap')}${tr('まとめて常に許可')} ${kbd('A')}</button>
         <input class="deny-reason" placeholder="${esc(tr('拒否する理由（任意）'))}" />
       </div>`;
   }
@@ -79,8 +79,8 @@
         <div class="q-title">${icon('question')}${tr('{who} からの質問', { who })}</div>
         ${questionItemsHtml(`ib-${it.reqId}`, it.questions)}
         <div class="ib-actions">
-          <button class="btn ib-btn primary" data-ib="allow">${tr('回答する')} ${kbd('Y')}</button>
-          <button class="btn ib-btn ghost" data-ib="deny" title="${esc(tr('{who} に、妥当だと思う方法で進めてもらいます', { who: agentShort(it.card.agent || 'claude') }))}">${tr('答えずに続ける')} ${kbd('N')}</button>
+          <button class="btn ib-btn primary" data-ib="allow">${icon('send')}${tr('回答する')} ${kbd('Y')}</button>
+          <button class="btn ib-btn skip" data-ib="deny" title="${esc(tr('{who} に、妥当だと思う方法で進めてもらいます', { who: agentShort(it.card.agent || 'claude') }))}">${icon('arrowRight')}${tr('答えずに続ける')} ${kbd('N')}</button>
         </div>
       </div>`;
   }
@@ -92,8 +92,8 @@
         ${questionItemsHtml(`ib-spec-${it.card.id}`, it.questions)}
         <div class="q-item"><div class="q-head">${tr('補足（任意）')}</div><textarea class="q-note" rows="2"></textarea></div>
         <div class="ib-actions">
-          <button class="btn ib-btn primary" data-ib="allow">${tr('回答して送る')} ${kbd('Y')}</button>
-          <button class="btn ib-btn ghost" data-ib="deny" title="${esc(tr('答えていない質問は、妥当な案で決めてもらいます'))}">${tr('おまかせで進める')} ${kbd('N')}</button>
+          <button class="btn ib-btn primary" data-ib="allow">${icon('send')}${tr('回答して送る')} ${kbd('Y')}</button>
+          <button class="btn ib-btn skip" data-ib="deny" title="${esc(tr('答えていない質問は、妥当な案で決めてもらいます'))}">${icon('arrowRight')}${tr('おまかせで進める')} ${kbd('N')}</button>
         </div>
       </div>`;
   }
