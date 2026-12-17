@@ -1614,7 +1614,7 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 .d-bg .bg-tasks { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--muted); }
 .bg-tasks li { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .bg-tasks .bg-desc { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.bg-tasks .bg-type { flex: none; font-size: 11px; padding: 0 6px; border-radius: 8px; background: var(--chip, rgba(127,127,127,.15)); color: var(--muted); }
+.bg-tasks .bg-type { flex: none; font-size: 11px; padding: 0 6px; border-radius: 8px; background: var(--chip, color-mix(in srgb, var(--surface-3) 80%, transparent)); color: var(--muted); }
 .bg-tasks .bg-elapsed { flex: none; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .pg-bg .bg-tasks { margin: 0; padding-left: 18px; font-size: 12px; }
 /* カードの「60%・あと約8分」（レビュー待ちまでの見込み） */
@@ -1654,13 +1654,13 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 /* 詳細の「画面」タブ: 変更の前と後を並べる（renderer/compare-view.js） */
 .vc-head { display: flex; align-items: center; gap: 10px; justify-content: space-between; margin-bottom: 10px; }
 .vc-status { display: flex; align-items: center; gap: 8px; font-size: 13px; white-space: pre-wrap; }
-.vc-status.err { color: var(--danger, #e5534b); }
+.vc-status.err { color: var(--danger, var(--err)); }
 .vc-page { margin: 14px 0 22px; }
 .vc-page-title { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 13px; }
 .vc-badge { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); }
 .vc-badge.diff { color: #fff; background: #d73a3a; border-color: #d73a3a; }
 .vc-badge.same { color: var(--muted); }
-.vc-badge.err { color: var(--danger, #e5534b); }
+.vc-badge.err { color: var(--danger, var(--err)); }
 .vc-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; align-items: start; }
 .vc-grid figure { margin: 0; min-width: 0; }
 .vc-grid figcaption { font-size: 11px; color: var(--muted); margin-bottom: 4px; }
