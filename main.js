@@ -1029,6 +1029,8 @@ app.whenReady().then(async () => {
   agents.watchPullRequests(60000);
   // main などのベースブランチが進んだら、レビュー待ちのタスクに「◯ コミット遅れ・コンフリクトの見込み」を出す（1分ごと）
   agents.watchBaseSync(60000);
+  // 走っているタスクどうしで、変更しているファイル・関数が重なり始めたら、両方のカードに出す（30秒ごと）
+  agents.watchOverlaps(30000);
   agents.on('log', (id, entry) => {
     const payload = { id, entry };
     send('card:log', payload);
@@ -2015,6 +2017,9 @@ app.whenReady().then(async () => {
   handle('card:discard', (id) => agents.discard(id));
   handle('card:complete', (id) => agents.complete(id));
   handle('base:catchUp', ({ id, mode }) => agents.catchUpBase(id, mode));
+  handle('overlap:wait', ({ id, withId }) => agents.waitForOverlap(id, withId));
+  handle('overlap:release', (id) => agents.releaseOverlapHold(id, { manual: true }));
+  handle('overlap:continue', ({ id, withId }) => agents.continueOverlap(id, withId));
   handle('conflict:resolve', ({ id, mode }) => agents.resolveConflict(id, mode));
   handle('conflict:complete', (id) => agents.completeConflict(id));
   handle('conflict:abort', (id) => agents.abortConflict(id));

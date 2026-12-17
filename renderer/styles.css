@@ -773,6 +773,10 @@ body.resizing-row { cursor: row-resize; user-select: none; }
 .d-fix small { display: block; color: var(--muted); margin: 4px 0 6px; }
 .d-fix-title { font-weight: 600; margin: 0 0 8px; overflow-wrap: anywhere; }
 .d-fix .cf-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+/* 同じファイルを触っているタスクの衝突予告 */
+.ov-box .cf-files .muted { margin-left: 6px; }
+.ov-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
+.ov-row > span:first-child { min-width: 8em; }
 .d-spec { border-color: color-mix(in srgb, #3fb6c9 55%, transparent); background: color-mix(in srgb, #3fb6c9 8%, var(--panel)); }
 .d-spec p { max-height: 260px; }
 
