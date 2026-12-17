@@ -1,0 +1,8 @@
+// エディタで開く（VS Code・Cursor・JetBrains）と、人が worktree を直したことをエージェントに伝えるときの文。原文（日本語）がキー。
+(typeof module === 'object' && module.exports ? require('../i18n.js') : I18n).add({
+  "{name} で開く": {"en":"Open in {name}","es":"Abrir en {name}","fr":"Ouvrir dans {name}","zh":"在 {name} 中打开"},
+  "開くエディタを選ぶ": {"en":"Choose the editor to open","es":"Elegir el editor para abrir","fr":"Choisir l’éditeur à ouvrir","zh":"选择要打开的编辑器"},
+  "この worktree を {name} で開きます。直したところは、次の追加指示でエージェントに伝えます": {"en":"Opens this worktree in {name}. Your edits are passed to the agent with the next follow-up instruction","es":"Abre este worktree en {name}. Tus cambios se comunican al agente con la siguiente instrucción adicional","fr":"Ouvre ce worktree dans {name}. Vos modifications sont transmises à l’agent avec la prochaine instruction","zh":"在 {name} 中打开此 worktree。你所做的修改会随下一条追加指令告知代理"},
+  "{name} が見つかりません。インストールして、コマンド（code・cursor・idea など）を PATH に入れてください": {"en":"{name} was not found. Install it and put its command (code, cursor, idea, etc.) on your PATH","es":"No se encontró {name}. Instálalo y añade su comando (code, cursor, idea, etc.) al PATH","fr":"{name} est introuvable. Installez-le et ajoutez sa commande (code, cursor, idea, etc.) au PATH","zh":"找不到 {name}。请安装它，并把命令（code、cursor、idea 等）加入 PATH"},
+  "人が worktree で直したところをエージェントに伝えます（{n} 件のファイル: {files}）": {"en":"Telling the agent about the edits made by hand in the worktree ({n} files: {files})","es":"Se comunican al agente los cambios hechos a mano en el worktree ({n} archivos: {files})","fr":"Transmission à l’agent des modifications faites à la main dans le worktree ({n} fichiers : {files})","zh":"将人工在 worktree 中所做的修改告知代理（{n} 个文件：{files}）"}
+});
