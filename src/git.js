@@ -328,6 +328,22 @@ async function diff(wt, baseCommit) {
   return out;
 }
 
+/**
+ * タスクが触っているファイルと関数（衝突の予告用）。ベースブランチとの分かれ目から今の作業ツリーまで（未コミット・未追跡も含む）。
+ * index を触らないので、エージェントの実行中に呼んでも安全
+ * @returns {Promise<string>} git diff -U0 の出力（未追跡のファイルは「+++ b/名前」の行だけ足す）
+ */
+async function touchDiff(wt, baseBranch, baseCommit) {
+  let from = null;
+  if (baseBranch) from = (await git(wt, ['merge-base', 'HEAD', baseBranch]).catch(() => '')).trim() || null;
+  if (!from) from = baseCommit;
+  if (!from) return '';
+  let out = await git(wt, [...Q, 'diff', '-U0', '--no-color', '--no-ext-diff', from]);
+  const untracked = (await git(wt, [...Q, 'ls-files', '--others', '--exclude-standard'])).split('\n').filter(Boolean);
+  for (const file of untracked.slice(0, 500)) out += `diff --git a/${file} b/${file}\n--- /dev/null\n+++ b/${file}\n`;
+  return out;
+}
+
 // ---------- リモート（origin） ----------
 
 async function hasRemote(repo, remote = 'origin') {
@@ -499,6 +515,7 @@ module.exports = {
   finishMerge,
   abortMerge,
   predictMerge,
+  touchDiff,
   rebaseInProgress,
   startRebase,
   abortRebase,
