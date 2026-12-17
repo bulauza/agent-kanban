@@ -5,13 +5,13 @@ const fs = require('fs');
 const path = require('path');
 const Adr = require('./adr');
 const Learnings = require('./learnings');
-const { SHARED_DIR } = require('./shared-settings');
+const RepoMap = require('./repo-map');
 const IssueRef = require('../renderer/issue-ref');
 
 const KINDS = ['card', 'adr', 'note', 'map'];
-const MAP_FILE = 'map.md';
-const MAP_REL = `${SHARED_DIR}/${MAP_FILE}`;
-const NOTES_REL = `${SHARED_DIR}/notes.md`;
+// 地図・学んだことの置き場所は、それぞれのモジュールと同じものを使う
+const MAP_REL = RepoMap.MAP_REL;
+const NOTES_REL = Learnings.NOTES_REL;
 const MAX_QUERY_CHARS = 200;
 const MAX_TERMS = 10;
 // 種類ごとに返す数の上限（既定・最大）

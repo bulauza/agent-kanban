@@ -188,10 +188,11 @@ function withMeta(body, { date, task } = {}) {
  * ADR を書く。file を渡せばそのファイルを書き直し、なければ次の連番で新しく作る
  * @param {string} root worktree（またはリポジトリ）
  * @param {string} adrDir 設定の置き場所
- * @param {{ title: string, body: string, file?: string }} adr file はフォルダの中のファイル名
+ * @param {{ title: string, body: string, file?: string, alsoRoots?: string[] }} adr file はフォルダの中のファイル名。
+ *   alsoRoots: 番号を決めるときに一緒に見るフォルダ（リポジトリの本体など。並行して動く別のタスクが先にマージした ADR と番号がぶつからないように）
  * @returns {{ file: string, rel: string, num: number, name: string, updated: boolean }}
  */
-function writeAdr(root, adrDir, { title, body, file } = {}) {
+function writeAdr(root, adrDir, { title, body, file, alsoRoots } = {}) {
   if (!root) throw new Error('no worktree');
   const rel = cleanAdrDir(adrDir);
   const dir = adrDirPath(root, rel);
@@ -201,7 +202,8 @@ function writeAdr(root, adrDir, { title, body, file } = {}) {
   let name = file && FILE_RE.test(path.basename(file)) ? path.basename(file) : '';
   const updated = !!name && fs.existsSync(path.join(dir, name));
   if (!updated) {
-    const num = nextNumber(dir);
+    let num = nextNumber(dir);
+    for (const r of alsoRoots || []) if (r && r !== root) num = Math.max(num, nextNumber(adrDirPath(r, rel)));
     name = fileNameFor(num, title || parseAdrText(text).title);
   }
   const abs = path.join(dir, name);

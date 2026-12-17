@@ -1805,7 +1805,7 @@ class AgentManager extends EventEmitter {
     const relDir = this.adrDirOf(c);
     // 前に承認したファイルの置き場所が設定と違っていたら（設定を変えた）、新しい置き場所に新しい番号で書く
     const sameDir = a.rel && a.rel.slice(0, a.rel.lastIndexOf('/')) === relDir;
-    const w = Adr.writeAdr(c.worktreePath, relDir, { title: t, body: text, file: sameDir ? a.name : '' });
+    const w = Adr.writeAdr(c.worktreePath, relDir, { title: t, body: text, file: sameDir ? a.name : '', alsoRoots: [c.repoPath] });
     const msg = w.updated ? `docs: ADR ${String(w.num).padStart(4, '0')} を更新 ${t}` : `docs: ADR ${String(w.num).padStart(4, '0')} ${t}`;
     let committed = false;
     try {

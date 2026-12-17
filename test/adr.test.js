@@ -278,3 +278,15 @@ test('「なし」なら下書きを作らず、設定で切れば頼まない�
   assert.strictEqual(await agents.proposeAdr(d), null);
   assert.ok(!d.adr);
 });
+
+test('writeAdr: alsoRoots（リポジトリの本体）に先にマージされた ADR があれば、その次の番号にする', () => {
+  const wt = fs.mkdtempSync(path.join(os.tmpdir(), 'adr-wt-'));
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'adr-repo-'));
+  Adr.writeAdr(wt, 'docs/adr', { title: 'A', body: '# A\n\n## 決めたこと\nA。' });
+  for (const t of ['B', 'C']) Adr.writeAdr(repo, 'docs/adr', { title: t, body: `# ${t}\n\n## 決めたこと\n${t}。` });
+  const w = Adr.writeAdr(wt, 'docs/adr', { title: 'D', body: '# D\n\n## 決めたこと\nD。', alsoRoots: [repo] });
+  assert.strictEqual(w.num, 3);
+  // 番号がなくてもそのまま動く
+  const w2 = Adr.writeAdr(wt, 'docs/adr', { title: 'E', body: '# E\n\n## 決めたこと\nE。', alsoRoots: [path.join(repo, 'nope')] });
+  assert.strictEqual(w2.num, 4);
+});
