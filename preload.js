@@ -132,6 +132,7 @@ contextBridge.exposeInMainWorld('api', {
   runScript: (id, kind) => call('card:runScript', { id, kind }),
   visualCompare: (id) => call('card:visualCompare', id),
   visualCompareResult: (id) => call('card:visualCompareResult', id),
+  agentVerifyResult: (id) => call('card:agentVerifyResult', id),
   visualCompareLogin: () => call('visualCompare:login'),
   visualCompareSetPassword: (password) => call('visualCompare:setPassword', { password }),
   stopScript: (id) => call('card:stopScript', id),

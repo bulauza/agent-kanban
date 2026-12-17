@@ -1498,6 +1498,10 @@ function updateTabsFor(c) {
   $('subtasksTab').classList.toggle('hidden', !subs);
   // 「画面」タブは、画面の比較を ON にしたプロジェクトか、前に撮った結果があるタスクにだけ出す
   const vc = CompareView.visible(c, state.board.settings) && !hide.includes('worktree');
+  // 「動作確認」タブは、動作確認を ON にしたプロジェクトか、前に録画したタスクにだけ出す
+  const av = VerifyView.visible(c, state.board.settings) && !hide.includes('worktree');
+  $('verifyTab').classList.toggle('hidden', !av);
+  if (!av && state.tab === 'verify') setTab('chat');
   $('compareTab').classList.toggle('hidden', !vc);
   if (!vc && state.tab === 'compare') setTab('chat');
   if (!subs && state.tab === 'subtasks') setTab('progress');
@@ -4005,6 +4009,8 @@ async function renderDetailBody() {
     await renderWorktree(c);
   } else if (state.tab === 'compare') {
     await CompareView.render(c, body);
+  } else if (state.tab === 'verify') {
+    await VerifyView.render(c, body);
   } else if (state.tab === 'browser') {
     BrowserView.show(true);
     BrowserView.render(c);
@@ -4294,6 +4300,7 @@ onSendKey($('followInput'), sendFollow);
 // 詳細の「ブラウザ」タブ（内蔵ブラウザとデザインモード）
 BrowserView.init({ api, icon, esc, toast, run, card, canSendFollow, viewingHost, newTask: (o) => newTask(o), openModal, closeModal });
 CompareView.init({ api, icon, esc, run, settings: () => state.board.settings || {} });
+VerifyView.init({ api, esc, settings: () => state.board.settings || {} });
 
 // ---------------- モーダル ----------------
 
@@ -5928,6 +5935,10 @@ function renderSettingsView() {
           <small>${tr('アカウントとパスワードは、画面を撮る前のログインと、内蔵ブラウザでこのプロジェクトの開発サーバーを開いたときの自動ログインに使います。パスワードは OS の安全な保存先の鍵で暗号化して、この PC にだけ保存します（チームで共有するファイルには入れません）。')}</small>
         </div>
       </div>
+      <div class="field">
+        <label class="check"><input type="checkbox" id="sAgentVerify" ${s.agentVerify === true ? 'checked' : ''} /> ${tr('エージェントが内蔵ブラウザで動作確認して、録画をカードに残す（Claude Code）')}</label>
+        <small>${tr('エージェントに、タスクの開発サーバーを内蔵ブラウザで開いてクリック・入力するツールを渡し、画面に関わる変更をしたら実際に操作して確かめてもらいます。操作は録画して GIF にし、詳細の「動作確認」タブに残します。開発サーバーが動いていなければ実行スクリプトで立ち上げます（PORT のポートで待つ必要があります）。')}</small>
+      </div>
       <small class="muted s-note">${tr('スクリプトは macOS・Linux・WSL では sh / bash で動き、途中の行が失敗するとそこで止まります。Windows では各行を && でつないで cmd で動かします。環境変数 WORKTREE_KANBAN_ROOT（リポジトリ）、WORKTREE_KANBAN_WORKTREE、WORKTREE_KANBAN_BRANCH、WORKTREE_KANBAN_BASE_BRANCH、WORKTREE_KANBAN_TASK_ID が使えます。WORKTREE_KANBAN_PORT と PORT にはタスクごとに分けたポートが入り、そこから連続する10個を使えます（並列で動かしてもぶつかりません）。')}</small>
       <small class="muted s-note">${tr('ポートの数を変えたときは、そこから連続する、設定した数のポートを使えます（WORKTREE_KANBAN_PORT_COUNT にも入ります）。')}</small>`,
     issue: `<label class="field"><span>${tr('使う課題管理サービス')}</span>
@@ -6624,6 +6635,7 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         ...(String($('sPortStart').value) !== String(s.portStart || 20000) ? { portStart: $('sPortStart').value } : {}),
         ...(String($('sPortCount').value) !== String(s.portCount || 10) ? { portCount: $('sPortCount').value } : {}),
         ...($('sVisualCompare').checked !== (s.visualCompare === true) ? { visualCompare: $('sVisualCompare').checked } : {}),
+        ...($('sAgentVerify').checked !== (s.agentVerify === true) ? { agentVerify: $('sAgentVerify').checked } : {}),
         ...Object.fromEntries(
           [
             ['visualComparePages', 'sVcPages', '/'],
@@ -6737,6 +6749,7 @@ function sharedKeyLabel(k) {
     visualComparePages: tr('画面の比較で撮るページ'),
     visualCompareLoginPath: tr('画面の比較のログインのページ'),
     visualCompareUsername: tr('画面の比較のアカウント'),
+    agentVerify: tr('エージェントによる動作確認'),
     budgetUsd: tr('タスクの金額の上限（USD）'),
     budgetMinutes: tr('タスクの時間の目安（分）'),
   };
@@ -6792,6 +6805,7 @@ const SHARED_FIELD_IDS = {
   visualComparePages: 'sVcPages',
   visualCompareLoginPath: 'sVcLoginPath',
   visualCompareUsername: 'sVcUser',
+  agentVerify: 'sAgentVerify',
   budgetUsd: 'sBudgetUsd',
   budgetMinutes: 'sBudgetMinutes',
 };
@@ -7660,6 +7674,7 @@ api.onBoard((board) => {
       if (state.tab === 'terminal') renderDetailBody();
       if (state.tab === 'browser') BrowserView.update(c); // 選んだ部品を送れるかは、タスクの状態で変わる
       if (state.tab === 'compare') CompareView.update(c); // 撮り終わった・失敗したら描き直す
+      if (state.tab === 'verify') VerifyView.update(c); // 録画が進んだ・終わったら描き直す
       if (state.tab === 'btw') {
         const list = $('btwList');
         if (list) list.innerHTML = btwListHtml(c);

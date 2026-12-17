@@ -40,6 +40,8 @@ function taskDetail(c) {
     baseBranch: c.baseBranch || '',
     // 画面の比較（変更の前と後）の結果。レビューの判断に使えるよう、ページごとの違いの割合を出す
     visualCompare: c.visualCompare ? { state: c.visualCompare.state, error: c.visualCompare.error || '', pages: (c.visualCompare.pages || []).map((p) => ({ path: p.path, changed: !!p.changed, ratio: p.ratio || 0, error: p.error || '' })) } : null,
+    // エージェント自身による画面での動作確認（録画の結果）。GIF の中身は入れない
+    agentVerify: c.agentVerify ? { active: !!c.agentVerify.active, runs: (c.agentVerify.runs || []).map((r) => ({ id: r.id, result: r.result, summary: r.summary || '', steps: (r.steps || []).map((x) => ({ action: x.action, detail: x.detail || '', ok: !!x.ok, error: x.error || '' })), frames: r.frames || 0, endedAt: r.endedAt || 0 })) } : null,
     error: c.error || '',
     permissions: (c.permissions || []).map((p) => ({ reqId: p.id, toolName: p.toolName, summary: p.summary || '', at: p.at || 0 })),
     questions: (c.questions || []).map((q) => ({ reqId: q.id, questions: (q.questions || []).map((x) => ({ question: x.question, header: x.header || '', multiSelect: !!x.multiSelect, options: (x.options || []).map((o) => ({ label: o.label, description: o.description || '' })) })), at: q.at || 0 })),

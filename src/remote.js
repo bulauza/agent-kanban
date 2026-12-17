@@ -202,6 +202,7 @@ const PROXY_CHANNELS = new Set([
   'card:stopScript',
   'card:visualCompare',
   'card:visualCompareResult',
+  'card:agentVerifyResult',
   'visualCompare:login',
   'visualCompare:setPassword',
   'card:merge',
