@@ -4,6 +4,8 @@
 
 With "Agent" when you create a task, you choose whether it runs on **Claude Code / Codex CLI / Antigravity CLI / Gemini CLI / Cursor CLI / OpenCode / Copilot CLI / Amp / Pi / Droid** (only the agents checked under "Agents to use" in Settings are offered). You can also choose **orchestration**, which combines several agents.
 
+The [experimental Dev Container backend](settings.md#dev-container) accepts regular Codex tasks only. Conversation cards and steps using other agents fail explicitly. Enable it only for trusted projects. The Codex sandbox is off inside the container, so plan mode and read-only stages are unavailable.
+
 | Choice | What happens |
 | --- | --- |
 | Claude Code / Codex CLI / Antigravity CLI / Gemini CLI / Cursor CLI / OpenCode / Copilot CLI / Amp / Pi / Droid | The task runs as one card on that agent (worktree, commits, merge, and PR work as usual) |

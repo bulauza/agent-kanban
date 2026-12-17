@@ -238,6 +238,7 @@ const DEFAULT_SETTINGS = {
   noGitRepos: [], // git で管理していないフォルダとして開いたもの（worktree を作らず、そのフォルダでタスクを動かす）
   // ---- ここから REPO_SETTING_KEYS の項目は、今のリポジトリの設定（repoSettings から写したもの） ----
   baseBranch: '', // 空なら、開始時にチェックアウトしているブランチ
+  executionBackend: 'host',
   permissionMode: 'acceptEdits', // default / acceptEdits / plan / bypassPermissions
   allowedTools: '', // カンマ・改行区切り（例: Bash(npm test:*), WebSearch）
   model: '',
@@ -391,7 +392,7 @@ const MAX_NOTIFICATIONS = 200;
 
 // ---------- プロジェクト（リポジトリ）ごとの設定 ----------
 // リポジトリに関わる設定だけをプロジェクトごとに持つ。コマンドのパス・モデル・同時に動かす数・自動更新などはアプリ全体で1つ
-const REPO_SETTING_KEYS = ['baseBranch', 'integration', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'issueProvider', 'issueComments', 'codeHost', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'permissionMode', 'allowedTools', 'defaultSkill', 'specCheck', 'planGate', 'autoModel', 'learnNotes', 'repoMap', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'pushAfterMerge', 'relayFlow', 'relayFlows', 'relayFlowId', 'customAgents', 'competeCustomAgents', 'competes', 'defaultAgent', 'setupScript', 'teardownScript', 'runScript', 'portStart', 'portCount', 'budgetUsd', 'budgetMinutes', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'visualCompareDesignMax', 'agentVerify', 'adr', 'adrDir'];
+const REPO_SETTING_KEYS = ['executionBackend', 'baseBranch', 'integration', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'issueProvider', 'issueComments', 'codeHost', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'permissionMode', 'allowedTools', 'defaultSkill', 'specCheck', 'planGate', 'autoModel', 'learnNotes', 'repoMap', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'pushAfterMerge', 'relayFlow', 'relayFlows', 'relayFlowId', 'customAgents', 'competeCustomAgents', 'competes', 'defaultAgent', 'setupScript', 'teardownScript', 'runScript', 'portStart', 'portCount', 'budgetUsd', 'budgetMinutes', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'visualCompareDesignMax', 'agentVerify', 'adr', 'adrDir'];
 const MAX_REPO_SETTINGS = 200;
 
 // 初めて開いたプロジェクトの設定（初期値。取り込み方は PR を作成。GitHub でないリポジトリは開いたときに直接マージにする）
@@ -411,10 +412,16 @@ function savedRepoSettings(settings, dir) {
 }
 
 // 設定から、プロジェクトごとの項目だけを取り出す（足りない項目は初期値）
+function validateBackend(value) {
+  if (!['host', 'devcontainer'].includes(value)) throw new Error(tr('不明な実行環境: {value}', { value: String(value) }));
+  return value;
+}
+
 function pickRepoSettings(src) {
   const out = defaultRepoSettings();
   if (!src || typeof src !== 'object') return out;
   for (const k of REPO_SETTING_KEYS) if (src[k] !== undefined) out[k] = k === 'statusMapping' ? { ...out.statusMapping, ...(src[k] || {}) } : src[k];
+  validateBackend(out.executionBackend);
   if (!['merge', 'pr'].includes(out.integration)) out.integration = DEFAULT_SETTINGS.integration;
   if (!['auto', 'review'].includes(out.subtaskMerge)) out.subtaskMerge = 'auto';
   out.sprintBranch = out.sprintBranch === true;
@@ -522,6 +529,7 @@ function setRepoSettings(settings, dir, patch) {
   const relay = relayPatchOf(cur, patch);
   if (relay) patch = { ...patch, ...relay };
   const keys = Object.keys(patch).filter((k) => REPO_SETTING_KEYS.includes(k));
+  if (keys.includes('executionBackend')) validateBackend(patch.executionBackend);
   if (d === settings.repoPath) for (const k of keys) settings[k] = patch[k];
   for (const k of keys) cur[k] = patch[k];
   map[d] = pickRepoSettings(cur);
@@ -1069,6 +1077,7 @@ module.exports = {
   isScriptApproved,
   approveScript,
   defaultRepoSettings,
+  validateBackend,
   pickRepoSettings,
   repoSettingsOf,
   hasRepoSettings,

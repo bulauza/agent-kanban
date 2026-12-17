@@ -73,7 +73,12 @@ function cleanPermissionMode(v) {
 // 権限モード（Claude Code の名前）を、それぞれの CLI のやり方に直す。
 // Antigravity / Gemini はカードでの承認に対応していないので、自動で許可されない操作は CLI 側で止められる。
 // Codex / Cursor は agent-rpc.js で動かすとカードで承認できる（下は、それが使えないときの起動のしかた）
-function codexPolicy(mode) {
+function codexPolicy(mode, devcontainer = false) {
+  if (devcontainer) {
+    if (mode === 'plan') throw new Error(tr('Dev Container では読み取り専用を保証できないため、plan モードと読み取り専用タスクは使用できません'));
+    if (mode !== 'default' && mode !== 'acceptEdits') throw new Error(tr('Dev Container では {feature} を使用できません', { feature: mode }));
+    return { sandbox: 'danger-full-access', approvalPolicy: mode === 'default' ? 'untrusted' : 'on-request' };
+  }
   if (mode === 'bypassPermissions') return { bypass: true };
   return { sandbox: mode === 'plan' ? 'read-only' : 'workspace-write' };
 }
@@ -267,17 +272,18 @@ function isAllowedTool(list, toolName, input) {
 /**
  * 起動する引数（指示は stdin で渡す。Cursor・Copilot は prompt を引数に入れる）
  * @param {'codex'|'antigravity'|'gemini'|'cursor'|'opencode'|'copilot'|'amp'|'pi'|'droid'} a
- * @param {{ mode?: string, model?: string, sessionId?: string|null, prompt?: string, includeDirs?: string[] }} o
+ * @param {{ mode?: string, model?: string, sessionId?: string|null, prompt?: string, includeDirs?: string[], devcontainer?: boolean }} o
  */
-function buildArgs(a, { mode, model, sessionId, prompt, includeDirs = [] } = {}) {
+function buildArgs(a, { mode, devcontainer, model, sessionId, prompt, includeDirs = [] } = {}) {
   if (a === 'codex') {
     const args = ['exec'];
     if (sessionId) args.push('resume');
     args.push('--json', '--skip-git-repo-check');
-    const p = codexPolicy(mode);
+    const p = codexPolicy(mode, devcontainer);
     // resume には --sandbox がないので、どちらでも使える -c で渡す（値は TOML として読めなければ文字列になる）
     if (p.bypass) args.push('--dangerously-bypass-approvals-and-sandbox');
     else args.push('-c', `sandbox_mode=${p.sandbox}`);
+    if (p.approvalPolicy) args.push('-c', `approval_policy=${p.approvalPolicy}`);
     if (model) args.push('-m', model);
     if (sessionId) args.push(sessionId);
     args.push('-'); // 指示は stdin から読む

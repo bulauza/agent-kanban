@@ -11,7 +11,7 @@
 //   金額: ACP の usage_update の cost（会話の合計）を { type: 'cost' } で渡す
 // 出力は providers.js と同じ共通の形（アクション）に直して emit() に渡す。
 
-const { createParser, todoItems, trunc } = require('./providers');
+const { codexPolicy, createParser, todoItems, trunc } = require('./providers');
 const { tr } = require('../renderer/i18n');
 
 const JSONRPC_METHOD_NOT_FOUND = -32601;
@@ -90,7 +90,8 @@ const allowed = (d) => !!d && d.behavior === 'allow';
 //   default:     コマンドもファイルの変更も毎回聞く
 //   acceptEdits: worktree の中の編集と sandbox の中のコマンドはそのまま動き、そこから出るときだけ聞く
 //                （Codex は読み取りも cat などのコマンドで行うので、コマンドを毎回聞くと動かなくなる）
-function codexApprovalPolicy(mode) {
+function codexApprovalPolicy(mode, devcontainer = false) {
+  if (devcontainer) return codexPolicy(mode, true);
   if (mode === 'default') return { approvalPolicy: 'untrusted', sandbox: 'workspace-write' };
   if (mode === 'acceptEdits') return { approvalPolicy: 'on-request', sandbox: 'workspace-write' };
   return null;
@@ -133,7 +134,7 @@ function codexSession(o) {
   const parser = createParser('codex', { summarize: o.summarize });
   const changes = new Map(); // 項目の ID → 変更するファイル（承認の問い合わせには入っていない）
   const feed = (ev) => emit(parser.onEvent(ev));
-  const policy = codexApprovalPolicy(o.mode);
+  const policy = codexApprovalPolicy(o.mode, o.devcontainer);
   let threadId = null;
   let turnId = null; // 動いているターン（btw を turn/steer で足す先）
   let turnDone = false;

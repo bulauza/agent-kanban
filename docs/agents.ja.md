@@ -4,6 +4,8 @@
 
 タスクを作るときの「エージェント」で、**Claude Code / Codex CLI / Antigravity CLI / Gemini CLI / Cursor CLI / OpenCode / Copilot CLI / Amp / Pi / Droid** のどれで動かすかを選べます（メニューの設定の「使うエージェント」でチェックを付けたものだけが出ます）。さらに、複数のエージェントを組み合わせる **オーケストレーション** も選べます。
 
+[実験的な Dev Container](settings.ja.md#dev-container) は通常の Codex タスク専用です。ほかのエージェントの工程や会話はエラーになります。 信頼できるプロジェクトでのみ有効にしてください。コンテナ内では Codex のサンドボックスが無効になり、plan と読み取り専用の工程は使えません。
+
 | 選び方 | 動き方 |
 | --- | --- |
 | Claude Code / Codex CLI / Antigravity CLI / Gemini CLI / Cursor CLI / OpenCode / Copilot CLI / Amp / Pi / Droid | そのエージェントで1枚のカードとして動きます（worktree・コミット・マージ・PR はこれまでと同じ） |

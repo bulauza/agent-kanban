@@ -9,8 +9,8 @@ const SHARED_FILE = 'settings.json';
 const SHARED_REL = `${SHARED_DIR}/${SHARED_FILE}`;
 const SHARED_VERSION = 1;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
-// 共有しない項目: origin から決めるもの（codeHost）・前の版の設定（competeCustomAgents）
-const NOT_SHARED = ['codeHost', 'competeCustomAgents'];
+// 共有しない項目: ローカルで選ぶ実行環境（executionBackend）・origin から決めるもの（codeHost）・前の版の設定（competeCustomAgents）
+const NOT_SHARED = ['executionBackend', 'codeHost', 'competeCustomAgents'];
 // いっしょに扱う項目（Pipeline は一覧・既定の ID・既定のフローがそろっていないと食い違う）
 const KEY_GROUPS = [['relayFlow', 'relayFlows', 'relayFlowId']];
 // ファイルから来たら、動かす前に確かめるスクリプト

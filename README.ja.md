@@ -326,7 +326,7 @@ irm https://raw.githubusercontent.com/kazuya83/worktree-kanban/main/install.ps1 
 | --- | --- |
 | [画面と使い方](docs/usage.ja.md) | 承認・質問・仕様の確認・タスクスケジューラ・スキル・会話・btw・マージ / PR・Issue のステータス・通知・コンフリクトなど、機能ごとの使い方 |
 | [エージェントとオーケストレーション](docs/agents.ja.md) | Claude Code / Codex / Antigravity / Gemini / Cursor / OpenCode / Copilot / Amp / Pi / Droid の違い、Pipeline・競争 |
-| [設定](docs/settings.ja.md) | トップバーのメニューから開く設定の画面と項目 |
+| [設定](docs/settings.ja.md) | プロジェクト別の Dev Container 設定（実験的）。信頼できるリポジトリでのみ有効にしてください。コンテナが隔離境界となり、内部では Codex のサンドボックスが無効になります。plan は使用できず、acceptEdits では承認の確認が減る場合があります。コンテナ内のコードはプロジェクトのログイン用ボリュームにアクセスできます。セットアップ・後片付け・実行スクリプトと補助 AI 呼び出しはホストで動きます。 |
 | [連携](docs/integrations.ja.md) | GitLab・Linear・Jira・Slack の設定、できることとできないこと |
 | [遠隔操作](docs/remote.ja.md) | 別の PC から SSH トンネルでボードを操作する手順と、つながらないときの直し方 |
 | [スマホから使う](docs/mobile.ja.md) | 外からスマホのブラウザでボードを操作する手順（Cloudflare Tunnel）と、つながらないときの直し方 |

@@ -494,6 +494,25 @@ test('Codex・Cursor: 質問の返事を待っているときの btw・追加指
   assert.match(r.result.outcome.reason, /どの色？ → （選択肢から選ばずに[^\n]*\n紫で/);
 });
 
+test('btw 用の rpcKind は実行中の公開カードにだけ付く', () => {
+  const store = new Store(path.join(os.tmpdir(), 'kanban-btw-' + require('node:crypto').randomUUID(), 'board.json'));
+  const agents = new AgentManager(store);
+  const card = { id: 'test', status: 'running', sessionVia: 'acp' };
+  store.cards.push(card);
+  const kind = () => agents.publicCards()[0].rpcKind;
+  assert.strictEqual(kind(), null);
+  const run = {};
+  agents.runs = new Map([[card.id, run]]);
+  assert.strictEqual(kind(), null);
+  for (const rpcKind of ['codex', 'acp']) {
+    run.rpcKind = rpcKind;
+    assert.strictEqual(kind(), rpcKind);
+    assert.strictEqual(card.rpcKind, undefined);
+  }
+  run.finished = true;
+  assert.strictEqual(kind(), null);
+});
+
 test('Codex: 実行中の btw は turn/steer で作業の途中に足す', async (t) => {
   const { agents, sent } = setup(t, { FAKE_RPC_FLOW: 'btw' });
   const [c] = agents.createTask({ title: 'cx', prompt: 'やって', agent: 'codex' });

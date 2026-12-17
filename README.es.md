@@ -335,7 +335,7 @@ Los mismos comandos actualizan a la última versión. También se puede actualiz
 | --- | --- |
 | [Pantalla y uso](docs/usage.md) (English) | Uso de cada función: aprobación, preguntas, comprobación de la especificación, programador de tareas, skills, conversación, btw, merge / PR, estado de los Issues, notificaciones, conflictos y más |
 | [Agentes y orquestación](docs/agents.md) (English) | Diferencias entre Claude Code / Codex / Antigravity / Gemini / Cursor / OpenCode / Copilot / Amp / Pi / Droid, Pipeline y competición |
-| [Ajustes](docs/settings.md) (English) | La pantalla de ajustes que se abre desde el menú de la barra superior, y sus apartados |
+| [Ajustes](docs/settings.md) (English) | Dev Container por proyecto (experimental). Active esta opción solo en repositorios de confianza. El contenedor es el límite de aislamiento. Dentro de él se desactiva el sandbox de Codex, el modo plan no está disponible y acceptEdits puede pedir menos aprobaciones. El código del contenedor puede acceder al volumen de inicio de sesión del proyecto. Los scripts de preparación, limpieza y ejecución y las llamadas auxiliares de IA siguen en el host. |
 | [Integraciones](docs/integrations.md) (English) | Configurar GitLab, Linear, Jira y Slack, y qué pueden y no pueden hacer |
 | [Control remoto](docs/remote.md) (English) | Cómo manejar el tablero desde otro PC por un túnel SSH, y cómo arreglar una conexión que falla |
 | [Usar desde el teléfono](docs/mobile.md) (English) | Cómo manejar el tablero desde el navegador del teléfono desde cualquier lugar (Cloudflare Tunnel), y cómo arreglar una conexión que falla |
