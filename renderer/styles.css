@@ -1444,3 +1444,23 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 .wc-kind.wc-done { color: var(--ok); }
 .wc-kind.wc-stale { color: var(--warn); }
 .wc-kind.wc-orphan, .wc-kind.wc-external { color: var(--err); }
+
+/* 詳細の「画面」タブ: 変更の前と後を並べる（renderer/compare-view.js） */
+.vc-head { display: flex; align-items: center; gap: 10px; justify-content: space-between; margin-bottom: 10px; }
+.vc-status { display: flex; align-items: center; gap: 8px; font-size: 13px; white-space: pre-wrap; }
+.vc-status.err { color: var(--danger, #e5534b); }
+.vc-page { margin: 14px 0 22px; }
+.vc-page-title { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 13px; }
+.vc-badge { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); }
+.vc-badge.diff { color: #fff; background: #d73a3a; border-color: #d73a3a; }
+.vc-badge.same { color: var(--muted); }
+.vc-badge.err { color: var(--danger, #e5534b); }
+.vc-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; align-items: start; }
+.vc-grid figure { margin: 0; min-width: 0; }
+.vc-grid figcaption { font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+.vc-grid img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 4px; cursor: zoom-in; background: #fff; }
+.vc-grid.vc-zoom-base, .vc-grid.vc-zoom-task, .vc-grid.vc-zoom-diff { grid-template-columns: minmax(0, 1fr); }
+.vc-grid.vc-zoom-base figure:not(:nth-child(1)), .vc-grid.vc-zoom-task figure:not(:nth-child(2)), .vc-grid.vc-zoom-diff figure:not(:nth-child(3)) { display: none; }
+.vc-grid[class*='vc-zoom-'] img { cursor: zoom-out; }
+.vc-settings-box { margin-top: 8px; padding-left: 22px; }
+.vc-pw-row { display: flex; align-items: center; gap: 8px; margin: 2px 0 6px; }

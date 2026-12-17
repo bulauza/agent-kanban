@@ -1305,6 +1305,10 @@ function updateTabsFor(c) {
   // 「サブタスク」タブは、サブタスクがあるタスクにだけ出す
   const subs = hasSubtasks(c);
   $('subtasksTab').classList.toggle('hidden', !subs);
+  // 「画面」タブは、画面の比較を ON にしたプロジェクトか、前に撮った結果があるタスクにだけ出す
+  const vc = CompareView.visible(c, state.board.settings) && !hide.includes('worktree');
+  $('compareTab').classList.toggle('hidden', !vc);
+  if (!vc && state.tab === 'compare') setTab('chat');
   if (!subs && state.tab === 'subtasks') setTab('progress');
   if (subs && state.subTabFor === c.id) {
     state.subTabFor = null;
@@ -3763,6 +3767,8 @@ async function renderDetailBody() {
     await renderDiff(c);
   } else if (state.tab === 'worktree') {
     await renderWorktree(c);
+  } else if (state.tab === 'compare') {
+    await CompareView.render(c, body);
   } else if (state.tab === 'browser') {
     BrowserView.show(true);
     BrowserView.render(c);
@@ -4051,6 +4057,7 @@ onSendKey($('followInput'), sendFollow);
 
 // 詳細の「ブラウザ」タブ（内蔵ブラウザとデザインモード）
 BrowserView.init({ api, icon, esc, toast, run, card, canSendFollow, viewingHost, newTask: (o) => newTask(o), openModal, closeModal });
+CompareView.init({ api, icon, esc, run, settings: () => state.board.settings || {} });
 
 // ---------------- モーダル ----------------
 
@@ -5656,6 +5663,21 @@ function renderSettingsView() {
         <label class="field">${tr('<span>タスクのポートを探し始める番号</span>')}<input id="sPortStart" type="number" min="1024" max="65535" value="${esc(s.portStart || 20000)}" /></label>
         <label class="field">${tr('<span>1つのタスクに割り当てるポートの数</span>')}<input id="sPortCount" type="number" min="1" max="100" value="${esc(s.portCount || 10)}" /></label>
       </div>
+      <div class="field vc-settings">
+        <label class="check"><input type="checkbox" id="sVisualCompare" ${s.visualCompare === true ? 'checked' : ''} /> ${tr('変更の前と後の画面を並べて比べる（タスクがレビュー待ちになったら撮る）')}</label>
+        <small>${tr('ベースブランチとタスクの worktree の両方で実行スクリプトを動かし（それぞれ別のポート）、下のページを内蔵ブラウザで撮って、詳細の「画面」タブに並べます。違うところは赤く塗ります。実行スクリプトが PORT のポートで開発サーバーを立ち上げる必要があります。')}</small>
+        <div id="sVcBox" class="vc-settings-box" ${s.visualCompare === true ? '' : 'hidden'}>
+          <label class="field">${tr('<span>撮るページ（1行に1つのパス。最大10）</span>')}
+            <textarea id="sVcPages" class="mono" rows="3" spellcheck="false" placeholder="/\n/settings">${esc(s.visualComparePages || '/')}</textarea></label>
+          <div class="row">
+            <label class="field">${tr('<span>ログインのページ（空ならログインしない）</span>')}<input id="sVcLoginPath" class="mono" spellcheck="false" placeholder="/login" value="${esc(s.visualCompareLoginPath || '')}" /></label>
+            <label class="field">${tr('<span>アカウント</span>')}<input id="sVcUser" spellcheck="false" autocomplete="off" value="${esc(s.visualCompareUsername || '')}" /></label>
+            <label class="field">${tr('<span>パスワード</span>')}<input id="sVcPassword" type="password" autocomplete="new-password" value="" /></label>
+          </div>
+          <div class="vc-pw-row"><small id="sVcPwState" class="muted"></small> <button class="btn small ghost" type="button" id="sVcPwClear" hidden>${tr('パスワードを消す')}</button></div>
+          <small>${tr('アカウントとパスワードは、画面を撮る前のログインと、内蔵ブラウザでこのプロジェクトの開発サーバーを開いたときの自動ログインに使います。パスワードは OS の安全な保存先の鍵で暗号化して、この PC にだけ保存します（チームで共有するファイルには入れません）。')}</small>
+        </div>
+      </div>
       <small class="muted s-note">${tr('スクリプトは macOS・Linux・WSL では sh / bash で動き、途中の行が失敗するとそこで止まります。Windows では各行を && でつないで cmd で動かします。環境変数 WORKTREE_KANBAN_ROOT（リポジトリ）、WORKTREE_KANBAN_WORKTREE、WORKTREE_KANBAN_BRANCH、WORKTREE_KANBAN_BASE_BRANCH、WORKTREE_KANBAN_TASK_ID が使えます。WORKTREE_KANBAN_PORT と PORT にはタスクごとに分けたポートが入り、そこから連続する10個を使えます（並列で動かしてもぶつかりません）。')}</small>
       <small class="muted s-note">${tr('ポートの数を変えたときは、そこから連続する、設定した数のポートを使えます（WORKTREE_KANBAN_PORT_COUNT にも入ります）。')}</small>`,
     issue: `<label class="field"><span>${tr('使う課題管理サービス')}</span>
@@ -6286,6 +6308,18 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
     }
     location.reload();
   };
+  // 画面の比較: ON のときだけ詳しい欄を出す。パスワードは有無だけを読む（中身は画面に来ない）
+  $('sVisualCompare').onchange = () => ($('sVcBox').hidden = !$('sVisualCompare').checked);
+  const drawVcLogin = (st) => {
+    if (!$('sVcPwState')) return;
+    $('sVcPwState').textContent = !st ? '' : st.hasPassword ? tr('パスワードは保存済みです（変えるときだけ入れてください）') : st.available ? tr('パスワードはまだ保存していません') : tr('このマシンでは OS の安全な保存先を使えないので、パスワードを保存できません（平文では保存しません）');
+    $('sVcPwClear').hidden = !(st && st.hasPassword);
+  };
+  if (api.visualCompareLogin) api.visualCompareLogin().then(drawVcLogin).catch(() => drawVcLogin(null));
+  $('sVcPwClear').onclick = async () => {
+    const st = await run(() => api.visualCompareSetPassword(''), tr('パスワードを消しました'));
+    if (st) drawVcLogin(st);
+  };
   $('sCancel').onclick = () => {
     renderSettingsView();
     toast(tr('保存済みの値に戻しました'), 'ok');
@@ -6330,6 +6364,17 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らないので、変えていなければエラーにしない）
         ...(String($('sPortStart').value) !== String(s.portStart || 20000) ? { portStart: $('sPortStart').value } : {}),
         ...(String($('sPortCount').value) !== String(s.portCount || 10) ? { portCount: $('sPortCount').value } : {}),
+        ...($('sVisualCompare').checked !== (s.visualCompare === true) ? { visualCompare: $('sVisualCompare').checked } : {}),
+        ...Object.fromEntries(
+          [
+            ['visualComparePages', 'sVcPages', '/'],
+            ['visualCompareLoginPath', 'sVcLoginPath', ''],
+            ['visualCompareUsername', 'sVcUser', ''],
+          ]
+            .map(([k, id, def]) => [k, $(id).value.trim(), String(s[k] || def).trim()])
+            .filter(([, v, old]) => v !== old)
+            .map(([k, v]) => [k, v]),
+        ),
         permissionMode: $('sMode').value,
         allowedTools: $('sAllowed').value,
         maxParallel: $('sMax').value,
@@ -6371,6 +6416,9 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         statusMapping: { inProgress: $('sMapProgress').value.trim(), inReview: $('sMapReview').value.trim(), done: $('sMapDone').value.trim() },
       }),
     );
+    // 画面の比較のパスワードは、入れたときだけ別に保存する（設定のファイルには入れない）
+    const vcPw = $('sVcPassword') ? $('sVcPassword').value : '';
+    if (r && vcPw) await run(() => api.visualCompareSetPassword(vcPw));
     if (r) {
       // 画面に残るので、保存した値（サーバー側で整えた値も含む）で描き直す。ボードの更新を待たずに反映する
       Object.assign(state.board.settings, r);
@@ -6420,6 +6468,10 @@ function sharedKeyLabel(k) {
     runScript: tr('実行スクリプト'),
     portStart: tr('タスクのポートを探し始める番号'),
     portCount: tr('1つのタスクに割り当てるポートの数'),
+    visualCompare: tr('画面の比較'),
+    visualComparePages: tr('画面の比較で撮るページ'),
+    visualCompareLoginPath: tr('画面の比較のログインのページ'),
+    visualCompareUsername: tr('画面の比較のアカウント'),
   };
   return labels[k] || k;
 }
@@ -6468,6 +6520,10 @@ const SHARED_FIELD_IDS = {
   runScript: 'sRunScript',
   portStart: 'sPortStart',
   portCount: 'sPortCount',
+  visualCompare: 'sVisualCompare',
+  visualComparePages: 'sVcPages',
+  visualCompareLoginPath: 'sVcLoginPath',
+  visualCompareUsername: 'sVcUser',
 };
 
 // 項目の印の HTML。shared: ファイルの値を使っている / override: この PC の値で上書きしている
@@ -7305,6 +7361,7 @@ api.onBoard((board) => {
       // 開始して worktree ができたら、案内の代わりにターミナルを出す（出しているターミナルは作り直さない）
       if (state.tab === 'terminal') renderDetailBody();
       if (state.tab === 'browser') BrowserView.update(c); // 選んだ部品を送れるかは、タスクの状態で変わる
+      if (state.tab === 'compare') CompareView.update(c); // 撮り終わった・失敗したら描き直す
       if (state.tab === 'btw') {
         const list = $('btwList');
         if (list) list.innerHTML = btwListHtml(c);
