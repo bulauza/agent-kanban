@@ -157,6 +157,22 @@ When a task is ready for review, the agent drafts a short document (an ADR: Arch
 - To write the draft, the task's agent is called once more on its own (it does not change files)
 - You can turn this off with "When a task is ready for review, have the agent draft an architecture decision record (ADR)" in Settings, and change the folder (both per project)
 
+## Search everything (⌘K / Ctrl+K)
+The "Search" button at the top (or ⌘K on Mac, Ctrl+K on Windows and Linux) opens one search box that looks through several things at once:
+
+- **Cards**: title, instructions, the conversation (your instructions and the agent's replies; tool output is not searched), and the Issue number (`#42`, `ENG-123`). Done tasks and conversations are included
+- **Design decisions (ADR)**: the title and body of the files in the ADR folder (`docs/adr` unless changed in Settings)
+- **Learnings**: each item of `.worktree-kanban/notes.md`
+- **Repository map**: each section of `.worktree-kanban/map.md`, if the file exists
+
+How it works:
+
+- Separate words with spaces to find only what contains all of them. Upper/lower case and full-width/half-width differences are ignored
+- Results are grouped by kind, with the part around the match. Title matches come first, then the newest. Each kind shows up to 20; add words to narrow down when there are more
+- Click a result (or use ↑ / ↓ and Enter) to open it: a card opens its detail panel (switching the repository tab if needed), and a document opens in the dialog, scrolled to the match. "← Back to search" keeps your words
+- With several repository tabs open, choose "This repository" or "All open repositories"
+- The same search is available to the phone page, remote control, and the CLI API (`search:query`, `search:doc`)
+
 ## Run tasks at a set time (Task scheduler)
 
 Press the menu button (three lines) at the left end of the top bar to switch between "Kanban", "Task scheduler", and "Settings". Kanban is the usual board. For Settings, see [settings.md](settings.md).

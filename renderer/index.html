@@ -24,6 +24,7 @@
       <div class="spacer"></div>
       <span id="remoteInfo" class="pill remote-pill hidden" title="遠隔操作の状態"></span>
       <span id="runInfo" class="pill"></span>
+      <button id="searchBtn" class="btn ghost" title="検索: カード・ADR・学んだこと・地図をまとめて探します（⌘K / Ctrl+K）"><span data-icon="search"></span><span class="btn-label">検索</span></button>
       <button id="rcBtn" class="btn ghost" title="遠隔操作（RC）: ホストの開始・別の PC への接続・SSH の鍵"><span data-icon="monitor"></span><span class="btn-label">RC設定</span></button>
       <button id="termBtn" class="btn ghost" title="ターミナル: タスクと関係なく使えるシェルを、画面の下に開きます（Ctrl + `）"><span data-icon="terminal"></span><span class="btn-label">ターミナル</span></button>
       <button id="chatBtn" class="btn chat-btn" title="タスクを作らずに、このリポジトリについてエージェントと話します"><span data-icon="chat"></span><span class="btn-label">会話</span><span id="chatCount" class="chat-count hidden"></span></button>
@@ -109,6 +110,7 @@
     <script src="locales/worktrees.js"></script>
     <script src="locales/flaky.js"></script>
     <script src="locales/adr.js"></script>
+    <script src="locales/search.js"></script>
     <script src="issue-ref.js"></script>
     <script src="icons.js"></script>
     <script src="diff-parse.js"></script>
@@ -139,6 +141,7 @@
     <script src="locales/compare.js"></script>
     <script src="browser-view.js"></script>
     <script src="compare-view.js"></script>
+    <script src="search-view.js"></script>
     <script src="renderer.js"></script>
     <script src="columns-editor.js"></script>
     <script src="scheduler-view.js"></script>

@@ -1791,6 +1791,24 @@ app.whenReady().then(async () => {
   handle('adr:settle', ({ id, approve, title, body } = {}) => agents.settleAdr(id, { approve: approve !== false, title: typeof title === 'string' ? title : undefined, body: typeof body === 'string' ? body : undefined }));
   handle('learnings:settle', ({ id, ids, approve, texts }) => agents.settleLearnings(id, ids, { approve: approve !== false, texts: texts && typeof texts === 'object' ? texts : {} }));
   handle('subtasks:approve', (id) => agents.approveSubtask(id));
+  // まとめて探す検索（カード・ADR・学んだこと・地図）。scope: 'all' なら開いているタブのリポジトリすべて、それ以外は今のリポジトリ
+  handle('search:query', ({ q, scope, limit } = {}) => {
+    const { cleanRepoTabs } = require('./src/store');
+    const cur = store.settings.repoPath;
+    const dirs = scope === 'all' ? cleanRepoTabs(store.settings.repoTabs, cur) : cur ? [cur] : [];
+    const repos = dirs.map((dir) => {
+      const rs = store.repoSettings(dir);
+      return { path: dir, adrDir: rs.adrDir };
+    });
+    const r = require('./src/search').search({ query: typeof q === 'string' ? q : '', cards: store.cards, repos, limit });
+    return { ...r, current: cur || '', repos: dirs };
+  });
+  // 検索の結果から文書（ADR・学んだこと・地図）を開く。開いているタブのリポジトリの、決まったファイルだけを読む
+  handle('search:doc', ({ repoPath, kind, rel } = {}) => {
+    const { cleanRepoTabs } = require('./src/store');
+    if (!cleanRepoTabs(store.settings.repoTabs, store.settings.repoPath).includes(repoPath)) throw new Error(tr('そのリポジトリはタブにありません'));
+    return require('./src/search').readDoc({ repoPath, adrDir: store.repoSettings(repoPath).adrDir, kind, rel: typeof rel === 'string' ? rel : '' });
+  });
   // サブタスクだけ開始する・状態をドラッグ&ドロップで変える・残りを自動で進める。ボードのカードの列を変える
   handle('subtasks:startOne', ({ id, key }) => agents.startSubtaskOnly(id, key));
   handle('subtasks:move', ({ id, key, to }) => agents.moveSubtask(id, key, to));

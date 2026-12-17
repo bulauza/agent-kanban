@@ -91,6 +91,9 @@ contextBridge.exposeInMainWorld('api', {
   declineSubtasks: (id) => call('subtasks:decline', id),
   settleLearnings: (id, p) => call('learnings:settle', { ...(p || {}), id }),
   settleAdr: (id, p) => call('adr:settle', { ...(p || {}), id }),
+  // まとめて探す検索: { q, scope: 'all' | 'current', limit } → 種類ごとの結果 / 結果の文書を開く: { repoPath, kind, rel }
+  search: (p) => call('search:query', p || {}),
+  searchDoc: (p) => call('search:doc', p || {}),
   approveSubtask: (id) => call('subtasks:approve', id),
   startSubtaskOnly: (id, key) => call('subtasks:startOne', { id, key }),
   moveSubtask: (id, key, to) => call('subtasks:move', { id, key, to }),

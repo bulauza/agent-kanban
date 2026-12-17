@@ -4349,6 +4349,7 @@ CompareView.init({ api, icon, esc, run, settings: () => state.board.settings || 
 
 function openModal(html, onReady) {
   state.chatListOpen = false;
+  $('modalBox').classList.remove('search-modal'); // 検索の画面の印（ほかのダイアログには残さない）
   $('modalBox').innerHTML = html;
   $('modal').classList.remove('hidden');
   onReady?.();
@@ -7523,6 +7524,31 @@ $('rcBtn').onclick = openRemoteSettings;
 $('mobileBtn').onclick = openMobileSettings;
 // アプリの中のターミナル（renderer/terminal-view.js）。画面下のパネルと、タスク詳細の「ターミナル」タブ
 $('termBtn').onclick = () => TerminalView.togglePanel();
+
+// まとめて探す検索（上部の「検索」ボタン・⌘K / Ctrl+K）。カードは、別のリポジトリのものならタブを切り替えてから開く
+SearchView.init({
+  api,
+  icon,
+  run,
+  mdHtml,
+  openModal,
+  closeModal,
+  board: () => state.board,
+  statusLabel: (s) => STATUS_LABEL[s] || s,
+  timeAgo,
+  openCard: async (id, repoPath, current) => {
+    closeModal();
+    if (repoPath && repoPath !== current) {
+      const tabs = state.board.repoTabs || [];
+      const active = tabs.find((t) => t.active);
+      const tab = tabs.find((t) => t.path === repoPath && !!t.remote === !!(active && active.remote));
+      if (!tab) return toast(tr('そのリポジトリはタブにありません'));
+      await switchRepoTab(repoPath, tab.remote);
+    }
+    await selectNew(id);
+  },
+});
+$('searchBtn').onclick = () => SearchView.open();
 TerminalView.init({ api, icon, toast: (msg, isErr) => toast(msg, isErr ? 'error' : 'ok'), currentCard: () => (state.selected ? card(state.selected) : null) });
 
 // ---------------- gh（GitHub CLI）の案内 ----------------

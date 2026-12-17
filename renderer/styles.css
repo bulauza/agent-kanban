@@ -1507,3 +1507,22 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 .d-adr .adr-body, .adr-choice .adr-body { resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
 .adr-choice { margin: 10px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
 .adr-choice .adr-edit summary { cursor: pointer; margin-top: 4px; }
+
+/* まとめて探す検索（⌘K / Ctrl+K） */
+.modal-box.search-modal { width: 720px; }
+.search-box h2 .ic, .search-group h3 .ic { margin-right: 6px; vertical-align: -2px; }
+.search-bar { display: flex; gap: 8px; margin-bottom: 10px; }
+.search-bar input { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2); color: inherit; font-size: 14px; }
+.search-bar .search-scope { flex: none; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2); color: inherit; }
+.search-results { max-height: calc(100vh - 220px); overflow-y: auto; }
+.search-empty { padding: 12px 4px; }
+.search-group { margin: 6px 0 12px; }
+.search-group h3 { font-size: 12px; margin: 8px 0 4px; text-transform: none; }
+.search-item { display: block; width: 100%; text-align: left; padding: 7px 10px; margin: 2px 0; border: 1px solid transparent; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; font: inherit; }
+.search-item:hover, .search-item.active { background: var(--panel-2); border-color: var(--line); }
+.search-item .search-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-item .search-ex { font-size: 12px; color: var(--muted); margin-top: 2px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.search-item mark, .search-doc-body .search-hit { background: color-mix(in srgb, var(--warn) 35%, transparent); color: inherit; border-radius: 3px; }
+.search-more { padding: 2px 10px; }
+.search-doc-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+.search-doc-body { max-height: calc(100vh - 160px); overflow-y: auto; }

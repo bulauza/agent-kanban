@@ -61,6 +61,8 @@ const API_CHANNELS = new Set([
   'subtasks:decline',
   'learnings:settle',
   'adr:settle',
+  'search:query',
+  'search:doc',
   'subtasks:approve',
   'subtasks:startOne',
   'notifications:read',
@@ -70,7 +72,7 @@ const API_CHANNELS = new Set([
 // 同じ PC のトークンだけが使えるチャンネル（ペアリングした端末から、別の端末を増やしたり消したりさせない）
 const LOCAL_ONLY_CHANNELS = new Set(['api:pairCode', 'api:devices', 'api:revoke']);
 // 見るだけのチャンネル（記録に残さない）
-const API_READ_CHANNELS = new Set(['api:status', 'api:tasks', 'api:task', 'api:pipelines', 'api:devices', 'board:get', 'card:logs', 'card:diff', 'card:markSeen', 'notifications:read', 'skills:list', 'sessions:list']);
+const API_READ_CHANNELS = new Set(['api:status', 'api:tasks', 'api:task', 'api:pipelines', 'api:devices', 'board:get', 'card:logs', 'card:diff', 'card:markSeen', 'notifications:read', 'skills:list', 'sessions:list', 'search:query', 'search:doc']);
 
 class HttpError extends Error {
   constructor(status, message) {

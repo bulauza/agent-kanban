@@ -165,6 +165,8 @@ const PROXY_CHANNELS = new Set([
   'subtasks:decline',
   'learnings:settle',
   'adr:settle',
+  'search:query',
+  'search:doc',
   'subtasks:approve',
   'subtasks:startOne',
   'subtasks:move',
