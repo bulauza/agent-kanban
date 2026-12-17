@@ -5,6 +5,8 @@
 //   たくさんのタスクに同じ行があるので比べる対象から外す
 // - どのタスクにも出てくる文字の並びは軽く、そのタスクにしかない並びは重く数える（IDF）
 
+const { buildIssuePrompt } = require('./trackers/prompt');
+
 const DEFAULT_THRESHOLD = 0.3; // これ以上似ていたら「似たタスク」とみなす（0〜1）
 const COMMON_LINE_MIN = 3; // この数以上のタスクに同じ行があれば、決まり文句として外す
 
@@ -16,8 +18,13 @@ function normalize(s) {
     .replace(/[\s\p{P}\p{S}]+/gu, '');
 }
 
+// Issue から作ったタスクの指示の決まった行（見出し・進め方など）。タスクが少なくても比べる対象から外す
+const ISSUE_TEMPLATE_LINES = new Set(buildIssuePrompt({ number: 1, title: '', url: '' }, '').split('\n').map(normalize).filter(Boolean));
+const ISSUE_TEMPLATE_RE = /issue.*を解決してください$/;
+const isTemplateLine = (l) => ISSUE_TEMPLATE_LINES.has(l) || ISSUE_TEMPLATE_RE.test(l);
+
 function cardLines(c) {
-  const lines = [c.title, ...String(c.prompt || '').slice(0, 3000).split('\n')].map(normalize).filter(Boolean);
+  const lines = [c.title, ...String(c.prompt || '').slice(0, 3000).split('\n')].map(normalize).filter((l) => l && !isTemplateLine(l));
   return [...new Set(lines)];
 }
 

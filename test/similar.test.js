@@ -49,3 +49,11 @@ test('比べる相手がいない・中身が空なら、何も返さない', ()
   assert.deepStrictEqual(findSimilarTasks(card('x', 'a'), []), []);
   assert.deepStrictEqual(findSimilarTasks(card('x', ''), [card('y', '')]), []);
 });
+
+test('タスクが少なくても、Issue の指示の決まった行（見出し・進め方）だけが同じなら似ているとはみなさない', () => {
+  const a = card('1', '#1 Node.js のバージョンを上げる', issuePrompt(1, 'Node.js のバージョンを上げる', 'engines を 22 にしたい'));
+  const b = card('2', '#2 ダークモード対応', issuePrompt(2, 'ダークモード対応', '画面をダークモードにも対応させたい'));
+  assert.deepStrictEqual(findSimilarTasks(b, [a, b]), []);
+  const c = card('3', '#3 ダークモードに対応する', issuePrompt(3, 'ダークモードに対応する', '画面をダークモードに対応させたい'));
+  assert.deepStrictEqual(findSimilarTasks(c, [a, b, c]).map((x) => x.card.id), ['2']);
+});

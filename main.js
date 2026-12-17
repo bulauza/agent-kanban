@@ -1702,10 +1702,10 @@ app.whenReady().then(async () => {
   });
   handle('chat:create', ({ message, title, session, skill, agent, model, attachments }) => agents.createChat({ message, title, session, skill, agent, model, attachments }).id);
   handle('card:createFromIssues', async ({ numbers, extra, autoStart, session, skill, agent, model, cycleIds }) => {
-    const { cards, errors } = await agents.createFromIssues({ numbers, extra, session, skill, agent, model });
+    const { cards, errors, similar } = await agents.createFromIssues({ numbers, extra, session, skill, agent, model });
     cycleApi.assignNew(cards.map((c) => c.id), cycleIds);
     if (autoStart) for (const c of cards) agents.start(c.id);
-    return { ids: cards.map((c) => c.id), errors };
+    return { ids: cards.map((c) => c.id), errors, similar };
   });
   handle('repo:github', async () => {
     const repo = store.settings.repoPath;
