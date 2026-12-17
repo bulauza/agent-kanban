@@ -21,8 +21,27 @@
       .replace(/[\s\p{P}\p{S}]+/gu, '');
   }
 
+  // Issue から作ったタスクの指示の決まった行（src/trackers/prompt.js の見出し・進め方など）。タスクが少なくても比べる対象から外す
+  // （レンダラからも読むので require せずに書いておく。prompt.js を変えたら test/similar.test.js が知らせる）
+  const ISSUE_TEMPLATE_LINES = new Set(
+    [
+      '## 本文',
+      '（本文なし）',
+      '## コメント',
+      '## 追加の指示',
+      '## 進め方',
+      '- まずリポジトリのコードを読んで、Issue の内容と原因を理解してください',
+      '- 必要な変更を行い、テストがあれば実行して確かめてください',
+      '- 最後に、何をどう変えたかを短くまとめてください',
+      'タイトル:',
+      'URL:',
+    ].map(normalize),
+  );
+  const ISSUE_TEMPLATE_RE = /issue.*を解決してください$/;
+  const isTemplateLine = (l) => ISSUE_TEMPLATE_LINES.has(l) || ISSUE_TEMPLATE_RE.test(l);
+
   function cardLines(c) {
-    const lines = [c.title, ...String(c.prompt || '').slice(0, 3000).split('\n')].map(normalize).filter(Boolean);
+    const lines = [c.title, ...String(c.prompt || '').slice(0, 3000).split('\n')].map(normalize).filter((l) => l && !isTemplateLine(l));
     return [...new Set(lines)];
   }
 
@@ -64,5 +83,5 @@
     return out.sort((a, b) => b.score - a.score).slice(0, max);
   }
 
-  return { findSimilarTasks, DEFAULT_THRESHOLD, normalize };
+  return { findSimilarTasks, DEFAULT_THRESHOLD, normalize, isTemplateLine };
 });

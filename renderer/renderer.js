@@ -5146,7 +5146,9 @@ function openWorktreeCleanup() {
 async function createFromIssues(numbers, extra, autoStart, session, skill, agent, model) {
   const r = await runBusy(tr('Issue を読み込んでタスクを作成しています…'), () => api.createFromIssues({ numbers, extra, autoStart, session, skill, agent, model, cycleIds: CycleView.newTaskIds() }));
   if (!r) return false;
-  if (r.errors.length) toast(r.errors.join('\n'));
+  // 似たタスク（完了済み・作業中）があれば、二重の作業にならないよう、作ったことと一緒に知らせる
+  const similar = r.similar || [];
+  if (r.errors.length || similar.length) toast([...r.errors, ...similar].join('\n'));
   else toast(tr('{n} 件のタスクを Issue から作りました', { n: r.ids.length }), 'ok');
   await refreshBoardFor(r.ids);
   if (r.ids.length === 1) select(r.ids[0]);

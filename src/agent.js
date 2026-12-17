@@ -2705,6 +2705,7 @@ class AgentManager extends EventEmitter {
     const list = await this.trackers.parseRefs(provider.id, s.repoPath, numbers);
     const cards = [];
     const errors = [];
+    const similar = [];
     for (const ref of list) {
       const dup = this.store.cards.find((c) => c.repoPath === s.repoPath && IssueRef.sameIssue(c.issue, ref) && c.status !== 'done');
       if (dup) {
@@ -2714,13 +2715,56 @@ class AgentManager extends EventEmitter {
       try {
         const issue = this.trackers.normalizeIssue(provider.id, await this.fetchIssue(s.repoPath, issueArg(ref)));
         if (issue.state && issue.state !== 'open') errors.push(tr('{key} はクローズ済みですが、タスクを作りました', { key: issue.key }));
-        cards.push(...(await this.cardsFromIssue(issue, extra, { session, skill, agent, model })));
+        const made = await this.cardsFromIssue(issue, extra, { session, skill, agent, model });
+        cards.push(...made);
+        const note = this.flagSimilarTasks(made);
+        if (note) similar.push(note);
       } catch (err) {
         errors.push(`${ref.key}: ${err.message}`);
       }
     }
     if (!cards.length) throw new Error(errors.join('\n'));
-    return { cards, errors };
+    return { cards, errors, similar };
+  }
+
+  /**
+   * Issue から作ったタスクと似た、完了済み・作業中のタスクを探す（同じリポジトリだけ。会話のカード・未着手のタスクは除く）
+   * - exclude（一緒に作ったカード）、同じ競争のタスク、c のサブタスクは数えない
+   * @returns {object[]} 似ている順のカード
+   */
+  similarIssueTasks(c, exclude = []) {
+    const skip = new Set([c.id, ...exclude]);
+    const pool = this.store.cards.filter((x) => !skip.has(x.id) && x.repoPath === c.repoPath && !isChat(x));
+    const related = (x) => (c.compete && x.compete && c.compete.group === x.compete.group) || (x.subtaskOf && x.subtaskOf.parent === c.id);
+    // 比べ方（決まり文句・よく出る文字の重み）は全体から決め、知らせる対象（完了済み・作業中）だけを残す
+    return findSimilarTasks(c, pool, { max: pool.length })
+      .map((r) => r.card)
+      .filter((x) => x.status !== 'todo' && !related(x))
+      .slice(0, 3);
+  }
+
+  /**
+   * Issue から作ったカード（made。競争なら複数）に似たタスクがあれば、カードの記録と通知で知らせる
+   * @returns {string} 知らせた文（なければ ''）
+   */
+  flagSimilarTasks(made) {
+    const c = made && made[0];
+    if (!c) return '';
+    const similar = this.similarIssueTasks(
+      c,
+      made.map((x) => x.id),
+    );
+    if (!similar.length) return '';
+    const sep = I18n.getLanguage() === 'ja' || I18n.getLanguage() === 'zh' ? '、' : ', ';
+    const names = similar.map((x) => tr(x.status === 'done' ? '「{title}」（完了）' : '「{title}」（作業中）', { title: x.title })).join(sep);
+    const body = tr('{names}と同じ作業かもしれません。二重の作業にならないか確かめてください', { names });
+    for (const x of made) {
+      x.similarTasks = similar.map((s) => s.id);
+      this.log(x, 'system', body);
+      this.changed(x);
+    }
+    this.notify(c, 'similar', tr('似たタスクがあります: {title}', { title: c.title }), body);
+    return `${c.title}: ${body}`;
   }
 
   // 読み込んだ Issue（normalizeIssue のあと）から、カードを作る（サブIssue があればサブタスクにする）。opts は createTask に渡す
@@ -2734,7 +2778,9 @@ class AgentManager extends EventEmitter {
   // スケジュールの Issue の監視から呼ぶ（監視は GitHub の Issue だけ）。開いていないリポジトリにも作れる
   async createFromWatchedIssue(repoPath, number, extra, opts) {
     const issue = this.trackers.normalizeIssue(IssueRef.DEFAULT_PROVIDER, await this.fetchIssue(repoPath, number));
-    return this.cardsFromIssue(issue, extra, { ...opts, repoPath });
+    const made = await this.cardsFromIssue(issue, extra, { ...opts, repoPath });
+    this.flagSimilarTasks(made);
+    return made;
   }
 
   // テストで差し替えられるようにメソッドにしておく。ref は issueArg の形
