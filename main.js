@@ -1858,6 +1858,9 @@ app.whenReady().then(async () => {
   handle('sessions:delete', ({ ids } = {}) => agents.deleteSessions(ids));
   handle('card:logs', (id) => agents.logs(id));
   handle('card:diff', (id) => agents.diff(id));
+  // 差分の行への質問（コードは変えずに答えてもらう）。答えはカードの diffQuestions に入る
+  handle('card:askDiff', ({ id, ...input } = {}) => agents.askDiffQuestion(id, input));
+  handle('card:deleteDiffQuestion', ({ id, qid } = {}) => agents.deleteDiffQuestion(id, qid));
   handle('card:worktree', (id) => agents.worktree(id));
   handle('worktrees:usage', (opts = {}) => agents.worktreeUsage({ staleDays: opts.staleDays }));
   handle('worktrees:cleanup', ({ paths, staleDays } = {}) => agents.cleanupWorktrees(paths, { staleDays }));
