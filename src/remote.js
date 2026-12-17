@@ -109,6 +109,7 @@ function send(socket, obj) {
 // クライアントからホストへ転送してよいチャンネル（遠隔のボード操作）
 const PROXY_CHANNELS = new Set([
   'board:get',
+  'away:summary',
   'env:check',
   'wsl:distros',
   // repo:choose / repo:chooseParent はホストの画面にダイアログが出て、操作側からは閉じられないので転送しない。
@@ -134,6 +135,7 @@ const PROXY_CHANNELS = new Set([
   'columns:save',
   'columns:reset',
   'card:create',
+  'card:estimate',
   'chat:create',
   'card:createFromIssues',
   'repo:github',
@@ -180,6 +182,9 @@ const PROXY_CHANNELS = new Set([
   'schedules:update',
   'schedules:delete',
   'schedules:run',
+  // まとめはホストのボードのもの
+  'digest:preview',
+  'digest:post',
   // サイクルもホストのボードのもの
   'cycles:create',
   'cycles:update',
@@ -194,6 +199,8 @@ const PROXY_CHANNELS = new Set([
   'sessions:delete',
   'card:logs',
   'card:diff',
+  'card:askDiff',
+  'card:deleteDiffQuestion',
   'card:worktree',
   'worktrees:usage',
   'worktrees:cleanup',
@@ -201,8 +208,11 @@ const PROXY_CHANNELS = new Set([
   'card:runScript',
   'card:stopScript',
   'card:visualCompare',
+  'card:diffTour',
   'card:visualCompareResult',
   'card:agentVerifyResult',
+  'card:recap',
+  'card:recapResult',
   'visualCompare:login',
   'visualCompare:setPassword',
   'card:merge',
