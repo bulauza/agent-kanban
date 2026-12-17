@@ -1414,6 +1414,15 @@ app.whenReady().then(async () => {
     return { repoPath: d, file: SharedSettings.SHARED_REL, exists: shared.exists, error: shared.error, ignored: shared.ignored, keys: info.keys, overrides: info.overrides, scripts };
   };
   handle('shared:status', () => sharedStatus());
+  // 不安定なテスト（CI のチェック）: 今のリポジトリの一覧／一覧から外す
+  const flakyRepo = () => String(store.settings.repoPath || '').trim();
+  handle('flaky:list', () => (flakyRepo() ? store.flakyChecks(flakyRepo()) : []));
+  handle('flaky:dismiss', (name) => {
+    const d = flakyRepo();
+    if (!d) throw new Error(tr('リポジトリを開いていません'));
+    store.dismissFlakyCheck(d, String(name || ''));
+    return store.flakyChecks(d);
+  });
   // 今のプロジェクトの設定を、リポジトリのファイルに書き出す（コミットはユーザーがする）
   handle('shared:save', () => {
     const d = store.settings.repoPath;

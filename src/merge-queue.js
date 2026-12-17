@@ -246,16 +246,31 @@ function install(AgentManager, deps) {
       await this.ensureDevPort(c);
       this.mqStep(c, kind);
       this.log(c, 'system', tr('マージキューのテスト: {name}を実行します', { name: names[kind] }));
-      const run = await this.execScript(c, kind, script, { auto: true, timeoutMs: (this.opts && this.opts.mergeQueueTimeoutMs) || MERGE_QUEUE_SCRIPT_TIMEOUT_MS });
-      this.mqCheck(c);
-      // この実行から読み取ったテスト結果（src/test-results.js）。終了コードが 0 でも、落ちたテストがあればマージしない
-      const tests = c.testReport && c.testReport.script && c.testReport.script.at === run.endedAt ? c.testReport.script : null;
-      const failedNames = tests && tests.failed ? `\n${tr('落ちたテスト: {names}', { names: (tests.failedTests || []).slice(0, 10).join(', ') || tests.failed })}` : '';
-      if (!scriptPassed(run)) {
+      // 結果を記録し、不安定なテストが落ちたときは、キューから外す前に1回だけやり直す（名前は言語によらないものにする）
+      const sha = await git.revParse(c.worktreePath, 'HEAD').catch(() => '');
+      let run;
+      // この実行から読み取ったテスト結果（src/test-results.js）。終了コードが 0 でも、落ちたテストがあれば通らなかったとみなす
+      const testsOf = (r) => (c.testReport && c.testReport.script && r && c.testReport.script.at === r.endedAt ? c.testReport.script : null);
+      const res = await this.runTestWithFlakyRetry(c, {
+        name: `merge-queue:${kind}`,
+        sha,
+        src: 'queue',
+        runTest: async () => {
+          this.mqCheck(c);
+          if (run) await this.stopRunningScript(c.id);
+          run = await this.execScript(c, kind, script, { auto: true, timeoutMs: (this.opts && this.opts.mergeQueueTimeoutMs) || MERGE_QUEUE_SCRIPT_TIMEOUT_MS });
+          this.mqCheck(c);
+          const tests = testsOf(run);
+          return scriptPassed(run) && !(tests && tests.failed);
+        },
+      });
+      if (!res.ok) {
+        const tests = testsOf(run);
+        const failedNames = tests && tests.failed ? `\n${tr('落ちたテスト: {names}', { names: (tests.failedTests || []).slice(0, 10).join(', ') || tests.failed })}` : '';
+        if (scriptPassed(run) && tests && tests.failed) throw new Error(tr('{name}は終わりましたが、テストが {n} 件落ちています', { name: names[kind], n: tests.failed }) + failedNames);
         const out = String(run.output || '').slice(-2000).trim();
         throw new Error(tr('{name}が失敗しました（{reason}）', { name: names[kind], reason: scriptFailReason(run) }) + failedNames + (out ? `\n${out}` : ''));
       }
-      if (tests && tests.failed) throw new Error(tr('{name}は終わりましたが、テストが {n} 件落ちています', { name: names[kind], n: tests.failed }) + failedNames);
       if (kind === 'setup') delete c.setupPending;
       this.log(c, 'system', tr('マージキューのテスト: {name}が通りました', { name: names[kind] }));
     }

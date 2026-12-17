@@ -7,6 +7,7 @@ const { cleanSchedules } = require('../renderer/schedule-model');
 const { cleanCycles, cleanCycleView } = require('../renderer/cycle-model');
 const I18n = require('../renderer/i18n');
 const Shared = require('./shared-settings');
+const Flaky = require('./flaky-checks');
 const { tr } = I18n;
 
 // Pipelineのフローチャート（プロジェクトごと）の初期値: 前と同じ「実装 → レビュー」
@@ -707,7 +708,7 @@ class Store {
     this.file = file;
     // 言語は main.js が setLanguage したあとに new Store する。ここでは setLanguage しない
     // 読めないときの初期 language は、その時点の表示言語（欠けたファイルは en、壊れたファイルは ja）
-    this.data = { settings: { ...DEFAULT_SETTINGS, language: I18n.getLanguage(), relaySteps: defaultRelaySteps(), relayFlow: cloneFlow(defaultRelayFlow()), agentsUnset: true }, cards: [], removedCost: {}, costLog: [], weeklyResetAt: 0, notifications: [], schedules: [], cycles: [] };
+    this.data = { settings: { ...DEFAULT_SETTINGS, language: I18n.getLanguage(), relaySteps: defaultRelaySteps(), relayFlow: cloneFlow(defaultRelayFlow()), agentsUnset: true }, cards: [], removedCost: {}, costLog: [], weeklyResetAt: 0, notifications: [], schedules: [], cycles: [], ciRuns: [], flakyDismissed: {} };
     this.timer = null;
     this.load();
   }
@@ -724,6 +725,8 @@ class Store {
       this.data.weeklyResetAt = Number(raw.weeklyResetAt) || 0;
       this.data.schedules = cleanSchedules(raw.schedules);
       this.data.cycles = cleanCycles(raw.cycles);
+      this.data.ciRuns = Flaky.cleanRuns(raw.ciRuns);
+      this.data.flakyDismissed = Flaky.cleanDismissed(raw.flakyDismissed);
       migrateSettings(this.data.settings, raw.settings || {}, this.data.cards);
       this.data.settings.cycleView = cleanCycleView(this.data.settings.cycleView);
       this.data.settings.sharedRepos = cleanSharedRepos(this.data.settings.sharedRepos);
@@ -836,6 +839,37 @@ class Store {
   }
 
   // タスクスケジューラのスケジュール（全リポジトリの分。動かすときはタブを開いていないリポジトリの分も使う）
+  // ---------- 不安定なテスト（CI のチェック・マージキューのテスト） ----------
+
+  /** チェックの結果を1つ記録する（同じ結果が続くときは記録しない） @returns {boolean} */
+  recordCheck(entry) {
+    const added = Flaky.recordRun(this.data.ciRuns, entry);
+    Flaky.prune(this.data.ciRuns);
+    if (added) this.save();
+    return added;
+  }
+
+  /** そのタスクで前に落ちたことのあるチェックの名前 */
+  checksFailedBefore(repo, cardId) {
+    return Flaky.failedBefore(this.data.ciRuns, repo, cardId);
+  }
+
+  isFlakyCheck(repo, name) {
+    return Flaky.isFlaky(this.data.ciRuns, repo, name, { dismissed: this.data.flakyDismissed });
+  }
+
+  /** リポジトリの不安定なチェックの一覧（新しい順） */
+  flakyChecks(repo) {
+    return Flaky.flakyList(this.data.ciRuns, repo, { dismissed: this.data.flakyDismissed });
+  }
+
+  /** 一覧から外す（今までの記録は数えない。このあとまた揺れたら、また不安定と出す） */
+  dismissFlakyCheck(repo, name) {
+    const m = (this.data.flakyDismissed[repo] = this.data.flakyDismissed[repo] || {});
+    m[name] = Date.now();
+    this.save();
+  }
+
   get schedules() {
     return this.data.schedules;
   }

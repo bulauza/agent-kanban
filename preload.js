@@ -40,6 +40,9 @@ contextBridge.exposeInMainWorld('api', {
   updateSettings: (patch) => call('settings:update', patch),
   // リポジトリで共有する設定（.worktree-kanban/settings.json）
   sharedStatus: () => call('shared:status'),
+  // 不安定なテスト（CI のチェック）の一覧／一覧から外す
+  flakyChecks: () => call('flaky:list'),
+  dismissFlakyCheck: (name) => call('flaky:dismiss', name),
   saveShared: () => call('shared:save'),
   revertShared: (keys) => call('shared:revert', { keys }),
   approveSharedScripts: () => call('shared:approveScripts'),
