@@ -161,9 +161,19 @@
     const face = '#1b1e27';
     const R = (a, b, w, h, c) => r(x + a, y + b, w, h, c);
     // アンテナ（待っているときは点滅）
-    const tip = mood === 'wait' ? (f % 4 < 2 ? th.warn : light) : mood === 'work' ? (f % 6 < 3 ? th.run : light) : light;
-    R(4, 1, 1, 1, dark);
-    R(4, 0, 1, 1, tip);
+    const calm = decor.tip || light; // レベルが上がると、アンテナの先の色が変わる
+    const tip = mood === 'wait' ? (f % 4 < 2 ? th.warn : calm) : mood === 'work' ? (f % 6 < 3 ? th.run : calm) : calm;
+    if (!decor.crown) {
+      R(4, 1, 1, 1, dark);
+      R(4, 0, 1, 1, tip);
+      if (decor.twin) {
+        // 2本目・3本目のアンテナ
+        R(2, 1, 1, 1, dark);
+        R(6, 1, 1, 1, dark);
+        R(2, 0, 1, 1, decor.twin);
+        R(6, 0, 1, 1, decor.twin);
+      }
+    }
     // 頭
     R(1, 2, 7, 5, color);
     R(1, 2, 7, 1, light);
@@ -197,6 +207,8 @@
       R(1, 7, 1, 2, color);
       R(7, 2 + (f % 4 < 2 ? 0 : 1), 1, 5, color);
       R(7, 1 + (f % 4 < 2 ? 0 : 1), 2, 1, light);
+    } else if (mood === 'done' && waving) {
+      waveArms(R, f, color, light, 7);
     } else if (mood === 'done') {
       R(0, 3, 1, 4, color);
       R(8, 3, 1, 4, color);
@@ -211,6 +223,20 @@
     } else {
       R(3, 10, 1, 1, dark);
       R(5, 10, 1, 1, dark);
+    }
+  }
+  // 喜ぶ動き（cheer）のあいだは、完了の両手を上げるポーズの代わりに、左右の手を交互に振る
+  let waving = false;
+  function waveArms(R, f, color, light, top) {
+    const left = f % 4 < 2;
+    if (left) {
+      R(0, top - 5, 1, 5, color);
+      R(0, top - 6, 1, 1, light);
+      R(7, top, 2, 1, color);
+    } else {
+      R(0, top, 2, 1, color);
+      R(8, top - 5, 1, 5, color);
+      R(8, top - 6, 1, 1, light);
     }
   }
   // ロボット以外のキャラクター（9マス × 11マス。左上が x, y）。目・腕・足の動きはロボットと同じ決まりで動かす
@@ -238,6 +264,8 @@
       R(1, top, 1, 2, color);
       R(7, top - 5 + (f % 4 < 2 ? 0 : 1), 1, 5, color);
       R(7, top - 6 + (f % 4 < 2 ? 0 : 1), 2, 1, light);
+    } else if (mood === 'done' && waving) {
+      waveArms(R, f, color, light, top);
     } else if (mood === 'done') {
       R(0, top - 4, 1, 4, color);
       R(8, top - 4, 1, 4, color);
@@ -353,9 +381,68 @@
   function drawCharacter(r0, x, y, kind, color, mood, f, th, opts = {}) {
     const r = opts.flip ? (a, b, w, h, c) => r0(2 * x + 9 - a - w, b, w, h, c) : r0;
     const draw = CHARACTERS[kind];
-    if (!draw) return drawBot(r, x, y, color, mood, f, th, opts);
+    waving = !!opts.wave;
+    decor = opts.decor === false ? NO_DECOR : decorFor(decorLevel);
     const R = (a, b, w, h, c) => r(x + a, y + b, w, h, c);
-    draw(R, color, shade(color, -0.35), shade(color, 0.35), mood, f, th, !!opts.walking);
+    try {
+      if (!draw) drawBot(r, x, y, color, mood, f, th, opts);
+      else draw(R, color, shade(color, -0.35), shade(color, 0.35), mood, f, th, !!opts.walking);
+      drawDecor(R, draw ? kind : 'robot', f);
+    } finally {
+      waving = false;
+      decor = NO_DECOR;
+    }
+  }
+
+  // ---- ロボットのレベルの飾り（遊びの要素。renderer/play.js の levelOf のレベル） ----
+  const GOLD = '#f2cc60';
+  /**
+   * レベルに応じた飾り。上がるほど増える
+   * @param {number} level 1 からのレベル（0 や 1 なら飾りなし）
+   * @returns {{ tip: string|null, badge: boolean, twin: string|null, sparkle: boolean, scarf: boolean, crown: boolean }}
+   *   tip: ロボットのアンテナの先の色 / badge: 胸のバッジ / twin: ロボットのアンテナを 3 本にした色 / sparkle: まわりで光る星 / scarf: ロボットのマフラー / crown: 王冠
+   */
+  function decorFor(level) {
+    const l = Number.isFinite(Number(level)) ? Math.floor(Number(level)) : 0;
+    return {
+      tip: l >= 2 ? (l >= 5 ? '#f778ba' : GOLD) : null,
+      badge: l >= 3,
+      twin: l >= 5 && l < 10 ? '#56d4dd' : null,
+      sparkle: l >= 7,
+      scarf: l >= 8,
+      crown: l >= 10,
+    };
+  }
+  const NO_DECOR = decorFor(0);
+  let decorLevel = 0;
+  let decor = NO_DECOR; // 描いているあいだの飾り（drawCharacter で入れて、終わったら戻す）
+  /** 飾りに使うレベルを決める（遊びの要素をオフにしたら 0） */
+  function setLevel(level) {
+    decorLevel = Number.isFinite(Number(level)) ? Math.max(0, Math.floor(Number(level))) : 0;
+    return decorLevel;
+  }
+  // キャラクターを描いたあとに重ねる飾り（9 × 11 マスの枠が基準）
+  function drawDecor(R, kind, f) {
+    if (decor.badge) {
+      R(5, 8, 1, 1, GOLD);
+    }
+    if (decor.scarf && kind === 'robot') {
+      R(2, 7, 5, 1, '#e5534b');
+      R(5, 8, 1, 2, '#e5534b');
+    }
+    if (decor.crown) {
+      // ロボットはアンテナの代わりに頭の上、ほかは頭の少し上
+      const y = kind === 'robot' ? 0 : -1;
+      R(2, y + 1, 5, 1, GOLD);
+      R(2, y, 1, 1, GOLD);
+      R(4, y, 1, 1, GOLD);
+      R(6, y, 1, 1, GOLD);
+      R(4, y + 1, 1, 1, '#e5534b');
+    }
+    if (decor.sparkle && f % 8 < 4) {
+      const left = f % 16 < 8;
+      R(left ? -1 : 9, left ? 2 : 4, 1, 1, '#ffffff');
+    }
   }
 
   // 吹き出し（9 × 7 マス。しっぽは左下）
@@ -572,11 +659,21 @@
   // ボードのカード（高さ 36px ほど）
   function drawMini(ctx, w, h, info, m, f, th) {
     const u = 2;
-    const r = grid(ctx, u, 0, Math.round((h - 18 * u) / 2));
+    const oy = Math.round((h - 18 * u) / 2);
+    const r = grid(ctx, u, 0, oy);
     ctx.clearRect(0, 0, w, h);
     const mood = info.mood;
-    (MINI[info.scene] || MINI.quest)(r, info, mood, f, th);
-    drawBubble(r, 11, -0.5, mood, info.tool, f, th);
+    if (info.cheer != null && !info.still) {
+      // 喜ぶ動き: 大きく跳ねて手を振る。始まりと着地で光を飛ばす
+      const pose = cheerPose(info.cheer);
+      const fresh = m.cheerSeen !== info.cheer; // 同じコマを描き直すときは、光を二重に飛ばさない
+      m.cheerSeen = info.cheer;
+      if (fresh && (info.cheer === 0 || pose.land)) burst(m, 5 * u, oy + (pose.land ? 17 : 10) * u, [th.ok, th.warn, th.accent, '#ffffff'], pose.land ? 8 : 16, pose.land ? 1.4 : 2.2);
+      r(0, 17, 11, 1, th.line); // 床
+      drawCharacter(r, 1, 6 - pose.dy, info.kind, info.color, 'done', f, th, { wave: pose.wave });
+      if (pose.star) for (let i = 0; i < 3; i++) r(1 + ((i * 5 + info.cheer) % 13), 1 + ((i * 3 + info.cheer) % 4), 1, 1, PARTY[(i + info.cheer) % PARTY.length]);
+    } else (MINI[info.scene] || MINI.quest)(r, info, mood, f, th);
+    drawBubble(r, 11, -0.5, info.cheer != null && !info.still ? 'done' : mood, info.tool, f, th);
     // 右側: 今の作業と、TODO のマス
     const x0 = 24 * u + 6;
     const tw = w - x0 - 4;
@@ -1092,6 +1189,40 @@
     for (let i = 0; i < n; i++) m.parts.push({ x: Math.random() * w, y: -4 - Math.random() * 30, vx: (Math.random() - 0.5) * 1.2, vy: 0.5 + Math.random(), life: 50 + Math.random() * 30, c: colors[i % colors.length], sz: 3 });
   }
 
+  // ---- 喜ぶ動き（節目のお祝い。cheer(id) で始めて、CHEER_FRAMES コマのあいだ続ける） ----
+  const CHEER_FRAMES = 28; // 90ms のコマで、2.5 秒ほど
+  const CHEER_JUMP = [0, 2, 4, 5, 5, 4, 2, 0]; // 1回の跳ね（8コマ）。上に何マス上がるか
+  // k: 始まってからのコマ数 → { dy: 上がるマス, wave: 手を振るか, land: 着地したコマか, star: 星を出すか }。終わったら null
+  function cheerPose(k) {
+    if (!Number.isInteger(k) || k < 0 || k >= CHEER_FRAMES) return null;
+    const jumps = 2; // 最初の 2 回は跳ねて、あとは手を振る
+    if (k < jumps * CHEER_JUMP.length) {
+      const i = k % CHEER_JUMP.length;
+      return { dy: CHEER_JUMP[i], wave: true, land: i === CHEER_JUMP.length - 1, star: CHEER_JUMP[i] >= 4 };
+    }
+    return { dy: 0, wave: true, land: false, star: k % 4 === 0 };
+  }
+  const cheers = new Map(); // カードの id → 始めたときのコマ
+  /**
+   * カードのキャラクターに喜ぶ動きをさせる（ボードのカードの mini に出る）。OS で動きを減らしているときは出さない
+   * @param {string} id カードの id
+   */
+  function cheer(id) {
+    if (!id) return false;
+    cheers.set(String(id), frame);
+    return true;
+  }
+  function cheerFrameOf(id) {
+    const at = cheers.get(id);
+    if (at == null) return null;
+    const k = frame - at;
+    if (k >= CHEER_FRAMES) {
+      cheers.delete(id);
+      return null;
+    }
+    return Math.max(0, k);
+  }
+
   // ---------- 動かす ----------
   // カードごとの動きの記憶（ボードを描き直して Canvas が作り直されても、位置や光を引き継ぐ）
   const memory = new Map();
@@ -1147,6 +1278,7 @@
       const info = source(cv.dataset.id);
       if (!info) continue;
       info.still = still;
+      if (cv.dataset.sprite !== 'stage') info.cheer = cheerFrameOf(cv.dataset.id);
       const dpr = window.devicePixelRatio || 1;
       const W = Math.round(rect.width * dpr);
       const H = Math.round(rect.height * dpr);
@@ -1183,5 +1315,5 @@
     if (typeof window !== 'undefined') paint(false);
   }
 
-  return { SCENES, SCENE_SETTINGS, cleanScene, sceneFor, dancePose, AGENT_COLORS, CHARACTER_KINDS, CHARACTER_COLORS, randomCharacter, characterFor, drawCharacter, colorFor, toolKind, moodOf, progressOf, shade, fitText, start, drawNow };
+  return { SCENES, SCENE_SETTINGS, CHEER_FRAMES, cheerPose, cheer, decorFor, setLevel, cleanScene, sceneFor, dancePose, AGENT_COLORS, CHARACTER_KINDS, CHARACTER_COLORS, randomCharacter, characterFor, drawCharacter, colorFor, toolKind, moodOf, progressOf, shade, fitText, start, drawNow };
 });

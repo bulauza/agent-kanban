@@ -288,7 +288,7 @@ const Inbox = require('./src/inbox');
 function boardState() {
   const { cleanRepoTabs, repoTabSummary } = require('./src/store');
   const repoTabs = repoTabSummary(cleanRepoTabs(store.settings.repoTabs, store.settings.repoPath), store.cards, store.settings);
-  return { settings: store.settings, repoTabs, issueProviders: trackersRegistry.issueProviderMeta(), trackerStatus: trackers.statusMap(), cards: agents.publicCards(store.settings.repoPath), totalCostUsd: store.totalCost(store.settings.repoPath), notifications: agents.listNotifications(store.settings.repoPath), schedules: store.schedulesOf(store.settings.repoPath).map((x) => (scheduler && scheduler.isWaitingIdle(x.id) ? { ...x, waitingIdle: true } : x)), cycles: store.cyclesOf(store.settings.repoPath), boardColumns: boardColumnsState(store.settings.repoPath), repoMap: agents.repoMapStatus(store.settings.repoPath), inbox: Inbox.collect(store.cards) };
+  return { settings: store.settings, repoTabs, issueProviders: trackersRegistry.issueProviderMeta(), trackerStatus: trackers.statusMap(), cards: agents.publicCards(store.settings.repoPath), totalCostUsd: store.totalCost(store.settings.repoPath), notifications: agents.listNotifications(store.settings.repoPath), schedules: store.schedulesOf(store.settings.repoPath).map((x) => (scheduler && scheduler.isWaitingIdle(x.id) ? { ...x, waitingIdle: true } : x)), cycles: store.cyclesOf(store.settings.repoPath), play: store.play, boardColumns: boardColumnsState(store.settings.repoPath), repoMap: agents.repoMapStatus(store.settings.repoPath), inbox: Inbox.collect(store.cards) };
 }
 
 // 留守のあいだのまとめ。タブで開いているリポジトリのカードを、優先順にまとめる
@@ -398,10 +398,17 @@ async function confirmSharedScript({ repoPath, kind, script }) {
   return response === 0;
 }
 
+let playSnaps = null; // 遊びの要素: カードの前の写し（Play.step）
 function notifyBoard() {
   if (boardTimer) return;
   boardTimer = setTimeout(() => {
     boardTimer = null;
+    // 遊びの要素の記録（完了・マージの数と実績）。ボードの変化はここに集まるので、送る前に前の写しとくらべる
+    try {
+      playSnaps = store.observePlay(playSnaps).snaps;
+    } catch {
+      /* 記録できなくても、ボードは送る */
+    }
     // このマシンにつないでいる操作側へは、いつもこのマシンだけのボードを送る
     // （このマシンが別のホストにつないでいても、そのホストのタブやカードは混ぜない）
     const own = withRemoteSession(boardState());
@@ -1709,7 +1716,7 @@ app.whenReady().then(async () => {
     return { branches, current, hasOrigin };
   });
   handle('settings:update', (patch) => {
-    const allowed = ['portStart', 'portCount', 'baseBranch', 'permissionMode', 'allowedTools', 'model', 'claudePath', 'maxParallel', 'defaultSkill', 'integration', 'issueProvider', 'issueComments', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'suggestSkillsOnDone', 'promptLint', 'promptAssist', 'deleteSessionsOnMerge', 'specCheck', 'planGate', 'autoModel', 'modelTierCheck', 'modelTierCheckDays', 'learnNotes', 'repoMap', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'setupScript', 'teardownScript', 'runScript', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'visualCompareDesignMax', 'agentVerify', 'defaultAgent', 'codexPath', 'codexModel', 'antigravityPath', 'antigravityModel', 'geminiPath', 'geminiModel', 'cursorPath', 'cursorModel', 'opencodePath', 'opencodeModel', 'copilotPath', 'copilotModel', 'ampPath', 'ampModel', 'piPath', 'piModel', 'droidPath', 'droidModel', 'relaySteps', 'relayFlow', 'relayFlows', 'relayFlowId', 'competeAgents', 'competeCustomAgents', 'competes', 'customAgents', 'orchestration', 'enabledAgents', 'skillsOffAgents', 'budgetUsd', 'budgetMinutes', 'yieldToHigh', 'digestEnabled', 'weeklyResetDay', 'weeklyResetTime', 'cycleView', 'progressScene'];
+    const allowed = ['portStart', 'portCount', 'baseBranch', 'permissionMode', 'allowedTools', 'model', 'claudePath', 'maxParallel', 'defaultSkill', 'integration', 'issueProvider', 'issueComments', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'suggestSkillsOnDone', 'promptLint', 'promptAssist', 'deleteSessionsOnMerge', 'specCheck', 'planGate', 'autoModel', 'modelTierCheck', 'modelTierCheckDays', 'learnNotes', 'repoMap', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'setupScript', 'teardownScript', 'runScript', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'visualCompareDesignMax', 'agentVerify', 'defaultAgent', 'codexPath', 'codexModel', 'antigravityPath', 'antigravityModel', 'geminiPath', 'geminiModel', 'cursorPath', 'cursorModel', 'opencodePath', 'opencodeModel', 'copilotPath', 'copilotModel', 'ampPath', 'ampModel', 'piPath', 'piModel', 'droidPath', 'droidModel', 'relaySteps', 'relayFlow', 'relayFlows', 'relayFlowId', 'competeAgents', 'competeCustomAgents', 'competes', 'customAgents', 'orchestration', 'enabledAgents', 'skillsOffAgents', 'budgetUsd', 'budgetMinutes', 'yieldToHigh', 'digestEnabled', 'weeklyResetDay', 'fxLevel', 'fxSound', 'playOn', 'weeklyResetTime', 'cycleView', 'progressScene'];
     if (patch && 'budgetUsd' in patch) patch = { ...patch, budgetUsd: Budget.cleanUsd(patch.budgetUsd) };
     if (patch && 'budgetMinutes' in patch) patch = { ...patch, budgetMinutes: Budget.cleanMinutes(patch.budgetMinutes) };
     if (patch && 'branchNamingRule' in patch) patch = { ...patch, branchNamingRule: String(patch.branchNamingRule || '').trim() };
@@ -1773,6 +1780,9 @@ app.whenReady().then(async () => {
     else if (patch && 'customAgents' in patch) patch = { ...patch, competes: providers.cleanCompetes(store.settings.competes, patch.customAgents) };
     if (patch && 'cycleView' in patch) patch = { ...patch, cycleView: require('./renderer/cycle-model').cleanCycleView(patch.cycleView) };
     if (patch && 'progressScene' in patch) patch = { ...patch, progressScene: require('./renderer/agent-sprite').cleanScene(patch.progressScene) };
+    if (patch && 'fxLevel' in patch) patch = { ...patch, fxLevel: require('./renderer/fx').cleanLevel(patch.fxLevel) };
+    if (patch && 'fxSound' in patch) patch = { ...patch, fxSound: require('./renderer/fx').cleanSound(patch.fxSound) };
+    if (patch && 'playOn' in patch) patch = { ...patch, playOn: patch.playOn !== false };
     if (patch && 'statusFieldName' in patch) patch = { ...patch, statusFieldName: String(patch.statusFieldName || '').trim() };
     if (patch && 'statusMapping' in patch) {
       const m = patch.statusMapping || {};

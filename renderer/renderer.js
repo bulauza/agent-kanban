@@ -263,8 +263,12 @@ function toast(msg, kind = 'error') {
   const t = $('toast');
   t.textContent = msg;
   t.className = `toast ${kind}`;
+  toast.shown = { kind, at: Date.now() };
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => t.classList.add('hidden'), kind === 'error' ? 8000 : 3000);
+  toast.timer = setTimeout(() => {
+    Motion.fadeOut(t);
+    t.classList.add('hidden');
+  }, kind === 'error' ? 8000 : 3000);
 }
 async function run(fn, okMsg) {
   try {
@@ -1295,6 +1299,7 @@ function openScheduleEditor(c) {
 
 function renderBoard() {
   const { settings, cards } = state.board;
+  Fx.configure(settings);
   renderInterruptBanner();
   renderRemoteInfo();
   // Claude Code を使わない設定なら、Claude Code の会話の一覧は出さない
@@ -1306,6 +1311,7 @@ function renderBoard() {
   renderChatBtn();
   renderLaterBtn();
   $('runInfo').textContent = tr('実行中 {running}/{v}', { running, v: (settings.maxParallel || 1) });
+  renderPlayInfo();
   renderInboxBtn();
   if (state.view === 'inbox') return renderInboxView();
   window.AwayView?.renderBanner();
@@ -1325,6 +1331,8 @@ function renderBoard() {
   // 作り直すとスクロールが先頭に戻るので、ボードと各列の位置を覚えておいて戻す
   const boardEl = $('board');
   const boardScroll = [boardEl.scrollLeft, boardEl.scrollTop];
+  // 状態が変わって列を移ったカードを、前の位置から動かす（FLIP）ために、描き直す前の位置を覚える
+  const motionBefore = Motion.snapshot(boardEl);
   const colScroll = {};
   const scrollKey = (sec, list) => `${sec.dataset.col}|${sec.dataset.lane || ''}|${list.closest('[data-slot]')?.dataset.slot || ''}`;
   boardEl.querySelectorAll('.column[data-col]').forEach((sec) => {
@@ -1358,6 +1366,9 @@ function renderBoard() {
     });
   });
   [boardEl.scrollLeft, boardEl.scrollTop] = boardScroll;
+  Motion.play(boardEl, motionBefore);
+  // ドラッグ中に描き直したら、落とせる列の印を付け直す
+  if (boardDragId) markDropTargets();
   AgentSprite.drawNow();
 }
 
@@ -1389,7 +1400,7 @@ function groupFamilies(sorted) {
 }
 // 列の中身。レーンが2つ以上あれば、上下に区切って出す（withEmpty: 空のときに「なし」を出す）
 function columnInnerHtml(list, col, withEmpty) {
-  const empty = () => (withEmpty ? `<div class="col-empty">${col.stage === 'todo' ? tr('「＋ 新しいタスク」から追加') : tr('なし')}</div>` : '');
+  const empty = () => (withEmpty ? emptyColumnHtml(col) : '');
   if (col.lanes.length <= 1) return `<div class="cards">${list.map(cardHtml).join('') || empty()}</div>`;
   const cfg = boardConfig();
   const laneOf = new Map(list.map((c) => [c.id, (BoardColumns.placeOf(cfg, c) || {}).lane]));
@@ -1402,6 +1413,17 @@ function columnInnerHtml(list, col, withEmpty) {
       </div>`;
     })
     .join('')}</div>`;
+}
+
+// 空の列: 待っているロボットと、次にやることのひとこと
+function emptyColumnHtml(col) {
+  const hint = {
+    todo: tr('「＋ 新しいタスク」で、エージェントに最初の仕事を頼みましょう'),
+    running: tr('Todo のカードをここへドラッグすると、エージェントが動き出します'),
+    review: tr('エージェントの作業が終わると、ここで確かめてもらうのを待ちます'),
+    done: tr('レビューが済んでマージしたタスクが、ここに並びます'),
+  }[col.stage] || tr('カードが来るのを待っています');
+  return `<div class="col-empty mo-empty">${Motion.robotSvg()}<span class="mo-hint">${esc(hint)}</span></div>`;
 }
 
 // 対応が必要なものを上に、あとは新しい順
@@ -1552,17 +1574,52 @@ function canDropCard(c, to, slot) {
 }
 let boardDragId = null;
 let boardDragLane = null; // スイムレーンで、ドラッグを始めた段（スプリントの ID か 'none'）
+let boardDragGrab = null; // カードのどこを掴んだか（置いたあと、落とした位置から動かすのに使う）
+let boardDragFrom = ''; // ドラッグを始めた場所（Motion.placeKey）
 $('board').addEventListener('dragstart', (e) => {
   const el = e.target.closest('.card');
   if (!el) return;
   boardDragId = el.dataset.id;
   boardDragLane = el.closest('[data-lane]')?.dataset.lane || null;
   e.dataTransfer.setData('text/plain', el.dataset.id);
+  // 持ち上げたカードは少し傾けて影を濃くする。落とせる列には印を付ける
+  boardDragGrab = Motion.liftCard(e, el);
+  boardDragFrom = Motion.placeKey(el);
+  markDropTargets();
 });
 $('board').addEventListener('dragend', () => {
   boardDragId = null;
   boardDragLane = null;
+  clearDropTargets();
   $('board').querySelectorAll('.column.drop, .col-slot.drop, [data-cycle-drop].drop').forEach((x) => x.classList.remove('drop'));
+});
+// ドラッグ中: 落とせる列（どれかのレーンに落とせればよい）に印を付ける。見た目だけで、落とせるかは dragover で決める
+function markDropTargets() {
+  const c = card(boardDragId);
+  const boardEl = $('board');
+  boardEl.classList.add('mo-drag-active');
+  boardEl.querySelectorAll('.column[data-col]').forEach((col) => {
+    const slots = [...col.querySelectorAll('[data-slot]')];
+    const ok = slots.length ? slots.some((s) => boardDropPlan(c, col, s)) : !!boardDropPlan(c, col, null);
+    col.classList.toggle('mo-can-drop', ok);
+  });
+  // 描き直したあとも、元の場所は「抜けた跡」に見せる
+  if (c) boardEl.querySelector(`.card[data-id="${CSS.escape(c.id)}"]`)?.classList.add('mo-dragging');
+}
+function clearDropTargets() {
+  const boardEl = $('board');
+  boardEl.classList.remove('mo-drag-active');
+  boardEl.querySelectorAll('.mo-can-drop').forEach((x) => x.classList.remove('mo-can-drop'));
+  boardEl.querySelectorAll('.card.mo-dragging').forEach((x) => x.classList.remove('mo-dragging'));
+}
+// ドラッグ中にボードが描き直されると、掴んだカードが外れて dragend がボードまで届かないことがある。
+// ドラッグ中はマウスの移動が来ないので、来たらドラッグは終わっている。印が残らないように片付ける
+document.addEventListener('mousemove', () => {
+  if (!$('board').classList.contains('mo-drag-active')) return;
+  boardDragId = null;
+  boardDragLane = null;
+  clearDropTargets();
+  $('board').querySelectorAll('.column.drop, .col-slot.drop').forEach((x) => x.classList.remove('drop'));
 });
 // 落とす先の列（スイムレーンでは段も）に動かせるか: 列の移動・段の移動のどちらかがあり、どちらも動かせること
 function boardDropPlan(c, col, slotEl) {
@@ -1611,6 +1668,8 @@ $('board').addEventListener('drop', async (e) => {
     e.preventDefault();
     cy.classList.remove('drop');
     boardDragId = null;
+    clearDropTargets();
+    Fx.sound('click');
     return CycleView.dropOn(c, cy.dataset.cycleDrop);
   }
   const col = e.target.closest('.column[data-col]');
@@ -1621,7 +1680,11 @@ $('board').addEventListener('drop', async (e) => {
   const plan = boardDropPlan(c, col, e.target.closest('[data-slot]'));
   const from = boardDragLane;
   boardDragId = null;
+  clearDropTargets();
   if (!plan) return;
+  // 置いた音を鳴らし、次に新しい列で描いたとき、落とした位置から動かして弾ませる
+  Fx.sound('click');
+  if (c && boardDragGrab) Motion.expectLanding(c.id, boardDragFrom, { left: e.clientX - boardDragGrab.dx, top: e.clientY - boardDragGrab.dy });
   if (plan.moveLane) await CycleView.moveLane(c, from, plan.lane);
   if (plan.moveCol) moveCardTo(c, plan.to, plan.slot);
 });
@@ -5084,6 +5147,7 @@ function openModal(html, onReady) {
 function closeModal() {
   // 設定画面の上の Issue ダイアログで gh にログインしたかもしれないので、後ろの gh の欄も確かめ直す
   const ghDialog = state.view === 'settings' && !$('modal').classList.contains('hidden') && $('modal').querySelector('#ghPanel');
+  if (!$('modal').classList.contains('hidden')) globalThis.Motion?.fadeOut($('modal')); // 閉じる動き（写しをフェードで消す）
   $('modal').classList.add('hidden');
   state.chatListOpen = false;
   state.laterListOpen = false;
@@ -7094,6 +7158,26 @@ function bindAboutSection(box) {
   );
 }
 
+// 「試す」ボタン: 保存前の選択（演出の強さ・効果音）で出す
+function bindFxSettings() {
+  const box = $('sFxTry');
+  if (!box) return;
+  box.querySelectorAll('[data-fx-kind]').forEach((b) => {
+    b.onclick = () => {
+      const picked = $('sFxLevel').value;
+      Fx.celebrate(b.dataset.fxKind, b, { level: picked });
+      Fx.sound(Fx.SOUND_OF[b.dataset.fxKind], { enabled: $('sFxSound').checked });
+      $('sFxNote').textContent = picked === 'off' ? tr('演出の強さがオフなので、演出は出しません。') : Fx.reducedMotion() ? tr('OS で動きを減らす設定になっているので、演出は出しません。') : tr('保存する前の選択で、演出と音を試せます。');
+    };
+  });
+  box.querySelectorAll('[data-fx-sound]').forEach((b) => {
+    b.onclick = () => {
+      if (!$('sFxSound').checked) $('sFxNote').textContent = tr('効果音がオフなので鳴りません。「効果音を鳴らす」にチェックを付けると試せます。');
+      else Fx.sound(b.dataset.fxSound, { enabled: true });
+    };
+  });
+}
+
 function renderSettingsView() {
   const s = state.board.settings;
   const viewKey = currentSettingsKey();
@@ -7104,6 +7188,17 @@ function renderSettingsView() {
     [...new Set([...(s.baseBranch ? [s.baseBranch] : []), ...info.branches])]
       .map((b) => `<option ${b === s.baseBranch ? 'selected' : ''}>${esc(b)}</option>`)
       .join('');
+  // 演出の欄（演出の強さ・効果音・試すボタン）。保存は「保存」ボタンでほかの設定とまとめて行う
+  const fxLevels = [['lively', tr('にぎやか（紙吹雪）')], ['subtle', tr('控えめ（小さな光や弾み）')], ['off', tr('オフ')]];
+  const fxKinds = [['done', tr('完了')], ['merged', tr('マージ')], ['reviewPassed', tr('レビュー通過')], ['achievement', tr('実績')]];
+  const fxSounds = [['click', tr('クリック')], ['error', tr('エラー')]];
+  const fxHtml = `<label class="field"><span>${tr('演出の強さ')}</span>
+        <select id="sFxLevel">${fxLevels.map(([v, l]) => `<option value="${v}" ${Fx.cleanLevel(s.fxLevel) === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+        <small>${tr('タスクの完了やマージなどの節目に出すお祝いの演出です。OS で「視差効果を減らす」（動きを減らす）を選んでいると、ここの設定にかかわらずオフになります。')}</small></label>
+      <label class="check"><input type="checkbox" id="sFxSound" ${Fx.cleanSound(s.fxSound) ? 'checked' : ''} /> ${tr('効果音を鳴らす（外部の音声ファイルは使わず、その場で合成します）')}</label>
+      <div class="field"><span>${tr('試す')}</span>
+        <div class="fx-try" id="sFxTry">${fxKinds.map(([k, l]) => `<button class="btn small" type="button" data-fx-kind="${k}">${esc(l)}</button>`).join('')}${fxSounds.map(([n, l]) => `<button class="btn small ghost" type="button" data-fx-sound="${n}">${icon('bell')}${esc(l)}</button>`).join('')}</div>
+        <small id="sFxNote">${tr('保存する前の選択で、演出と音を試せます。')}</small></div>`;
   // 節の中身。並びと見出しは AppView.SETTINGS_NAV に合わせる
   const sections = {
     general: `<label class="field"><span>${tr('言語')}</span>
@@ -7117,6 +7212,9 @@ function renderSettingsView() {
       <label class="field"><span>${tr('進捗のアニメーション')}</span>
         <select id="sProgressScene">${PROGRESS_SCENES.map(([v, l]) => `<option value="${v}" ${AgentSprite.cleanScene(s.progressScene) === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
         <small>${tr('ボードのカードと「進捗」タブで、エージェントが動くアニメーションです。「ランダム」にすると、タスクごとにどれかを選びます（同じタスクはいつも同じ）。')}</small></label>
+      ${fxHtml}
+      <label class="check"><input type="checkbox" id="sPlayOn" ${s.playOn !== false ? 'checked' : ''} /> ${tr('遊びの要素を表示する（ヘッダーの今日の完了数・連続日数、実績、ロボットのレベルと飾り）')}</label>
+      <div class="field"><span></span><div><button class="btn small" type="button" id="sPlayOpen">${tr('実績を見る')}</button></div><small>${tr('オフにしても、完了・マージの記録は続けます（この PC にだけ残します）。')}</small></div>
       <label class="check"><input type="checkbox" id="sPromptLint" ${s.promptLint !== false ? 'checked' : ''} /> ${tr('新しいタスクの指示を書いているあいだに、足りない点（完了の条件・対象のファイルなど）を指摘し、似た過去のタスクから書き足す案を出す')}</label>
       <label class="check"><input type="checkbox" id="sPromptAssist" ${s.promptAssist !== false ? 'checked' : ''} /> ${tr('指示の欄で @ を打つとファイル名・関数名、# を打つとタスク・Issue を補完する。貼り付けたエラーのログ・スタックトレースは要点だけにして、全文を添付する')}</label>
       <div class="field voice-settings" id="sVoiceBox">
@@ -7360,6 +7458,8 @@ function renderSettingsView() {
   });
   $('settingsTabs').querySelectorAll('[data-scope]').forEach((b) => (b.onclick = () => showSettingsScope(b.dataset.scope)));
   bindAboutSection($('settings-about'));
+  bindFxSettings();
+  if ($('sPlayOpen')) $('sPlayOpen').onclick = openAchievements;
   // ボードの列とレーン（保存は「保存」ボタンとは別。変換の結果を確かめてから、その場で書く）
   ColumnsEditor.render($('sColumnsBox'), state.board.boardColumns);
 
@@ -7938,6 +8038,9 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らないので、変えていなければエラーにしない）
         ...($('sCycleView').value !== CycleModel.cleanCycleView(s.cycleView) ? { cycleView: $('sCycleView').value } : {}),
         ...($('sProgressScene').value !== AgentSprite.cleanScene(s.progressScene) ? { progressScene: $('sProgressScene').value } : {}),
+        ...($('sFxLevel').value !== Fx.cleanLevel(s.fxLevel) ? { fxLevel: $('sFxLevel').value } : {}),
+        ...($('sFxSound').checked !== Fx.cleanSound(s.fxSound) ? { fxSound: $('sFxSound').checked } : {}),
+        ...($('sPlayOn').checked !== (s.playOn !== false) ? { playOn: $('sPlayOn').checked } : {}),
         ...($('sDigest').checked !== (s.digestEnabled === true) ? { digestEnabled: $('sDigest').checked } : {}),
         model: $('sModel').value.trim(),
         claudePath: $('sClaude').value.trim() || 'claude',
@@ -8003,6 +8106,8 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
     if (r) {
       // 画面に残るので、保存した値（サーバー側で整えた値も含む）で描き直す。ボードの更新を待たずに反映する
       Object.assign(state.board.settings, r);
+      Fx.configure(state.board.settings);
+      renderPlayInfo();
       renderSettingsView();
       toast(tr('保存しました'), 'ok');
       checkEnv();
@@ -9168,6 +9273,7 @@ api.onMobile((st) => {
 });
 
 api.onBoard((board) => {
+  const before = state.board;
   const prevMap = state.board && state.board.repoMap;
   const prevRepo = state.board?.settings?.repoPath;
   state.board = board;
@@ -9178,6 +9284,8 @@ api.onBoard((board) => {
     else if (board.repoMap.exists && !$('rmBox')) toast(tr('リポジトリの地図を作りました（右上の「…」→「リポジトリの地図」で見られます）'), 'ok');
   }
   renderBoard();
+  milestoneFx.push(before, board);
+  playFx.push(before, board);
   updateTrackerStatus(board);
   markSeenIfOpen();
   if (state.selected) {
@@ -9221,6 +9329,105 @@ api.onBoard((board) => {
     }
   }
 });
+// ---- 節目のお祝い（判定は renderer/milestones.js。ボードの前の状態と今の状態をくらべて、まとめて 1 回だけ出す） ----
+function celebrationToast(s) {
+  const msg =
+    s.kind === 'reviewPassed'
+      ? s.count > 1 ? tr('{n} 件のレビューを通過しました！', { n: s.count }) : tr('レビューを通過しました！')
+      : s.count > 1 ? tr('{n} 件をマージしました！', { n: s.count }) : tr('マージしました！');
+  // マージのボタンなどで、くわしいお知らせ（「main にマージしました」など）を出したばかりなら、それを残す
+  const recent = toast.shown && toast.shown.kind === 'ok' && Date.now() - toast.shown.at < 3000 && !$('toast').classList.contains('hidden');
+  if (!recent) toast(msg, 'ok');
+}
+const milestoneFx = Milestones.collector((s) => {
+  if (!s.celebrate) {
+    Fx.sound('error'); // 失敗は祝わず、控えめに音だけ
+    return;
+  }
+  const el = s.anchor ? document.querySelector(`#board .card[data-id="${CSS.escape(s.anchor)}"]`) : null;
+  Fx.celebrate(s.celebrate, el && el.getClientRects().length ? el : null);
+  Fx.sound(s.sound);
+  if (Fx.level() !== 'off') for (const id of s.cheer) AgentSprite.cheer(id);
+  if (s.kind !== 'done') celebrationToast(s);
+});
+// ---- 遊びの要素（記録はアプリ本体。数え方・実績・レベルは renderer/play.js） ----
+const playOn = () => (state.board && state.board.settings && state.board.settings.playOn) !== false;
+// ヘッダーの「今日 N 件完了」「連続 N 日」（炎のアイコン）とレベル。押すと実績の一覧を開く
+function renderPlayInfo() {
+  const el = $('playInfo');
+  if (!el) return;
+  const on = playOn() && !!state.board.play;
+  el.classList.toggle('hidden', !on);
+  const s = on ? Play.summary(state.board.play, Date.now()) : null;
+  AgentSprite.setLevel(s ? s.level.level : 0); // オフならロボットの飾りも外す
+  if (!s) return;
+  el.innerHTML = `<span class="play-today">${esc(tr('今日 {n} 件完了', { n: s.today }))}</span><span class="play-streak${s.streak ? '' : ' cold'}">${icon('flame')}${esc(tr('連続 {n} 日', { n: s.streak }))}</span><span class="play-lv">${esc(tr('Lv {n}', { n: s.level.level }))}</span>`;
+  el.title = tr('実績とロボットのレベルを見ます（実績 {got}/{all}・完了 {total} 件）', { got: s.unlocked, all: s.all, total: s.total });
+}
+// 実績の一覧（取っていないものはシルエット）
+function openAchievements() {
+  const play = state.board.play || Play.emptyPlay();
+  const s = Play.summary(play, Date.now());
+  const lv = s.level;
+  const next = lv.to == null ? tr('最高レベルです') : tr('次のレベルまで、あと {n} 件', { n: lv.to - s.total });
+  const items = Play.ACHIEVEMENTS.map((a) => {
+    const at = play.achievements && play.achievements[a.id];
+    const when = at && at > 1 ? new Date(at).toLocaleDateString(I18n.locale()) : '';
+    return `<li class="ach ${at ? 'got' : 'locked'}" title="${esc(at ? tr(a.desc) : tr('まだ取っていません: {desc}', { desc: tr(a.desc) }))}">
+      <span class="ach-icon" style="--ach:${a.color}" aria-hidden="true">${icon(a.icon)}</span>
+      <span class="ach-text"><b>${esc(at ? tr(a.title) : '？？？')}</b><small>${esc(tr(a.desc))}</small>${when ? `<small class="ach-when">${esc(when)}</small>` : ''}</span></li>`;
+  }).join('');
+  openModal(
+    `<h2>${tr('実績の一覧')}</h2>
+     <div class="play-head">
+       <div class="play-stat"><b>${s.today}</b><small>${tr('今日の完了')}</small></div>
+       <div class="play-stat"><b>${s.todayMerged}</b><small>${tr('今日のマージ')}</small></div>
+       <div class="play-stat"><b>${icon('flame')}${s.streak}</b><small>${tr('連続した日数')}</small></div>
+       <div class="play-stat"><b>${s.total}</b><small>${tr('完了の合計')}</small></div>
+     </div>
+     <div class="play-level"><span class="play-lv">${esc(tr('Lv {n}', { n: lv.level }))}</span><span class="play-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(lv.progress * 100)}"><i style="width:${Math.round(lv.progress * 100)}%"></i></span><small class="muted">${esc(next)}</small></div>
+     <p class="muted small">${tr('完了した数でロボットのレベルが上がり、レベルに応じて飾りが付きます。記録はこの PC にだけ残し、外には送りません。')}</p>
+     <ul class="ach-list">${items}</ul>
+     <p class="muted small">${tr('実績 {got}/{all}', { got: s.unlocked, all: s.all })}${playOn() ? '' : ` · ${tr('遊びの要素の表示はオフです（設定の「全般」で変えられます）')}`}</p>
+     <div class="modal-actions"><button class="btn primary" id="achClose">${tr('閉じる')}</button></div>`,
+    () => ($('achClose').onclick = closeModal),
+  );
+}
+// 実績を取った・レベルが上がったときのお祝い。節目のお祝い（完了・マージ）のあとに、1 つずつ出す
+const playFx = (() => {
+  const queue = [];
+  let timer = null;
+  const show = (item) => {
+    Fx.celebrate('achievement', $('playInfo') && $('playInfo').getClientRects().length ? $('playInfo') : null);
+    Fx.sound('achievement');
+    toast(item.msg, 'ok');
+  };
+  const next = (wait) => {
+    if (timer || !queue.length) return;
+    timer = setTimeout(() => {
+      timer = null;
+      const item = queue.shift();
+      if (playOn()) show(item);
+      next(3200);
+    }, wait);
+  };
+  return {
+    push(before, board) {
+      const a = before && before.play;
+      const b = board && board.play;
+      if (!a || !b || !playOn()) return;
+      for (const id of Play.newlyUnlocked(a, b)) {
+        const def = Play.ACHIEVEMENTS.find((x) => x.id === id);
+        queue.push({ msg: tr('実績「{title}」を取りました！', { title: tr(def.title) }) });
+      }
+      const la = Play.levelOf(a.totals && a.totals.done).level;
+      const lb = Play.levelOf(b.totals && b.totals.done).level;
+      if (lb > la) queue.push({ msg: tr('ロボットがレベル {n} に上がりました！', { n: lb }) });
+      next(1500);
+    },
+  };
+})();
+$('playInfo')?.addEventListener('click', openAchievements);
 // Markdown の中のリンク（ログ・チャット・モーダル）はデフォルトブラウザで開く。開いてよい URL かは main.js が確かめる
 document.addEventListener('click', (e) => {
   const a = e.target.closest?.('.md-link');

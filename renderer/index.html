@@ -3,11 +3,14 @@
   <head>
     <meta charset="utf-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:" />
+    <meta name="color-scheme" content="dark light" />
     <title>Worktree Kanban</title>
     <link rel="stylesheet" href="styles.css" />
     <link rel="stylesheet" href="scheduler.css" />
     <link rel="stylesheet" href="timeline.css" />
     <link rel="stylesheet" href="settings.css" />
+    <link rel="stylesheet" href="fx.css" />
+    <link rel="stylesheet" href="motion.css" />
     <link rel="stylesheet" href="../node_modules/@xterm/xterm/css/xterm.css" />
   </head>
   <body>
@@ -27,6 +30,7 @@
       <div id="repoTabs" class="repo-tabs" role="tablist" aria-label="開いているリポジトリ"></div>
       <div class="spacer"></div>
       <span id="remoteInfo" class="pill remote-pill hidden" title="遠隔操作の状態"></span>
+      <button id="playInfo" class="pill play-pill hidden" type="button"></button>
       <span id="runInfo" class="pill"></span>
       <button id="inboxBtn" class="btn ghost inbox-btn" title="承認と質問: 全部のリポジトリの承認待ちと質問を1つの画面に並べ、キーボード（Y・N・A）で次々に片付けます"><span data-icon="check"></span><span class="btn-label">承認と質問</span><span id="inboxCount" class="inbox-count hidden"></span></button>
       <button id="rcBtn" class="btn ghost" title="遠隔操作（RC）: ホストの開始・別の PC への接続・SSH の鍵"><span data-icon="monitor"></span><span class="btn-label">RC設定</span></button>
@@ -134,6 +138,9 @@
     <script src="locales/digest.js"></script>
     <script src="locales/editors.js"></script>
     <script src="locales/improve.js"></script>
+    <script src="locales/fx.js"></script>
+    <script src="locales/motion.js"></script>
+    <script src="locales/play.js"></script>
     <script src="issue-ref.js"></script>
     <script src="icons.js"></script>
     <script src="diff-parse.js"></script>
@@ -146,6 +153,10 @@
     <script src="chat-log.js"></script>
     <script src="qr.js"></script>
     <script src="zoom.js"></script>
+    <script src="fx.js"></script>
+    <script src="milestones.js"></script>
+    <script src="motion.js"></script>
+    <script src="play.js"></script>
     <script src="links.js"></script>
     <script src="app-view.js"></script>
     <script src="schedule-model.js"></script>
