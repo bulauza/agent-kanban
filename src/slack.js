@@ -52,6 +52,8 @@ const NOTIFY_FIELDS = {
   awaiting: 'notifyAwaiting', // 仕様の確認（SPEC_UNCLEAR）・回答待ち
   review: 'notifyAwaiting',
   conflict: 'notifyAwaiting',
+  budget: 'notifyAwaiting', // 予算（金額）の上限で止めた
+  budgetTime: 'notifyAwaiting', // 時間の目安を超えた
 };
 
 class SlackError extends Error {

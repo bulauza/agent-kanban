@@ -32,13 +32,17 @@ const Checkpoints = require('./checkpoints');
 const { SCRIPT_KINDS, SCRIPT_SETTINGS, PORT_START, PORT_END, PORT_COUNT, portsFree, cleanScript, appendOutput, startScript } = require('./worktree-scripts');
 const { SHARED_REL } = require('./shared-settings');
 const MergeQueue = require('./merge-queue');
+const WorktreeCleanup = require('./worktree-cleanup');
 const I18n = require('../renderer/i18n');
 const BoardColumns = require('../renderer/board-columns');
 const AgentSprite = require('../renderer/agent-sprite');
 const ProgressEta = require('../renderer/progress-eta');
+const Budget = require('../renderer/budget');
 const APP_VERSION = require('../package.json').version;
 const RPC_PROBE_TIMEOUT_MS = 20000; // 承認のやりとりができるかを確かめるときに、CLI の返事を待つ長さ
 const RPC_RECHECK_MS = 10 * 60 * 1000; // 使えなかった CLI を、もう一度確かめるまでの長さ
+const BUDGET_CHECK_MS = 30000; // 動いているタスクの時間の目安を確かめる間隔
+const BUDGET_CONTINUE_PROMPT = '予算の上限で止めた作業を、上限を上げたので続けます。worktree の今の状態を確かめて、止まったところから作業を続けてください。';
 // GitHub の Issue は、これまでどおり番号だけを渡す（fetchIssue などはテストで差し替えるので、形を変えない）
 const issueArg = (ref) => (IssueRef.providerOf(ref) === IssueRef.DEFAULT_PROVIDER ? ref.number : ref);
 const issueRef = (arg) => (arg && typeof arg === 'object' ? arg : IssueRef.cleanIssue({ number: arg }));
@@ -946,6 +950,9 @@ class AgentManager extends EventEmitter {
       this.log(c, 'shell_end', '', { interrupted: true });
     }
     this.recoverInterrupted();
+    // タスクの時間の目安（動いた時間の合計）を超えたら知らせる
+    this.budgetTimer = setInterval(() => this.checkBudgetTimes(), BUDGET_CHECK_MS);
+    if (this.budgetTimer.unref) this.budgetTimer.unref();
     // 前回の終了で止まっていたサブタスクの続き（終わっていたサブタスクのマージなど）
     setImmediate(() => {
       for (const c of this.store.cards) if (c.subtasks && c.subtasks.phase === 'run') this.advanceSubtasks(c.id);
@@ -1049,6 +1056,7 @@ class AgentManager extends EventEmitter {
   async shutdown(timeoutMs = 10000) {
     this.shuttingDown = true;
     this.unwatchPullRequests();
+    clearInterval(this.budgetTimer);
     const runs = [...(this.runs || new Map()).values()];
     // スクリプトは別のプロセスグループで動くので、止めないとアプリの終了後も残る
     const scripts = [...this.scriptRuns.values()].filter((r) => r.running).map((r) => r.handle.stop());
@@ -3196,6 +3204,8 @@ class AgentManager extends EventEmitter {
     let running = this.store.cards.filter((c) => c.status === 'running' && !isChat(c)).length;
     const queued = this.store.cards.filter((c) => c.status === 'queued').sort((a, b) => a.queuedAt - b.queuedAt);
     for (const c of queued) {
+      // 予算（金額）の上限に届いたタスクは起動しない（Pipeline の次の工程・CI の自動修正なども、確認してから）
+      if (this.holdForBudget(c)) continue;
       if (!isChat(c)) {
         if (running >= max) continue;
         running++;
@@ -3210,9 +3220,149 @@ class AgentManager extends EventEmitter {
     }
   }
 
+  // ---------- 予算（金額・時間）の上限 ----------
+
+  budgetLimits(c) {
+    return Budget.limitsOf(c, this.store.repoSettings(c.repoPath));
+  }
+
+  // 実行が終わったとき、動いた時間をタスクの合計に足す
+  addRunTime(c) {
+    if (c.startedAt && c.runCountedFrom !== c.startedAt) {
+      c.runMs = (Number(c.runMs) || 0) + Math.max(0, Date.now() - c.startedAt);
+      c.runCountedFrom = c.startedAt; // 同じ実行を二重に足さない
+    }
+  }
+
+  // 金額の上限に届いたら止めて確認する（会話は対象外）
+  // turnOver: エージェントがターンを終えたところ（プロセスはこのあと自分で終わるので止めない）
+  checkBudget(c, { turnOver = false } = {}) {
+    if (isChat(c) || c.budgetHold) return false;
+    const limits = this.budgetLimits(c);
+    if (!Budget.overUsd(c, limits)) return false;
+    this.raiseBudgetHold(c, limits);
+    // 動いているエージェントは止める（止まったあとは「レビュー」で、上限を上げると続きから動かせる）
+    if (!turnOver && this.procs.has(c.id)) {
+      c.budgetHold.stopped = true;
+      try {
+        this.stop(c.id);
+      } catch {
+        /* もう止まっている */
+      }
+    }
+    return true;
+  }
+
+  raiseBudgetHold(c, limits, pending) {
+    const spent = Number(c.costUsd) || 0;
+    c.budgetHold = { usd: limits.usd, spent, at: Date.now(), ...(pending ? { pending } : {}) };
+    const body = tr('このタスクの金額が ${spent} になり、上限の ${limit} に届いたので止めました。続けるときは、上限を上げてください。', { spent: spent.toFixed(2), limit: limits.usd.toFixed(2) });
+    this.log(c, 'system', body);
+    this.notify(c, 'budget', tr('予算の上限: {title}', { title: c.title }), body);
+    this.changed(c);
+  }
+
+  // 起動する前に、金額の上限に届いていないかを確かめる。届いていれば起動せずに止めておく（true）
+  holdForBudget(c) {
+    if (isChat(c)) return false;
+    const limits = this.budgetLimits(c);
+    if (!Budget.overUsd(c, limits)) {
+      // 上限を上げてから追加指示などで動かした: 止めた表示は消す
+      if (c.budgetHold) c.budgetHold = null;
+      return false;
+    }
+    // 動かそうとしていた指示は、上限を上げて続けるときに使う
+    const pending = { prompt: c.pendingPrompt || '', attachments: c.pendingAttachments || null, afterDone: !!c.afterDone, progressFollow: !!c.progressFollow, subtaskFollow: !!c.subtaskFollow, delegateFollow: !!c.delegateFollow };
+    c.pendingPrompt = null;
+    c.pendingAttachments = null;
+    if (c.afterDone) {
+      c.afterDone = false;
+      c.status = 'done';
+    } else c.status = hasWorkplace(c) ? 'review' : 'todo';
+    if (c.budgetHold) {
+      c.budgetHold.pending = pending;
+      this.log(c, 'system', tr('予算の上限に届いているので、起動しませんでした。続けるときは、上限を上げてください。'));
+      this.changed(c);
+    } else this.raiseBudgetHold(c, limits, pending);
+    return true;
+  }
+
+  // 動いているタスクの時間の目安を確かめて、超えたら1回だけ知らせる
+  checkBudgetTimes(now = Date.now()) {
+    for (const c of this.store.cards) {
+      if (c.status !== 'running' || isChat(c)) continue;
+      const limits = this.budgetLimits(c);
+      if (!limits.minutes || c.budgetTimeNotified === limits.minutes) continue;
+      if (!Budget.overMinutes(c, limits, now)) continue;
+      c.budgetTimeNotified = limits.minutes;
+      const body = tr('このタスクが動いた時間が、目安の {minutes} 分を超えました（止めずに続けています）。', { minutes: limits.minutes });
+      this.log(c, 'system', body);
+      this.notify(c, 'budgetTime', tr('時間の目安を超えました: {title}', { title: c.title }), body);
+      this.changed(c);
+    }
+  }
+
+  /**
+   * タスクの上限を変える
+   * @param {{ usd?: number|null|'', minutes?: number|null|'' }} budget 省いたものは変えない。null / '' はプロジェクトの設定に従う、0 は上限なし
+   */
+  setBudget(id, { usd, minutes } = {}) {
+    const c = this.must(id);
+    if (usd !== undefined) {
+      const v = Budget.cleanCardValue(usd, Budget.cleanUsd);
+      if (v === null) delete c.budgetUsd;
+      else c.budgetUsd = v;
+    }
+    if (minutes !== undefined) {
+      const v = Budget.cleanCardValue(minutes, Budget.cleanMinutes);
+      if (v === null) delete c.budgetMinutes;
+      else c.budgetMinutes = v;
+    }
+    const limits = this.budgetLimits(c);
+    // 上限を上げて届かなくなった: 止めた表示は残し、続けるかどうかはユーザーが選ぶ（continueOverBudget）
+    if (c.budgetHold && !Budget.overUsd(c, limits)) c.budgetHold.usd = limits.usd;
+    if (c.budgetTimeNotified && c.budgetTimeNotified !== limits.minutes) delete c.budgetTimeNotified;
+    this.changed(c);
+    return this.publicBudget(c);
+  }
+
+  publicBudget(c) {
+    const limits = this.budgetLimits(c);
+    return { ...limits, spent: Number(c.costUsd) || 0, runMs: Budget.runMsOf(c), hold: c.budgetHold || null };
+  }
+
+  // 上限を上げて（usd を省けば今の上限のまま）、止めたところから続ける
+  continueOverBudget(id, { usd } = {}) {
+    const c = this.must(id);
+    if (usd !== undefined) this.setBudget(id, { usd });
+    const limits = this.budgetLimits(c);
+    if (Budget.overUsd(c, limits)) throw new Error(tr('金額の上限が、今の金額（${spent}）以下です。上限を上げるか、上限なしにしてください', { spent: (Number(c.costUsd) || 0).toFixed(2) }));
+    if (c.status === 'running' || c.status === 'queued') throw new Error(tr('このタスクはもう動いています'));
+    const hold = c.budgetHold;
+    c.budgetHold = null;
+    this.log(c, 'system', limits.usd ? tr('金額の上限を ${limit} にして続けます', { limit: limits.usd.toFixed(2) }) : tr('金額の上限をなくして続けます'));
+    const p = hold && hold.pending;
+    if (p && p.prompt) {
+      if (p.afterDone) c.afterDone = true;
+      this.enqueue(c, p.prompt, p.attachments, { progressFollow: p.progressFollow, subtaskFollow: p.subtaskFollow, delegateFollow: p.delegateFollow });
+    } else if (hold && hold.stopped && c.status !== 'done' && hasWorkplace(c)) {
+      // エージェントの途中で止めた: 続きから動かしてもらう
+      this.enqueue(c, BUDGET_CONTINUE_PROMPT, null, { progressFollow: true });
+    } else this.changed(c);
+    return this.publicBudget(c);
+  }
+
+  // 止めた表示だけ消す（続けない）。上限に届いたままなら、次に動かそうとしたときにまた止める
+  dismissBudgetHold(id) {
+    const c = this.must(id);
+    c.budgetHold = null;
+    this.changed(c);
+  }
+
   fail(c, msg) {
     this.procs.delete(c.id);
     if (!this.store.card(c.id)) return;
+    this.addRunTime(c);
     // 完了したタスクについての会話は、失敗しても「完了」のまま（レビューやエラーの列に戻さない）
     const afterDone = !!c.afterDone;
     c.afterDone = false;
@@ -4368,6 +4518,7 @@ class AgentManager extends EventEmitter {
       // 会話の返事（またはエラー）が来たら、開いて読むまで「未読」にする（自分で止めたときは除く）
       if (isChat(c) && !c.stopRequested) c.unread = true;
       c.stopRequested = false;
+      this.addRunTime(c);
       c.finishedAt = Date.now();
       this.changed(c);
       // Claude 以外で予約した btw は、終わったあとに追加指示として送る
@@ -4438,6 +4589,7 @@ class AgentManager extends EventEmitter {
     }
     const keepFollow = !c.stopRequested && !c.error;
     c.stopRequested = false;
+    this.addRunTime(c);
     c.finishedAt = Date.now();
     this.changed(c);
     if (keepFollow ? this.flushFollowBtw(c) : this.dropFollowBtw(c)) return;
@@ -4512,6 +4664,8 @@ class AgentManager extends EventEmitter {
         const cost = Number(ev.total_cost_usd) || 0;
         c.costUsd = (c.costUsd || 0) + cost;
         this.store.addCost(c.repoPath, cost);
+        // ターンが終わったところなので止めずに終わらせ、次の起動（Pipeline の次の工程など）を止める
+        this.checkBudget(c, { turnOver: true });
         const secs = Math.round((Number(ev.duration_ms) || 0) / 1000);
         if (ev.is_error || (ev.subtype && ev.subtype !== 'success')) {
           run.resultError = (typeof ev.result === 'string' && ev.result) || tr('エラー（{subtype}）', { subtype: ev.subtype });
@@ -4608,6 +4762,7 @@ class AgentManager extends EventEmitter {
     run.costUsd += add;
     c.costUsd = (c.costUsd || 0) + add;
     this.store.addCost(c.repoPath, add);
+    this.checkBudget(c);
     this.changed(c);
   }
 
@@ -5020,6 +5175,162 @@ class AgentManager extends EventEmitter {
     const exists = !!(c.worktreePath && fs.existsSync(c.worktreePath));
     const status = exists ? await git.worktreeStatus(c.worktreePath, c.baseCommit, c.baseBranch) : null;
     return { exists, status, worktrees: others };
+  }
+
+  // ---------- 古い worktree の片付け ----------
+
+  // 片付けの一覧に出すリポジトリ（今のリポジトリ・タブ・タスクのあるリポジトリ）
+  knownRepos() {
+    const s = this.store.settings || {};
+    const seen = new Map();
+    const add = (p) => {
+      if (!p || seen.has(WorktreeCleanup.samePathKey(p))) return;
+      if (!fs.existsSync(p)) return;
+      seen.set(WorktreeCleanup.samePathKey(p), p);
+    };
+    add(s.repoPath);
+    for (const p of s.repoTabs || []) add(p);
+    for (const c of this.store.cards) if (!isChat(c) && !isNoGit(c)) add(c.repoPath);
+    return [...seen.values()];
+  }
+
+  // 作業中・ほかのタスクとつながっているので、片付けてはいけないカードか
+  worktreeInUse(c) {
+    if (this.procs.has(c.id) || ['running', 'queued', 'todo'].includes(c.status)) return true;
+    if (this.merging?.has(c.id) || this.rewinding?.has(c.id)) return true;
+    if (c.subtasks && c.subtasks.phase !== 'done') return true;
+    if (c.relay && c.relay.waiting) return true;
+    return !!(this.relayParentOf(c) || this.subtaskParentOf(c));
+  }
+
+  /**
+   * worktree の一覧と大きさ（node_modules を含む）。メインの作業フォルダは出さない
+   * @param {{ sizes?: boolean, staleDays?: number }} opts sizes: false なら大きさを数えない（消す前の確認用）
+   */
+  async worktreeUsage({ sizes = true, staleDays } = {}) {
+    const days = Number(staleDays) > 0 ? Number(staleDays) : WorktreeCleanup.STALE_DAYS;
+    const now = Date.now();
+    const byPath = new Map();
+    for (const c of this.store.cards) if (c.worktreePath && !isChat(c)) byPath.set(WorktreeCleanup.samePathKey(c.worktreePath), c);
+    const sizeLimit = WorktreeCleanup.limiter(4);
+    const gitLimit = WorktreeCleanup.limiter(8);
+    const repos = [];
+    for (const repo of this.knownRepos()) {
+      let top;
+      try {
+        top = await git.toplevel(repo);
+      } catch {
+        continue;
+      }
+      const storeDir = path.join(path.dirname(top), `${path.basename(top)}.worktrees`);
+      const storeKey = WorktreeCleanup.samePathKey(storeDir);
+      const inStore = (p) => path.dirname(WorktreeCleanup.samePathKey(p)) === storeKey;
+      const listed = (await git.listWorktrees(top).catch(() => [])).filter((w) => !w.main);
+      const entries = listed.map((w) => ({ path: w.path, branch: w.branch, detached: w.detached, registered: true }));
+      // git に登録されていない、置き場に残ったフォルダ（途中で止まったマージの一時フォルダなど）
+      const known = new Set(entries.map((e) => WorktreeCleanup.samePathKey(e.path)));
+      let names = [];
+      try {
+        names = fs.readdirSync(storeDir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+      } catch {
+        /* 置き場がない */
+      }
+      for (const n of names) {
+        const p = path.join(storeDir, n);
+        if (!known.has(WorktreeCleanup.samePathKey(p))) entries.push({ path: p, branch: null, detached: false, registered: false });
+      }
+      const items = await Promise.all(
+        entries.map(async (e) => {
+          const card = byPath.get(WorktreeCleanup.samePathKey(e.path)) || null;
+          const exists = fs.existsSync(e.path);
+          const kind = WorktreeCleanup.classify({ card, busy: card ? this.worktreeInUse(card) : false, inStore: !e.registered || inStore(e.path), now, staleDays: days });
+          const usage = sizes && exists ? await sizeLimit(() => WorktreeCleanup.dirUsage(e.path)) : null;
+          const dirty = exists && e.registered && kind !== 'active' ? await gitLimit(() => git.isDirty(e.path, { untracked: true }).catch(() => false)) : false;
+          return {
+            path: e.path,
+            repoPath: top,
+            branch: e.branch || (card && card.branch) || null,
+            detached: e.detached,
+            registered: e.registered,
+            missing: !exists,
+            dirty,
+            kind,
+            cardId: card ? card.id : null,
+            title: card ? card.title : '',
+            status: card ? card.status : null,
+            lastActive: card ? WorktreeCleanup.lastActivity(card) : exists ? fs.statSync(e.path).mtimeMs : 0,
+            bytes: usage ? usage.bytes : 0,
+            nodeModules: usage ? usage.nodeModules : 0,
+          };
+        }),
+      );
+      items.sort((a, b) => b.bytes - a.bytes || a.path.localeCompare(b.path));
+      repos.push({ repoPath: top, items, bytes: items.reduce((n, x) => n + x.bytes, 0), nodeModules: items.reduce((n, x) => n + x.nodeModules, 0) });
+    }
+    return { repos, staleDays: days, bytes: repos.reduce((n, r) => n + r.bytes, 0), nodeModules: repos.reduce((n, r) => n + r.nodeModules, 0) };
+  }
+
+  /**
+   * 選んだ worktree をまとめて消す。未コミットの変更はブランチにコミットしてから消し、ブランチは残す。
+   * タスクの worktree なら、タスクを完了にして worktree なしにする。作業中のものは消さない
+   * @param {string[]} paths
+   * @returns {Promise<{ removed: string[], skipped: { path: string, reason: string }[] }>}
+   */
+  async cleanupWorktrees(paths, { staleDays } = {}) {
+    const want = new Set((Array.isArray(paths) ? paths : []).map((p) => WorktreeCleanup.samePathKey(p)));
+    const { repos } = await this.worktreeUsage({ sizes: false, staleDays });
+    const removed = [];
+    const skipped = [];
+    for (const item of repos.flatMap((r) => r.items)) {
+      if (!want.has(WorktreeCleanup.samePathKey(item.path))) continue;
+      want.delete(WorktreeCleanup.samePathKey(item.path));
+      if (!WorktreeCleanup.CLEANABLE.has(item.kind)) {
+        skipped.push({ path: item.path, reason: tr('作業中のタスクの worktree なので消していません') });
+        continue;
+      }
+      try {
+        await this.cleanupWorktree(item);
+        removed.push(item.path);
+      } catch (err) {
+        skipped.push({ path: item.path, reason: err.message });
+      }
+    }
+    for (const p of want) skipped.push({ path: p, reason: tr('worktree が見つかりません') });
+    if (removed.length) this.changed(null);
+    return { removed, skipped };
+  }
+
+  async cleanupWorktree(item) {
+    const top = item.repoPath;
+    const card = item.cardId ? this.store.card(item.cardId) : null;
+    if (item.missing) {
+      await git.git(top, ['worktree', 'prune']).catch(() => {});
+    } else if (item.registered) {
+      const op = await git.operationInProgress(item.path).catch(() => null);
+      if (op) throw new Error(tr('{op} の途中なので消していません', { op }));
+      if (await git.isDirty(item.path, { untracked: true }).catch(() => false)) {
+        if (!item.branch || item.detached) throw new Error(tr('ブランチのない worktree に未コミットの変更があるので消していません'));
+        await git.commitAll(item.path, card ? this.commitMessage(card) : `WIP: ${item.branch}`);
+      }
+    }
+    if (!card) {
+      if (item.registered && !item.missing) await git.removeWorktree(top, item.path);
+      else if (!item.missing) fs.rmSync(item.path, { recursive: true, force: true });
+      return;
+    }
+    if (!item.missing && card.baseCommit) card.finalDiff = truncate(await git.diff(item.path, card.baseCommit).catch(() => card.finalDiff || ''), 300000);
+    if (!item.missing) await this.removeWorktreeOf(card, top);
+    card.worktreePath = null;
+    if (card.status !== 'done') {
+      card.status = 'done';
+      card.manualDone = true;
+      card.error = null;
+      card.interrupted = null;
+      card.awaitingReply = false;
+      card.completedAt = Date.now();
+    }
+    this.log(card, 'system', card.branch ? tr('worktree の片付けで、worktree を消しました（ブランチ {branch} は残しています）', { branch: card.branch }) : tr('worktree の片付けで、worktree を消しました'));
+    this.changed(card);
   }
 
   /**
