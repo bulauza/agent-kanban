@@ -1,0 +1,21 @@
+// 差分の「危ないところ」（renderer/diff-risk.js・カード・差分のタブ）の文言。原文（日本語）がキー
+(typeof module === 'object' && module.exports ? require('../i18n.js') : I18n).add({
+  "マイグレーションあり": {"en": "DB migration", "es": "migración de BD", "fr": "migration de BD", "zh": "包含数据库迁移"},
+  "データの削除": {"en": "data deletion", "es": "borrado de datos", "fr": "suppression de données", "zh": "数据删除"},
+  "認証まわり": {"en": "authentication", "es": "autenticación", "fr": "authentification", "zh": "认证相关"},
+  "お金まわり": {"en": "payments", "es": "pagos", "fr": "paiements", "zh": "金钱相关"},
+  "秘密情報": {"en": "secrets", "es": "secretos", "fr": "secrets", "zh": "机密信息"},
+  "設定ファイル": {"en": "config files", "es": "archivos de configuración", "fr": "fichiers de configuration", "zh": "配置文件"},
+  "公開 API の形の変更": {"en": "public API change", "es": "cambio de API pública", "fr": "changement d’API publique", "zh": "公开 API 结构变更"},
+  "大きな差分": {"en": "large diff", "es": "diff grande", "fr": "diff volumineux", "zh": "大量变更"},
+  "高": {"en": "High", "es": "Alto", "fr": "Élevé", "zh": "高"},
+  "中": {"en": "Medium", "es": "Medio", "fr": "Moyen", "zh": "中"},
+  "低": {"en": "Low", "es": "Bajo", "fr": "Faible", "zh": "低"},
+  "{names} ほか {n} 件": {"en": "{names} +{n} more", "es": "{names} y {n} más", "fr": "{names} et {n} autre(s)", "zh": "{names} 等 {n} 项"},
+  "リスク: {level}（{why}）": {"en": "Risk: {level} ({why})", "es": "Riesgo: {level} ({why})", "fr": "Risque : {level} ({why})", "zh": "风险：{level}（{why}）"},
+  "{n} 行": {"en": "{n} lines", "es": "{n} líneas", "fr": "{n} lignes", "zh": "{n} 行"},
+  "ほか {n} ファイル": {"en": "+{n} more files", "es": "y {n} archivos más", "fr": "et {n} autre(s) fichier(s)", "zh": "等另外 {n} 个文件"},
+  "注意して見るところ（差分のタブで印を付けています）": {"en": "Places to review carefully (marked in the Diff tab)", "es": "Partes a revisar con atención (marcadas en la pestaña Diff)", "fr": "Points à examiner attentivement (marqués dans l’onglet Diff)", "zh": "需要仔细查看的地方（已在差异标签页中标记）"},
+  "注意: {names}": {"en": "Caution: {names}", "es": "Atención: {names}", "fr": "Attention : {names}", "zh": "注意：{names}"},
+  "注意して見るところです。ファイル名を押すと、その差分へ移ります": {"en": "Review these carefully. Click a file name to jump to its diff", "es": "Revisa esto con atención. Pulsa un nombre de archivo para ir a su diff", "fr": "À examiner attentivement. Cliquez sur un nom de fichier pour aller à son diff", "zh": "这些地方需要仔细查看。点击文件名可跳到对应差异"},
+});

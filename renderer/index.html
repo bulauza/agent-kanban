@@ -15,6 +15,7 @@
         <button id="navBtn" class="btn ghost nav-btn" type="button" title="画面を切り替えます" aria-label="メニュー" aria-expanded="false" aria-controls="navMenu"><span data-icon="menu"></span></button>
         <nav id="navMenu" class="nav-menu hidden" aria-label="画面の切り替え">
           <button class="nav-item" type="button" data-view="kanban"><span data-icon="logo"></span>カンバン管理</button>
+          <button class="nav-item" type="button" data-view="away" title="前に見てから起きたこと（完了・あなた待ち・CI で止まっている…）を、対応してほしい順に1画面で見ます"><span data-icon="clock"></span>留守のあいだ</button>
           <button class="nav-item" type="button" data-view="scheduler"><span data-icon="calendar"></span>タスクスケジューラ</button>
           <button class="nav-item" type="button" data-view="settings"><span data-icon="settings"></span>設定</button>
         </nav>
@@ -32,7 +33,9 @@
         <button id="moreBtn" class="btn ghost more-btn" type="button" title="その他" aria-label="その他" aria-haspopup="menu" aria-expanded="false" aria-controls="moreMenu"><span data-icon="more"></span></button>
         <div id="moreMenu" class="nav-menu more-menu hidden" role="menu" aria-label="その他">
           <button id="mobileBtn" class="nav-item" role="menuitem" title="スマホから使う: 外からスマホのブラウザでボードを見て、指示・承認・回答をします"><span data-icon="phone"></span><span>スマホ</span></button>
+          <button id="repoMapBtn" class="nav-item" role="menuitem" title="このリポジトリの構成・主なモジュール・動かし方・テストのやり方をまとめた地図を見ます（エージェントにも前提として渡します）"><span data-icon="file"></span><span>リポジトリの地図</span></button>
           <button id="worktreesBtn" class="nav-item" role="menuitem" title="完了・放置した worktree を、大きさ（node_modules を含む）と一緒に一覧して、まとめて消します"><span data-icon="folder"></span><span>worktree の片付け</span></button>
+          <button id="digestBtn" class="nav-item hidden" role="menuitem" title="今日・この1週間にマージしたもの・レビュー待ち・止まっているもの・使った金額を文章にまとめて、コピー・Slack・Notion に投稿します"><span data-icon="note"></span><span>日・週のまとめ</span></button>
           <button id="sessionsBtn" class="nav-item" role="menuitem" title="Claude Code の会話（セッション）を一覧して消します（タスクとは別に管理できます）"><span data-icon="clock"></span><span>セッション</span></button>
         </div>
       </div>
@@ -43,8 +46,10 @@
     </header>
     <div id="envBanner" class="env-banner hidden"></div>
     <div id="interruptBanner" class="int-banner hidden"></div>
+    <div id="awayBanner" class="int-banner away-banner hidden" role="status"></div>
     <div class="layout">
       <main id="board" class="board"></main>
+      <main id="awayView" class="away-view hidden"></main>
       <main id="schedulerView" class="scheduler-view hidden"></main>
       <main id="settingsView" class="settings-view hidden"></main>
       <div id="detailBackdrop" class="d-backdrop hidden"></div>
@@ -59,6 +64,7 @@
           <button data-tab="diff" class="tab">差分</button>
           <button data-tab="browser" class="tab" id="browserTab" title="このタスクの開発サーバーを内蔵ブラウザで開きます。デザインモードで画面の部品をクリックすると、その HTML・CSS とスクリーンショットをエージェントに渡せます">ブラウザ</button>
           <button data-tab="compare" class="tab hidden" id="compareTab" title="変更の前（ベース）と後（このタスク）の同じページを並べて、違うところに色を付けて見ます">画面</button>
+          <button data-tab="verify" class="tab hidden" id="verifyTab" title="エージェントが内蔵ブラウザで実際に操作して確かめたときの録画（GIF）と手順を見ます">動作確認</button>
           <button data-tab="progress" class="tab" id="progressTab" title="全体の進み具合（エージェントの TODO・Pipelineのどの工程まで終わったか・サブタスクがいくつ終わったか）を見ます">進捗</button>
           <button data-tab="subtasks" class="tab hidden" id="subtasksTab" title="サブタスクごとの状態を見ます。開始・取り込み・状態の変更もここでできます">サブタスク</button>
           <button data-tab="btw" class="tab" id="btwTab" title="実行中のエージェントに、作業を止めずにメッセージを送ります">btw</button>
@@ -107,11 +113,23 @@
     <script src="locales/cli.js"></script>
     <script src="locales/columns.js"></script>
     <script src="locales/worktrees.js"></script>
+    <script src="locales/repo-map.js"></script>
     <script src="locales/flaky.js"></script>
+    <script src="locales/hooks.js"></script>
+    <script src="locales/overlap.js"></script>
+    <script src="locales/away.js"></script>
+    <script src="locales/diff-question.js"></script>
+    <script src="locales/diff-tour.js"></script>
+    <script src="locales/digest.js"></script>
+    <script src="locales/editors.js"></script>
     <script src="issue-ref.js"></script>
     <script src="icons.js"></script>
     <script src="diff-parse.js"></script>
+    <script src="locales/risk.js"></script>
+    <script src="diff-risk.js"></script>
     <script src="diff-comments.js"></script>
+    <script src="diff-question.js"></script>
+    <script src="diff-tour.js"></script>
     <script src="markdown.js"></script>
     <script src="chat-log.js"></script>
     <script src="qr.js"></script>
@@ -131,7 +149,9 @@
     <script src="../src/similar.js"></script>
     <script src="../src/priority.js"></script>
     <script src="prompt-lint.js"></script>
+    <script src="voice-text.js"></script>
     <script src="budget.js"></script>
+    <script src="away-model.js"></script>
     <script src="locales/terminal.js"></script>
     <script src="../node_modules/@xterm/xterm/lib/xterm.js"></script>
     <script src="../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
@@ -139,8 +159,13 @@
     <script src="locales/compare.js"></script>
     <script src="browser-view.js"></script>
     <script src="compare-view.js"></script>
+    <script src="locales/verify.js"></script>
+    <script src="verify-view.js"></script>
+    <script src="locales/recap.js"></script>
     <script src="renderer.js"></script>
     <script src="columns-editor.js"></script>
     <script src="scheduler-view.js"></script>
+    <script src="away-view.js"></script>
+    <script src="digest-view.js"></script>
   </body>
 </html>
