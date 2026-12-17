@@ -234,6 +234,7 @@ function toast(msg, kind = 'error') {
   const t = $('toast');
   t.textContent = msg;
   t.className = `toast ${kind}`;
+  toast.shown = { kind, at: Date.now() };
   clearTimeout(toast.timer);
   toast.timer = setTimeout(() => t.classList.add('hidden'), kind === 'error' ? 8000 : 3000);
 }
@@ -7730,8 +7731,10 @@ api.onMobile((st) => {
 });
 
 api.onBoard((board) => {
+  const before = state.board;
   state.board = board;
   renderBoard();
+  milestoneFx.push(before, board);
   updateTrackerStatus(board);
   markSeenIfOpen();
   if (state.selected) {
@@ -7769,6 +7772,27 @@ api.onBoard((board) => {
       }
     }
   }
+});
+// ---- 節目のお祝い（判定は renderer/milestones.js。ボードの前の状態と今の状態をくらべて、まとめて 1 回だけ出す） ----
+function celebrationToast(s) {
+  const msg =
+    s.kind === 'reviewPassed'
+      ? s.count > 1 ? tr('{n} 件のレビューを通過しました！', { n: s.count }) : tr('レビューを通過しました！')
+      : s.count > 1 ? tr('{n} 件をマージしました！', { n: s.count }) : tr('マージしました！');
+  // マージのボタンなどで、くわしいお知らせ（「main にマージしました」など）を出したばかりなら、それを残す
+  const recent = toast.shown && toast.shown.kind === 'ok' && Date.now() - toast.shown.at < 3000 && !$('toast').classList.contains('hidden');
+  if (!recent) toast(msg, 'ok');
+}
+const milestoneFx = Milestones.collector((s) => {
+  if (!s.celebrate) {
+    Fx.sound('error'); // 失敗は祝わず、控えめに音だけ
+    return;
+  }
+  const el = s.anchor ? document.querySelector(`#board .card[data-id="${CSS.escape(s.anchor)}"]`) : null;
+  Fx.celebrate(s.celebrate, el && el.getClientRects().length ? el : null);
+  Fx.sound(s.sound);
+  if (Fx.level() !== 'off') for (const id of s.cheer) AgentSprite.cheer(id);
+  if (s.kind !== 'done') celebrationToast(s);
 });
 // Markdown の中のリンク（ログ・チャット・モーダル）はデフォルトブラウザで開く。開いてよい URL かは main.js が確かめる
 document.addEventListener('click', (e) => {
