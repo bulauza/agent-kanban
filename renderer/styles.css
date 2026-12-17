@@ -1487,3 +1487,12 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 /* 「学んだこと」の提案 */
 .d-learn .ln-item { margin: 6px 0 8px; }
 .d-learn .ln-text { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: inherit; }
+
+/* 作る画面の、始める前の見積もり（前に完了した似たタスクから） */
+.estimate { margin: -4px 0 12px; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: color-mix(in srgb, var(--accent) 5%, var(--panel)); }
+.estimate .est-head { display: flex; align-items: center; gap: 6px; }
+.estimate .est-head svg { width: 14px; height: 14px; flex: none; }
+.estimate small { display: block; margin-top: 2px; overflow-wrap: anywhere; }
+.estimate .est-tip { margin-top: 6px; font-size: 12px; }
+.estimate .est-tip.big { color: var(--warn, #b7791f); }
+.estimate .est-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
