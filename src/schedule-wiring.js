@@ -31,6 +31,7 @@ function createScheduleApi({ scheduler, store }) {
       const id = needId(p);
       const s = store.schedule(id);
       if (s && s.issues) return scheduler.runIssues(id);
+      if (s && s.digest) return scheduler.runDigest(id); // まとめは投稿するだけ（カードは作らない）。結果の文を返す
       const cards = scheduler.run({ id, start: !!p && p.start === true });
       return cards[0].id;
     },

@@ -1068,3 +1068,28 @@ test('追加の指示でエージェント・モデルを替える: CLI が替�
   // 何も替えない指定は、ふつうの追加指示
   assert.strictEqual(agents.planSwitch(c, 'custom:rev', undefined), null);
 });
+
+test('Issue から作るとき、似た完了済み・作業中のタスクがあれば、カードの記録と通知で知らせる', async () => {
+  const { agents, store } = setup();
+  const issues = {
+    5: { title: 'ダークモードに対応する', body: '画面をダークモードにも対応させたい' },
+    6: { title: 'ダークモード対応', body: '画面をダークモードに対応させてほしい' },
+    7: { title: 'ログの保存期間', body: '古いログを消したい' },
+    8: { title: 'ダークモードの対応', body: '画面のダークモード対応をしたい' },
+  };
+  agents.fetchIssue = async (_r, n) => ({ number: n, title: issues[n].title, body: issues[n].body, url: `https://github.com/o/r/issues/${n}`, state: 'open', labels: [], comments: [] });
+  const [done] = (await agents.createFromIssues({ numbers: '5' })).cards;
+  done.status = 'done';
+  const [todo] = (await agents.createFromIssues({ numbers: '8' })).cards;
+  assert.strictEqual(todo.status, 'todo');
+  const r = await agents.createFromIssues({ numbers: '6 7' });
+  assert.strictEqual(r.similar.length, 1, '似ているのは #6 だけ');
+  assert.match(r.similar[0], /#6 ダークモード対応: 「#5 ダークモードに対応する」（完了）と同じ作業かもしれません/);
+  assert.doesNotMatch(r.similar[0], /#8/, '未着手のタスクは知らせない');
+  const [c6, c7] = r.cards;
+  assert.deepStrictEqual(c6.similarTasks, [done.id]);
+  assert.ok(c6.logs.some((l) => l.kind === 'system' && /#5 ダークモードに対応する/.test(l.text)));
+  assert.strictEqual(c7.similarTasks, undefined);
+  const n = store.notifications.filter((x) => x.kind === 'similar');
+  assert.deepStrictEqual(n.map((x) => x.cardId).sort(), [todo.id, c6.id].sort(), '#8 を作ったときも #5 と似ているので知らせた');
+});

@@ -30,8 +30,10 @@ Projects that were in use before this version keep their existing settings (incl
 | Item | Description |
 | --- | --- |
 | How many run at once | 1 to 10 |
+| Point out what’s missing while writing instructions | While you write a new task’s instructions, the box below the field points out a missing completion condition, target files, and so on, and suggests lines to add from similar past tasks (on by default) |
 | Offer to make a skill when similar work keeps coming up | When a task finishes, if similar work keeps appearing among earlier finished tasks, a notification asks you (the bell at the top right) |
 | Delete conversations after a merge | Deletes the Claude Code conversations used for work by a task finished with a merge (also when its PR is merged). The original conversation it continued from is kept (on by default) |
+| Use the daily & weekly digest | Lets you write up what was merged, what awaits review, what is stuck and how much was spent, and copy it or post it to Slack or Notion. The task scheduler can also run it at a set time every day ([how to use](usage.md#write-a-daily-or-weekly-digest)). An app-wide setting, off by default |
 
 ## App updates
 

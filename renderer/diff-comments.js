@@ -47,12 +47,20 @@
     return `> ${s.length > CODE_MAX ? `${s.slice(0, CODE_MAX)}…` : s}`;
   }
 
+  // 「質問」から「直させる」に切り替えたコメントには、前の質問と答えを添える（何に納得できなかったかが分かるように）
+  function qaText(qa) {
+    if (!qa || !qa.answer) return '';
+    const q = String(qa.question || '').trim();
+    const block = (s) => String(s).trim().split('\n').map((l) => `> ${l}`).join('\n');
+    return `\n\n${tr('（この行について前に質問したときのやりとり）')}\n${q ? `${tr('質問:')}\n${block(q)}\n` : ''}${tr('答え:')}\n${block(qa.answer)}`;
+  }
+
   // コメントをファイル・行の順に並べて、1通の指示にする
   function buildMessage(comments) {
     const sorted = [...comments].sort((a, b) => a.path.localeCompare(b.path) || a.line - b.line);
     const parts = sorted.map((x) => {
       const where = `\`${x.path}:${x.line}\`${x.side === 'old' ? ` ${tr('（変更前の行）')}` : ''}`;
-      return `### ${where}\n${quote(x.code)}\n\n${x.text.trim()}`;
+      return `### ${where}\n${quote(x.code)}\n\n${x.text.trim()}${qaText(x.qa)}`;
     });
     return [tr('差分へのコメントです。それぞれの箇所を確かめて対応してください。'), ...parts].join('\n\n');
   }

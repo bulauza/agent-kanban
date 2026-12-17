@@ -72,6 +72,10 @@
   "タスクを完了にしました": {"en":"Marked the task done","es":"Se marcó la tarea como hecha","fr":"Tâche marquée comme terminée","zh":"已将任务标为完成"},
   "完了: {title}": {"en":"Done: {title}","es":"Hecho: {title}","fr":"Terminé : {title}","zh":"完成：{title}"},
   "{shown} ほか {n} 件": {"en":"{shown} and {n} more","es":"{shown} y {n} más","fr":"{shown} et {n} autres","zh":"{shown} 另有 {n} 个"},
+  "「{title}」（完了）": {"en":"\"{title}\" (done)","es":"«{title}» (completada)","fr":"« {title} » (terminée)","zh":"“{title}”（已完成）"},
+  "「{title}」（作業中）": {"en":"\"{title}\" (in progress)","es":"«{title}» (en curso)","fr":"« {title} » (en cours)","zh":"“{title}”（进行中）"},
+  "{names}と同じ作業かもしれません。二重の作業にならないか確かめてください": {"en":"This may be the same work as {names}. Check that the work is not being done twice.","es":"Puede ser el mismo trabajo que {names}. Compruebe que no se haga dos veces.","fr":"Il s'agit peut-être du même travail que {names}. Vérifiez qu'il ne soit pas fait deux fois.","zh":"可能与 {names} 是同一项工作。请确认没有重复工作。"},
+  "似たタスクがあります: {title}": {"en":"Similar task found: {title}","es":"Hay una tarea parecida: {title}","fr":"Tâche semblable trouvée : {title}","zh":"有相似的任务：{title}"},
   "似たタスクが続いています。スキルにしませんか？: {title}": {"en":"Similar tasks keep coming up. Turn this into a skill?: {title}","es":"Se repiten tareas parecidas. ¿Convertirlo en una habilidad?: {title}","fr":"Des tâches semblables se répètent. En faire une compétence ? : {title}","zh":"相似的任务反复出现。要做成技能吗？：{title}"},
   "前に完了した {names} と似た作業でした。繰り返している作業を、次から速く・確実にできるスキル（SKILL.md）にするよう {agentShort} に提案してもらえます。": {"en":"This was similar to the completed task {names}. You can ask {agentShort} to suggest a skill (SKILL.md) so the repeated work is faster and more reliable next time.","es":"Era parecido a la tarea ya completada {names}. Puede pedir a {agentShort} que proponga una habilidad (SKILL.md) para hacer el trabajo repetido más rápido y seguro la próxima vez.","fr":"C'était proche de la tâche déjà terminée {names}. Vous pouvez demander à {agentShort} de proposer une compétence (SKILL.md) pour rendre le travail répété plus rapide et plus sûr la prochaine fois.","zh":"这与已完成的 {names} 相似。可以请 {agentShort} 提议一项技能（SKILL.md），让重复的工作下次更快、更稳。"},
   "スキルを提案してもらう": {"en":"Ask for a skill suggestion","es":"Pedir una propuesta de habilidad","fr":"Demander une proposition de compétence","zh":"请对方提议技能"},
@@ -794,4 +798,6 @@
   "小さな直し": {"en": "small fix", "es": "pequeña corrección", "fr": "petite correction", "zh": "小修改"},
   "ふつうの作業": {"en": "regular task", "es": "tarea normal", "fr": "tâche normale", "zh": "普通工作"},
   "設計を伴う作業": {"en": "task that needs design", "es": "tarea que requiere diseño", "fr": "tâche nécessitant de la conception", "zh": "需要设计的工作"},
+  "完了の条件: 満たした {met} / 未確認 {unverified}（全 {total} 項目）": {"en": "Done criteria: {met} met / {unverified} unverified ({total} items)", "es": "Criterios de finalización: {met} cumplidos / {unverified} sin verificar ({total} elementos)", "fr": "Critères de fin : {met} remplis / {unverified} non vérifiés ({total} éléments)", "zh": "完成条件：已满足 {met} / 未确认 {unverified}（共 {total} 项）"},
+  "完了の条件を {total} 項目に書き出しました": {"en": "Wrote down {total} done criteria", "es": "Se anotaron {total} criterios de finalización", "fr": "{total} critères de fin ont été notés", "zh": "已列出 {total} 项完成条件"},
 });
