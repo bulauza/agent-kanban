@@ -25,6 +25,8 @@ function create(fields) {
     model: f.model || null,
     persona: f.persona ? { ...f.persona } : null,
     specState: f.specState || null,
+    // 計画の確認の状態（古いチェックポイントには無い: undefined なら戻すときに触らない）
+    planGate: f.planGate === undefined ? undefined : f.planGate ? { ...f.planGate } : null,
     relay: f.relay || null,
     stepStart: !!f.stepStart,
     handoff: !!f.handoff,

@@ -5,6 +5,7 @@ const { DEFAULT_RELAY_STEPS, defaultRelaySteps, DEFAULT_COMPETE_AGENTS, DEFAULT_
 const FlowModel = require('../renderer/flow-model');
 const { cleanSchedules } = require('../renderer/schedule-model');
 const { cleanCycles, cleanCycleView } = require('../renderer/cycle-model');
+const TimelineModel = require('../renderer/timeline-model');
 const I18n = require('../renderer/i18n');
 const Shared = require('./shared-settings');
 const Flaky = require('./flaky-checks');
@@ -267,6 +268,7 @@ const DEFAULT_SETTINGS = {
   relayFlows: [], // Pipeline の一覧 [{ id, name, flow }]（プロジェクトごと。空なら relayFlow から1つ作る）
   relayFlowId: '', // 既定の Pipeline の ID（タスクを作るときに最初から選んでおく）
   pushAfterMerge: true, // マージしたあと origin にも push する（マージのダイアログで最後に選んだもの）
+  yieldToHigh: false, // 優先度「高」のタスクが同時に動かす数の上限で待っていたら、優先度の低い実行中のタスクを一時停止して席を譲る
   promptLint: true, // 新しいタスクの指示を書いているあいだに、足りない点（完了の条件・対象など）を指摘し、似たタスクから書き足す案を出す
   suggestSkillsOnDone: true, // タスクが完了したとき、前に完了したタスクと似た作業なら「スキルにしませんか？」と通知する
   deleteSessionsOnMerge: true, // マージして完了したら、そのタスクが作業に使った Claude Code の会話を消す
@@ -279,6 +281,7 @@ const DEFAULT_SETTINGS = {
   repoMap: true, // 初めて開いたリポジトリで、構成・主なモジュール・動かし方・テストのやり方の「地図」をエージェントに作ってもらい（.worktree-kanban/map.md）、タスクの最初の指示に添える
   autoModel: false, // タスクを作るときにモデルを選ばなかったら、仕様の確認で作業の種類（小さな直し・ふつう・設計を伴う）を答えてもらい、合う段階のモデルを選ぶ（src/model-routing.js。プロジェクトごと）
   specCheck: true, // 新しいタスクの内容が詰まっていなければ、開発を始める前にエージェントと対話して仕様を詰める
+  planGate: 'off', // 実装の前に計画を出させて、人が OK・直す・やめるを選ぶタスク（off: 挟まない / always: 毎回 / risky: 指示からリスクが高そうなものだけ / flagged: カードで印を付けたものだけ）
   subtaskMerge: 'auto', // サブタスクが終わったら親のブランチへ自動でマージする（'review' ならユーザーが確かめてから）。タスクごとに開始前に変えられる
   sprintBranch: false, // スプリントごとにブランチを作り、スプリントに入っているタスクはそこから始めてそこへマージする（プロジェクトごと）
   branchNamingRule: '', // ブランチの命名規則（自然言語）。空なら agent/issue-12-xxxx のようないつもの名前
@@ -378,7 +381,7 @@ const MAX_NOTIFICATIONS = 200;
 
 // ---------- プロジェクト（リポジトリ）ごとの設定 ----------
 // リポジトリに関わる設定だけをプロジェクトごとに持つ。コマンドのパス・モデル・同時に動かす数・自動更新などはアプリ全体で1つ
-const REPO_SETTING_KEYS = ['baseBranch', 'integration', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'issueProvider', 'issueComments', 'codeHost', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'permissionMode', 'allowedTools', 'defaultSkill', 'specCheck', 'autoModel', 'learnNotes', 'repoMap', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'pushAfterMerge', 'relayFlow', 'relayFlows', 'relayFlowId', 'customAgents', 'competeCustomAgents', 'competes', 'defaultAgent', 'setupScript', 'teardownScript', 'runScript', 'portStart', 'portCount', 'budgetUsd', 'budgetMinutes', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'visualCompareDesignMax', 'agentVerify'];
+const REPO_SETTING_KEYS = ['baseBranch', 'integration', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'issueProvider', 'issueComments', 'codeHost', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'permissionMode', 'allowedTools', 'defaultSkill', 'specCheck', 'planGate', 'autoModel', 'learnNotes', 'repoMap', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'pushAfterMerge', 'relayFlow', 'relayFlows', 'relayFlowId', 'customAgents', 'competeCustomAgents', 'competes', 'defaultAgent', 'setupScript', 'teardownScript', 'runScript', 'portStart', 'portCount', 'budgetUsd', 'budgetMinutes', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'visualCompareDesignMax', 'agentVerify'];
 const MAX_REPO_SETTINGS = 200;
 
 // 初めて開いたプロジェクトの設定（初期値。取り込み方は PR を作成。GitHub でないリポジトリは開いたときに直接マージにする）
@@ -750,6 +753,9 @@ class Store {
   }
 
   save() {
+    // 状態が変わったタスクの時刻を残す（タイムラインの表示に使う）。変わった直後に呼ばれるので、ここで時刻を取る
+    const now = Date.now();
+    for (const c of this.data.cards) TimelineModel.record(c, now);
     clearTimeout(this.timer);
     this.timer = setTimeout(() => this.flush(), 300);
   }

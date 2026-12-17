@@ -29,7 +29,8 @@ Projects that were in use before this version keep their existing settings (incl
 
 | Item | Description |
 | --- | --- |
-| How many run at once | 1 to 10 |
+| How many run at once | 1 to 10. When the limit is reached, waiting tasks start in priority order (see [Priority and run order](usage.md#priority-and-run-order)) |
+| Give way to high-priority tasks | When a High task is waiting at the limit, a running lower-priority task is paused and resumes automatically later (off by default) |
 | Point out what’s missing while writing instructions | While you write a new task’s instructions, the box below the field points out a missing completion condition, target files, and so on, and suggests lines to add from similar past tasks (on by default) |
 | Voice input (Whisper on this PC) | The Whisper command and model used to transcribe what you record with the microphone button in "New task". If empty, common places are searched. This setting is per machine |
 | Offer to make a skill when similar work keeps coming up | When a task finishes, if similar work keeps appearing among earlier finished tasks, a notification asks you (the bell at the top right) |
@@ -145,6 +146,7 @@ See [usage.md](usage.md#update-issue-status-automatically) and [integrations.md]
 | --- | --- |
 | Skill selected by default on a new task | The skill already selected when you open "+ New task" (for both plain language and Issues) |
 | Pin down the spec | If a new task is not specific enough, the agent asks questions to pin down the spec before development starts (on by default) |
+| Review a plan before implementing | Choose which tasks first get a plan from the agent (files to change, approach, how to verify, done-when) that you approve, revise, or cancel before any code is written: "Never" (default), "Every task", "Only tasks that look high-risk" (the instructions mention authentication, money, data deletion, migrations, or secrets), or "Only tasks marked on the card" ("Review the plan before implementing" checked in New task) |
 | Repository map | When a repository is opened for the first time, the agent writes a map of its layout, main modules, how to run it, and how to test it to `.worktree-kanban/map.md`, and it is passed to new tasks (on by default) |
 | Choose the model to fit the task | If you do not choose a model when creating a task, the agent states the kind of work (small fix, regular, needs design) during the spec check, and development starts after switching to the model of the matching tier (cheap, standard, strong). The kind, model and number of send-backs of completed tasks are recorded in `.worktree-kanban/model-stats.json`; kinds that keep getting sent back with a cheaper model (2 of the last 3) move up one tier. Works only when the spec check is on (off by default) |
 | Notes on what was learned | When a task is completed or sent back, the agent suggests pitfalls of this repository. Approved ones are added to `.worktree-kanban/notes.md` and passed to the next tasks (on by default) |
