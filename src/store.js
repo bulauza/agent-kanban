@@ -8,6 +8,7 @@ const { cleanCycles, cleanCycleView } = require('../renderer/cycle-model');
 const I18n = require('../renderer/i18n');
 const Shared = require('./shared-settings');
 const Flaky = require('./flaky-checks');
+const Play = require('../renderer/play');
 const { tr } = I18n;
 
 // Pipelineのフローチャート（プロジェクトごと）の初期値: 前と同じ「実装 → レビュー」
@@ -346,6 +347,8 @@ const DEFAULT_SETTINGS = {
   // ---- 演出（renderer/fx.js） ----
   fxLevel: 'subtle', // 演出の強さ: 'lively' = にぎやか（紙吹雪） / 'subtle' = 控えめ（小さな光や弾み） / 'off' = オフ。OS の reduced-motion が有効ならオフとして扱う
   fxSound: false, // 効果音（WebAudio で合成する）を鳴らす
+  // ---- 遊びの要素（renderer/play.js）。オフにしても記録は続ける（表示とお祝いだけ止める） ----
+  playOn: true, // ヘッダーの「今日 N 件完了」「連続 N 日」・実績・ロボットのレベルを出す
   cycleView: 'top', // 'top' = ボードの上のタブ / 'sidebar' = 左のサイドバー / 'lanes' = 列の中をサイクルごとの段に分ける
 };
 
@@ -712,7 +715,7 @@ class Store {
     this.file = file;
     // 言語は main.js が setLanguage したあとに new Store する。ここでは setLanguage しない
     // 読めないときの初期 language は、その時点の表示言語（欠けたファイルは en、壊れたファイルは ja）
-    this.data = { settings: { ...DEFAULT_SETTINGS, language: I18n.getLanguage(), relaySteps: defaultRelaySteps(), relayFlow: cloneFlow(defaultRelayFlow()), agentsUnset: true }, cards: [], removedCost: {}, costLog: [], weeklyResetAt: 0, notifications: [], schedules: [], cycles: [], ciRuns: [], flakyDismissed: {} };
+    this.data = { settings: { ...DEFAULT_SETTINGS, language: I18n.getLanguage(), relaySteps: defaultRelaySteps(), relayFlow: cloneFlow(defaultRelayFlow()), agentsUnset: true }, cards: [], removedCost: {}, costLog: [], weeklyResetAt: 0, notifications: [], schedules: [], cycles: [], ciRuns: [], flakyDismissed: {}, play: Play.emptyPlay() };
     this.timer = null;
     this.load();
   }
@@ -731,6 +734,7 @@ class Store {
       this.data.cycles = cleanCycles(raw.cycles);
       this.data.ciRuns = Flaky.cleanRuns(raw.ciRuns);
       this.data.flakyDismissed = Flaky.cleanDismissed(raw.flakyDismissed);
+      this.data.play = Play.cleanPlay(raw.play);
       migrateSettings(this.data.settings, raw.settings || {}, this.data.cards);
       this.data.settings.cycleView = cleanCycleView(this.data.settings.cycleView);
       this.data.settings.sharedRepos = cleanSharedRepos(this.data.settings.sharedRepos);
@@ -917,6 +921,25 @@ class Store {
 
   removeCycle(id) {
     this.data.cycles = this.data.cycles.filter((c) => c.id !== id);
+  }
+
+  // ---------- 遊びの要素（日ごとの完了・マージの数と実績。この PC の board.json にだけ残す） ----------
+  get play() {
+    return this.data.play;
+  }
+
+  /**
+   * カードの変化を見て記録を進める（main.js がボードを送る前に呼ぶ）
+   * @param {Map|null} snaps 前の写し（Play.step の snaps）
+   * @returns {{ snaps: Map, unlocked: string[] }}
+   */
+  observePlay(snaps, now = Date.now()) {
+    const r = Play.step(snaps, this.data.cards, this.data.play, now);
+    if (r.changed) {
+      this.data.play = r.play;
+      this.save();
+    }
+    return { snaps: r.snaps, unlocked: r.unlocked };
   }
 
   // 削除したタスクで使った金額も合計に残すため、リポジトリごとに足し込んでおく

@@ -74,10 +74,11 @@ test('つなぎ込み: 描き直す前に位置を覚えて FLIP、ドラッグ�
 });
 
 test('効果音: 鳴らすのはドロップしたときの click だけ', () => {
-  // 手ざわりで名前を直に書いて鳴らすのは、ドロップの click だけ（設定画面の「試す」は、選んだ音を鳴らす。
-  // 'error' は節目のお祝い側で、失敗したときに控えめに鳴らす音）
-  const calls = [...src.matchAll(/Fx\.sound\('([^']*)'\)/g)].map((m) => m[1]).filter((n) => n !== 'error');
-  assert.deepStrictEqual(calls, ['click', 'click']);
+  // 手ざわりの音（click）を鳴らすのは、ドロップのときだけ（設定画面の「試す」は、選んだ音を鳴らす。
+  // 'error' は節目のお祝い、'achievement' は遊びの要素の音なので、ここでは数えない）
+  const calls = [...src.matchAll(/Fx\.sound\('([^']*)'\)/g)].map((m) => m[1]);
+  assert.deepStrictEqual(calls.filter((n) => n === 'click'), ['click', 'click']);
+  assert.deepStrictEqual(calls.filter((n) => !['click', 'error', 'achievement'].includes(n)), []);
   const drop = src.slice(src.indexOf("$('board').addEventListener('drop'"), src.indexOf('async function moveCardTo'));
   assert.strictEqual((drop.match(/Fx\.sound\('click'\)/g) || []).length, 2);
 });

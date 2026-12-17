@@ -1036,6 +1036,7 @@ function renderBoard() {
   renderNotifications();
   renderChatBtn();
   $('runInfo').textContent = tr('実行中 {running}/{v}', { running, v: (settings.maxParallel || 1) });
+  renderPlayInfo();
   if (state.view === 'scheduler') return renderSchedulerView();
   if (state.view === 'settings') return renderSettingsViewIfStale();
 
@@ -6019,6 +6020,8 @@ function renderSettingsView() {
         <select id="sProgressScene">${PROGRESS_SCENES.map(([v, l]) => `<option value="${v}" ${AgentSprite.cleanScene(s.progressScene) === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
         <small>${tr('ボードのカードと「進捗」タブで、エージェントが動くアニメーションです。「ランダム」にすると、タスクごとにどれかを選びます（同じタスクはいつも同じ）。')}</small></label>
       ${fxHtml}
+      <label class="check"><input type="checkbox" id="sPlayOn" ${s.playOn !== false ? 'checked' : ''} /> ${tr('遊びの要素を表示する（ヘッダーの今日の完了数・連続日数、実績、ロボットのレベルと飾り）')}</label>
+      <div class="field"><span></span><div><button class="btn small" type="button" id="sPlayOpen">${tr('実績を見る')}</button></div><small>${tr('オフにしても、完了・マージの記録は続けます（この PC にだけ残します）。')}</small></div>
       <label class="check"><input type="checkbox" id="sPromptLint" ${s.promptLint !== false ? 'checked' : ''} /> ${tr('新しいタスクの指示を書いているあいだに、足りない点（完了の条件・対象のファイルなど）を指摘し、似た過去のタスクから書き足す案を出す')}</label>
       <label class="check"><input type="checkbox" id="sSuggestSkills" ${s.suggestSkillsOnDone !== false ? 'checked' : ''} /> ${tr('タスクが完了したとき、前に完了したタスクと似た作業が続いていたら、スキルにしないか通知で聞く（右上のベル）')}</label>
       <label class="check"><input type="checkbox" id="sDeleteSessions" ${s.deleteSessionsOnMerge !== false ? 'checked' : ''} /> ${tr('マージして完了したら、そのタスクの作業に使った Claude Code の会話（セッション）を消す（引き継いだ元の会話は残します）')}</label>`,
@@ -6229,6 +6232,7 @@ function renderSettingsView() {
   $('settingsTabs').querySelectorAll('[data-scope]').forEach((b) => (b.onclick = () => showSettingsScope(b.dataset.scope)));
   bindAboutSection($('settings-about'));
   bindFxSettings();
+  if ($('sPlayOpen')) $('sPlayOpen').onclick = openAchievements;
   // ボードの列とレーン（保存は「保存」ボタンとは別。変換の結果を確かめてから、その場で書く）
   ColumnsEditor.render($('sColumnsBox'), state.board.boardColumns);
 
@@ -6795,6 +6799,7 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         ...($('sProgressScene').value !== AgentSprite.cleanScene(s.progressScene) ? { progressScene: $('sProgressScene').value } : {}),
         ...($('sFxLevel').value !== Fx.cleanLevel(s.fxLevel) ? { fxLevel: $('sFxLevel').value } : {}),
         ...($('sFxSound').checked !== Fx.cleanSound(s.fxSound) ? { fxSound: $('sFxSound').checked } : {}),
+        ...($('sPlayOn').checked !== (s.playOn !== false) ? { playOn: $('sPlayOn').checked } : {}),
         model: $('sModel').value.trim(),
         claudePath: $('sClaude').value.trim() || 'claude',
         codexPath: $('sCodex').value.trim() || 'codex',
@@ -6844,6 +6849,7 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
       // 画面に残るので、保存した値（サーバー側で整えた値も含む）で描き直す。ボードの更新を待たずに反映する
       Object.assign(state.board.settings, r);
       Fx.configure(state.board.settings);
+      renderPlayInfo();
       renderSettingsView();
       toast(tr('保存しました'), 'ok');
       checkEnv();
@@ -7796,6 +7802,7 @@ api.onBoard((board) => {
   state.board = board;
   renderBoard();
   milestoneFx.push(before, board);
+  playFx.push(before, board);
   updateTrackerStatus(board);
   markSeenIfOpen();
   if (state.selected) {
@@ -7855,6 +7862,84 @@ const milestoneFx = Milestones.collector((s) => {
   if (Fx.level() !== 'off') for (const id of s.cheer) AgentSprite.cheer(id);
   if (s.kind !== 'done') celebrationToast(s);
 });
+// ---- 遊びの要素（記録はアプリ本体。数え方・実績・レベルは renderer/play.js） ----
+const playOn = () => (state.board && state.board.settings && state.board.settings.playOn) !== false;
+// ヘッダーの「今日 N 件完了」「連続 N 日」（炎のアイコン）とレベル。押すと実績の一覧を開く
+function renderPlayInfo() {
+  const el = $('playInfo');
+  if (!el) return;
+  const on = playOn() && !!state.board.play;
+  el.classList.toggle('hidden', !on);
+  const s = on ? Play.summary(state.board.play, Date.now()) : null;
+  AgentSprite.setLevel(s ? s.level.level : 0); // オフならロボットの飾りも外す
+  if (!s) return;
+  el.innerHTML = `<span class="play-today">${esc(tr('今日 {n} 件完了', { n: s.today }))}</span><span class="play-streak${s.streak ? '' : ' cold'}">${icon('flame')}${esc(tr('連続 {n} 日', { n: s.streak }))}</span><span class="play-lv">${esc(tr('Lv {n}', { n: s.level.level }))}</span>`;
+  el.title = tr('実績とロボットのレベルを見ます（実績 {got}/{all}・完了 {total} 件）', { got: s.unlocked, all: s.all, total: s.total });
+}
+// 実績の一覧（取っていないものはシルエット）
+function openAchievements() {
+  const play = state.board.play || Play.emptyPlay();
+  const s = Play.summary(play, Date.now());
+  const lv = s.level;
+  const next = lv.to == null ? tr('最高レベルです') : tr('次のレベルまで、あと {n} 件', { n: lv.to - s.total });
+  const items = Play.ACHIEVEMENTS.map((a) => {
+    const at = play.achievements && play.achievements[a.id];
+    const when = at && at > 1 ? new Date(at).toLocaleDateString(I18n.locale()) : '';
+    return `<li class="ach ${at ? 'got' : 'locked'}" title="${esc(at ? tr(a.desc) : tr('まだ取っていません: {desc}', { desc: tr(a.desc) }))}">
+      <span class="ach-icon" style="--ach:${a.color}" aria-hidden="true">${icon(a.icon)}</span>
+      <span class="ach-text"><b>${esc(at ? tr(a.title) : '？？？')}</b><small>${esc(tr(a.desc))}</small>${when ? `<small class="ach-when">${esc(when)}</small>` : ''}</span></li>`;
+  }).join('');
+  openModal(
+    `<h2>${tr('実績の一覧')}</h2>
+     <div class="play-head">
+       <div class="play-stat"><b>${s.today}</b><small>${tr('今日の完了')}</small></div>
+       <div class="play-stat"><b>${s.todayMerged}</b><small>${tr('今日のマージ')}</small></div>
+       <div class="play-stat"><b>${icon('flame')}${s.streak}</b><small>${tr('連続した日数')}</small></div>
+       <div class="play-stat"><b>${s.total}</b><small>${tr('完了の合計')}</small></div>
+     </div>
+     <div class="play-level"><span class="play-lv">${esc(tr('Lv {n}', { n: lv.level }))}</span><span class="play-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(lv.progress * 100)}"><i style="width:${Math.round(lv.progress * 100)}%"></i></span><small class="muted">${esc(next)}</small></div>
+     <p class="muted small">${tr('完了した数でロボットのレベルが上がり、レベルに応じて飾りが付きます。記録はこの PC にだけ残し、外には送りません。')}</p>
+     <ul class="ach-list">${items}</ul>
+     <p class="muted small">${tr('実績 {got}/{all}', { got: s.unlocked, all: s.all })}${playOn() ? '' : ` · ${tr('遊びの要素の表示はオフです（設定の「全般」で変えられます）')}`}</p>
+     <div class="modal-actions"><button class="btn primary" id="achClose">${tr('閉じる')}</button></div>`,
+    () => ($('achClose').onclick = closeModal),
+  );
+}
+// 実績を取った・レベルが上がったときのお祝い。節目のお祝い（完了・マージ）のあとに、1 つずつ出す
+const playFx = (() => {
+  const queue = [];
+  let timer = null;
+  const show = (item) => {
+    Fx.celebrate('achievement', $('playInfo') && $('playInfo').getClientRects().length ? $('playInfo') : null);
+    Fx.sound('achievement');
+    toast(item.msg, 'ok');
+  };
+  const next = (wait) => {
+    if (timer || !queue.length) return;
+    timer = setTimeout(() => {
+      timer = null;
+      const item = queue.shift();
+      if (playOn()) show(item);
+      next(3200);
+    }, wait);
+  };
+  return {
+    push(before, board) {
+      const a = before && before.play;
+      const b = board && board.play;
+      if (!a || !b || !playOn()) return;
+      for (const id of Play.newlyUnlocked(a, b)) {
+        const def = Play.ACHIEVEMENTS.find((x) => x.id === id);
+        queue.push({ msg: tr('実績「{title}」を取りました！', { title: tr(def.title) }) });
+      }
+      const la = Play.levelOf(a.totals && a.totals.done).level;
+      const lb = Play.levelOf(b.totals && b.totals.done).level;
+      if (lb > la) queue.push({ msg: tr('ロボットがレベル {n} に上がりました！', { n: lb }) });
+      next(1500);
+    },
+  };
+})();
+$('playInfo')?.addEventListener('click', openAchievements);
 // Markdown の中のリンク（ログ・チャット・モーダル）はデフォルトブラウザで開く。開いてよい URL かは main.js が確かめる
 document.addEventListener('click', (e) => {
   const a = e.target.closest?.('.md-link');

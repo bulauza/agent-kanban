@@ -55,3 +55,47 @@ html[data-fx='off'] .fx-glow {
   align-items: center;
   margin-top: 4px;
 }
+
+/* ---- 遊びの要素（renderer/play.js）: ヘッダーの今日の完了数・連続日数・レベル ---- */
+.pill.play-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+.pill.play-pill:hover { color: var(--text); border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); }
+.play-pill .play-streak { display: inline-flex; align-items: center; gap: 3px; }
+.play-pill .play-streak .ic { color: #ff8a4c; width: 13px; height: 13px; margin: 0; }
+.play-pill .play-streak.cold .ic { color: var(--muted); }
+.play-stat b .ic { color: #ff8a4c; margin-right: 2px; }
+.play-lv {
+  padding: 0 6px;
+  border-radius: var(--radius-pill, 999px);
+  background: var(--accent-grad, var(--accent));
+  color: var(--on-accent, #fff);
+  font-weight: 600;
+  font-size: 11px;
+}
+
+/* 実績の一覧 */
+.play-head { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 8px 0; }
+.play-stat { display: grid; gap: 2px; padding: 8px 10px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; text-align: center; }
+.play-stat b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.play-stat small { color: var(--muted); font-size: 11px; }
+.play-level { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
+.play-bar { flex: 1; height: 8px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--line); overflow: hidden; }
+.play-bar i { display: block; height: 100%; background: var(--accent-grad, var(--accent)); border-radius: inherit; }
+.ach-list { list-style: none; padding: 0; margin: 10px 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; }
+.ach { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
+.ach-icon { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; color: var(--ach, var(--accent)); background: color-mix(in srgb, var(--ach, var(--accent)) 16%, transparent); border: 1px solid color-mix(in srgb, var(--ach, var(--accent)) 45%, transparent); }
+.ach-icon .ic { width: 20px; height: 20px; margin: 0; }
+.ach-text { display: grid; gap: 1px; min-width: 0; }
+.ach-text small { color: var(--muted); font-size: 11px; }
+.ach.got { border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
+.ach .ach-when { opacity: 0.8; }
+/* まだ取っていない実績はシルエット（色を抜いて、塗りつぶした影にする） */
+.ach.locked .ach-icon { color: var(--muted); background: var(--panel); border-style: dashed; border-color: var(--line); opacity: 0.6; }
+.ach.locked .ach-icon .ic { fill: currentColor; opacity: 0.5; }
+.ach.locked .ach-text b { color: var(--muted); letter-spacing: 0.1em; }

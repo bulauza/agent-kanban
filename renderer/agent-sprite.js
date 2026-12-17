@@ -161,9 +161,19 @@
     const face = '#1b1e27';
     const R = (a, b, w, h, c) => r(x + a, y + b, w, h, c);
     // アンテナ（待っているときは点滅）
-    const tip = mood === 'wait' ? (f % 4 < 2 ? th.warn : light) : mood === 'work' ? (f % 6 < 3 ? th.run : light) : light;
-    R(4, 1, 1, 1, dark);
-    R(4, 0, 1, 1, tip);
+    const calm = decor.tip || light; // レベルが上がると、アンテナの先の色が変わる
+    const tip = mood === 'wait' ? (f % 4 < 2 ? th.warn : calm) : mood === 'work' ? (f % 6 < 3 ? th.run : calm) : calm;
+    if (!decor.crown) {
+      R(4, 1, 1, 1, dark);
+      R(4, 0, 1, 1, tip);
+      if (decor.twin) {
+        // 2本目・3本目のアンテナ
+        R(2, 1, 1, 1, dark);
+        R(6, 1, 1, 1, dark);
+        R(2, 0, 1, 1, decor.twin);
+        R(6, 0, 1, 1, decor.twin);
+      }
+    }
     // 頭
     R(1, 2, 7, 5, color);
     R(1, 2, 7, 1, light);
@@ -372,12 +382,66 @@
     const r = opts.flip ? (a, b, w, h, c) => r0(2 * x + 9 - a - w, b, w, h, c) : r0;
     const draw = CHARACTERS[kind];
     waving = !!opts.wave;
+    decor = opts.decor === false ? NO_DECOR : decorFor(decorLevel);
+    const R = (a, b, w, h, c) => r(x + a, y + b, w, h, c);
     try {
-      if (!draw) return drawBot(r, x, y, color, mood, f, th, opts);
-      const R = (a, b, w, h, c) => r(x + a, y + b, w, h, c);
-      draw(R, color, shade(color, -0.35), shade(color, 0.35), mood, f, th, !!opts.walking);
+      if (!draw) drawBot(r, x, y, color, mood, f, th, opts);
+      else draw(R, color, shade(color, -0.35), shade(color, 0.35), mood, f, th, !!opts.walking);
+      drawDecor(R, draw ? kind : 'robot', f);
     } finally {
       waving = false;
+      decor = NO_DECOR;
+    }
+  }
+
+  // ---- ロボットのレベルの飾り（遊びの要素。renderer/play.js の levelOf のレベル） ----
+  const GOLD = '#f2cc60';
+  /**
+   * レベルに応じた飾り。上がるほど増える
+   * @param {number} level 1 からのレベル（0 や 1 なら飾りなし）
+   * @returns {{ tip: string|null, badge: boolean, twin: string|null, sparkle: boolean, scarf: boolean, crown: boolean }}
+   *   tip: ロボットのアンテナの先の色 / badge: 胸のバッジ / twin: ロボットのアンテナを 3 本にした色 / sparkle: まわりで光る星 / scarf: ロボットのマフラー / crown: 王冠
+   */
+  function decorFor(level) {
+    const l = Number.isFinite(Number(level)) ? Math.floor(Number(level)) : 0;
+    return {
+      tip: l >= 2 ? (l >= 5 ? '#f778ba' : GOLD) : null,
+      badge: l >= 3,
+      twin: l >= 5 && l < 10 ? '#56d4dd' : null,
+      sparkle: l >= 7,
+      scarf: l >= 8,
+      crown: l >= 10,
+    };
+  }
+  const NO_DECOR = decorFor(0);
+  let decorLevel = 0;
+  let decor = NO_DECOR; // 描いているあいだの飾り（drawCharacter で入れて、終わったら戻す）
+  /** 飾りに使うレベルを決める（遊びの要素をオフにしたら 0） */
+  function setLevel(level) {
+    decorLevel = Number.isFinite(Number(level)) ? Math.max(0, Math.floor(Number(level))) : 0;
+    return decorLevel;
+  }
+  // キャラクターを描いたあとに重ねる飾り（9 × 11 マスの枠が基準）
+  function drawDecor(R, kind, f) {
+    if (decor.badge) {
+      R(5, 8, 1, 1, GOLD);
+    }
+    if (decor.scarf && kind === 'robot') {
+      R(2, 7, 5, 1, '#e5534b');
+      R(5, 8, 1, 2, '#e5534b');
+    }
+    if (decor.crown) {
+      // ロボットはアンテナの代わりに頭の上、ほかは頭の少し上
+      const y = kind === 'robot' ? 0 : -1;
+      R(2, y + 1, 5, 1, GOLD);
+      R(2, y, 1, 1, GOLD);
+      R(4, y, 1, 1, GOLD);
+      R(6, y, 1, 1, GOLD);
+      R(4, y + 1, 1, 1, '#e5534b');
+    }
+    if (decor.sparkle && f % 8 < 4) {
+      const left = f % 16 < 8;
+      R(left ? -1 : 9, left ? 2 : 4, 1, 1, '#ffffff');
     }
   }
 
@@ -1251,5 +1315,5 @@
     if (typeof window !== 'undefined') paint(false);
   }
 
-  return { SCENES, SCENE_SETTINGS, CHEER_FRAMES, cheerPose, cheer, cleanScene, sceneFor, dancePose, AGENT_COLORS, CHARACTER_KINDS, CHARACTER_COLORS, randomCharacter, characterFor, drawCharacter, colorFor, toolKind, moodOf, progressOf, shade, fitText, start, drawNow };
+  return { SCENES, SCENE_SETTINGS, CHEER_FRAMES, cheerPose, cheer, decorFor, setLevel, cleanScene, sceneFor, dancePose, AGENT_COLORS, CHARACTER_KINDS, CHARACTER_COLORS, randomCharacter, characterFor, drawCharacter, colorFor, toolKind, moodOf, progressOf, shade, fitText, start, drawNow };
 });
