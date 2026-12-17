@@ -156,6 +156,8 @@ contextBridge.exposeInMainWorld('api', {
   answerPermission: (id, reqId, decision, message) => call('card:permission', { id, reqId, decision, message }),
   answerQuestion: (id, reqId, answers) => call('card:answer', { id, reqId, answers }),
   open: (id) => call('card:open', id),
+  listEditors: () => call('editor:list'),
+  openInEditor: (id, editor) => call('card:openEditor', { id, editor }),
   onBoard: (cb) => ipcRenderer.on('board:changed', (_e, d) => cb(d)),
   onLog: (cb) => ipcRenderer.on('card:log', (_e, d) => cb(d)),
   onFocus: (cb) => ipcRenderer.on('card:focus', (_e, id) => cb(id)),

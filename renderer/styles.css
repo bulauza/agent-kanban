@@ -892,6 +892,12 @@ body.resizing-row { cursor: row-resize; user-select: none; }
 .orch-chip.mqueue.active { animation: mq-pulse 1.6s ease-in-out infinite; }
 @keyframes mq-pulse { 50% { opacity: 0.55; } }
 .d-actions > .orch-chip.mqueue { align-self: center; }
+/* エディタで開く: ボタンと、エディタを選ぶ ▾ をつなげて1つに見せる */
+.editor-split { display: inline-flex; }
+.editor-split > .editor-open { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.editor-pick { -webkit-appearance: none; appearance: none; width: 24px; border: 1px solid var(--line); border-left: 0; border-radius: 0 7px 7px 0; color: transparent; cursor: pointer; padding: 0; background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2.5'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / 12px no-repeat; }
+.editor-pick:hover { border-color: var(--accent); color: var(--text); }
+.editor-pick option { font-size: 13px; color: var(--text); background: var(--panel); }
 .orch-chip.slack { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
 .orch-chip.schedule { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
 .relay-bar { display: flex; gap: 3px; margin: 2px 0 4px; }

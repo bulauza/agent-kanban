@@ -226,7 +226,7 @@ const PROXY_CHANNELS = new Set([
   'card:answer',
   // チャットを開くと画面が自動で既読にするので、転送しないと遠隔中に毎回エラーが出る
   'card:markSeen',
-  // card:open（ホストの Finder を開く）も操作側では見えないので転送しない
+  // card:open（ホストの Finder を開く）も操作側では見えないので転送しない。card:openEditor（ホストでエディタを開く）も同じ
   // アプリの中のターミナル: ホストでシェルを動かし、入出力を中継する（terminal:data / terminal:exit は event で届く）。
   // terminal:openExternal はホストの画面にウィンドウが出るだけなので転送しない
   'terminal:available',
@@ -259,7 +259,7 @@ function terminalSide(channel, arg, localPrefix) {
 // 遠隔に接続中でも、操作側のマシンで動かすチャンネル（それ以外の非転送チャンネルは接続中は使えない）
 // mobile: はこのマシンのスマホ用の設定（スマホが見るのも、いつもこのマシンのボード）
 function isLocalChannel(channel) {
-  return channel === 'app:info' || channel === 'app:language' || channel === 'app:setLanguage' || channel === 'open:external' || String(channel).startsWith('file:') || String(channel).startsWith('remote:') || String(channel).startsWith('mobile:') || String(channel).startsWith('cli:') || String(channel).startsWith('api:') || String(channel).startsWith('update:') || String(channel).startsWith('browser:');
+  return channel === 'app:info' || channel === 'editor:list' || channel === 'app:language' || channel === 'app:setLanguage' || channel === 'open:external' || String(channel).startsWith('file:') || String(channel).startsWith('remote:') || String(channel).startsWith('mobile:') || String(channel).startsWith('cli:') || String(channel).startsWith('api:') || String(channel).startsWith('update:') || String(channel).startsWith('browser:');
 }
 
 function isProxyChannel(channel) {

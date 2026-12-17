@@ -2705,10 +2705,55 @@ function startTitleEdit(id) {
   input.onblur = () => finish(true);
 }
 
+// ---- エディタで開く（VS Code・Cursor・JetBrains） ----
+// 使えるエディタはこのマシンで探す（遠隔操作中にホストのタブを見ているときは、ホストのフォルダなので出さない）
+const EDITOR_PREF_KEY = 'wtk.preferredEditor';
+const editorUi = { list: null, loading: false, at: 0, preferred: localStorage.getItem(EDITOR_PREF_KEY) || '' };
+
+function loadEditors({ force = false } = {}) {
+  if (editorUi.loading || (!force && editorUi.list && Date.now() - editorUi.at < 60000)) return;
+  if (!api.listEditors) return;
+  editorUi.loading = true;
+  api.listEditors()
+    .then((list) => {
+      editorUi.list = Array.isArray(list) ? list : [];
+      editorUi.at = Date.now();
+    })
+    .catch(() => {})
+    .finally(() => {
+      editorUi.loading = false;
+      if (state.selected) renderDetailHead();
+    });
+}
+
+function preferredEditor() {
+  const list = editorUi.list || [];
+  return list.find((e) => e.id === editorUi.preferred) || list[0] || null;
+}
+
+function editorButtonHtml() {
+  if (viewingHost()) return '';
+  loadEditors();
+  const list = editorUi.list || [];
+  if (!list.length) return '';
+  const cur = preferredEditor();
+  const main = `<button class="btn ghost editor-open" data-act="editor" data-editor="${esc(cur.id)}" title="${esc(tr('この worktree を {name} で開きます。直したところは、次の追加指示でエージェントに伝えます', { name: cur.label }))}">${icon('code')}${esc(tr('{name} で開く', { name: cur.label }))}</button>`;
+  if (list.length < 2) return main;
+  const opts = list.map((e) => `<option value="${esc(e.id)}"${e.id === cur.id ? ' selected' : ''}>${esc(e.label)}</option>`).join('');
+  return `<span class="editor-split">${main}<select class="editor-pick" data-editor-pick title="${esc(tr('開くエディタを選ぶ'))}" aria-label="${esc(tr('開くエディタを選ぶ'))}">${opts}</select></span>`;
+}
+
+function openInEditor(c, id) {
+  if (!c || !id) return;
+  editorUi.preferred = id;
+  localStorage.setItem(EDITOR_PREF_KEY, id);
+  run(() => api.openInEditor(c.id, id));
+}
+
 function renderDetailHead() {
   const c = card(state.selected);
   if (!c) return closeDetailOrBack();
-  const sig = JSON.stringify([c.conflict, c.conflictResolved, c.baseSync, c.status, c.title, c.error, c.branch, c.worktreePath, c.costUsd, c.permissions, c.alwaysAllow, c.mergedInto, c.pushedTo, c.prUrl, c.prBase, c.prState, c.prMergeable, c.prChecks, c.ciFix, c.testReport && [c.testReport.script, c.testReport.ci].map((r) => r && [r.at, r.passed, r.failed, r.failedTests, r.newFailed]), c.testFix, c.prReview, c.reviewFix, state.board.settings.integration, c.sessionId, c.forkNext, c.sessions, c.questions, c.awaitingReply, c.specState, c.specQuestions, c.interrupted, c.agent, c.relay, c.compete, competitors(c).map((x) => [x.id, x.status, x.branch]), relayKidsSig(c), c.subtasks, c.subtaskProposal, c.subtaskOf, subKidsSig(c), c.cycleIds, state.board.cycles, c.mergeQueue, c.mergeQueueError, mergeQueuePos(c)]);
+  const sig = JSON.stringify([c.conflict, c.conflictResolved, c.baseSync, c.status, c.title, c.error, c.branch, c.worktreePath, c.costUsd, c.permissions, c.alwaysAllow, c.mergedInto, c.pushedTo, c.prUrl, c.prBase, c.prState, c.prMergeable, c.prChecks, c.ciFix, c.testReport && [c.testReport.script, c.testReport.ci].map((r) => r && [r.at, r.passed, r.failed, r.failedTests, r.newFailed]), c.testFix, c.prReview, c.reviewFix, state.board.settings.integration, c.sessionId, c.forkNext, c.sessions, c.questions, c.awaitingReply, c.specState, c.specQuestions, c.interrupted, c.agent, c.relay, c.compete, competitors(c).map((x) => [x.id, x.status, x.branch]), relayKidsSig(c), c.subtasks, c.subtaskProposal, c.subtaskOf, subKidsSig(c), c.cycleIds, state.board.cycles, c.mergeQueue, c.mergeQueueError, mergeQueuePos(c), editorUi.list, editorUi.preferred, viewingHost()]);
   if (sig === state.headSig) return;
   state.headSig = sig;
   const s = c.status;
@@ -2735,6 +2780,7 @@ function renderDetailHead() {
     // 完了したタスクは開き直さない。修正は別のタスクにする（このタスクのやりとりを引き継ぐ）
     s === 'done' && tr('<button class="btn" data-act="fixTask" title="このタスクのやりとり（完了後の会話も含む）を引き継いで、修正のための新しいタスクを作ります">{v}修正タスクを作る</button>', { v: (icon('wrench')) }),
     (c.worktreePath || isNoGit(c)) && tr('<button class="btn ghost" data-act="open">フォルダを開く</button>'),
+    (c.worktreePath || isNoGit(c)) && editorButtonHtml(),
     CycleView.detailButtonHtml(c),
     AppView.canSchedule(c) && tr('<button class="btn ghost" data-act="schedule" title="このタスクの内容をコピーして、スケジュールに登録します（添付ファイルはコピーしません）">{v}スケジュール登録</button>', { v: (icon('calendar')) }),
     // 完了したタスク（完了後の会話の途中も含む）は削除できない
@@ -2891,6 +2937,14 @@ function logActionClick(e) {
   if (e.target.closest('[data-act], [data-goto], [data-cact]')) detailAction(e);
 }
 $('detailHead').addEventListener('click', (e) => detailAction(e));
+// エディタを選び直したら、そのエディタで開く（次からはそれを使う）
+$('detailHead').addEventListener('change', (e) => {
+  const pick = e.target.closest('[data-editor-pick]');
+  if (!pick) return;
+  state.headSig = '';
+  openInEditor(card(state.selected), pick.value);
+  renderDetailHead();
+});
 // 詳細のボタン（上の段・チャットの最後・進捗タブ）
 async function detailAction(e) {
   const sa = e.target.closest('[data-sact]');
@@ -2928,6 +2982,7 @@ async function detailAction(e) {
   if (act === 'dismissBudget') run(() => api.dismissBudget(c.id));
   if (act === 'stop') runBusy(tr('停止しています…'), () => api.stop(c.id));
   if (act === 'open') run(() => api.open(c.id));
+  if (act === 'editor') openInEditor(c, btn.dataset.editor);
   if (act === 'merge') openMerge(c);
   if (act === 'unqueueMerge') {
     const running = c.mergeQueue && c.mergeQueue.state === 'running';

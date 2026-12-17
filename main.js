@@ -86,6 +86,7 @@ const { AgentManager } = require('./src/agent');
 const { PermissionServer } = require('./src/permission-server');
 const git = require('./src/git');
 const wsl = require('./src/wsl');
+const editors = require('./src/editors');
 const { fixPath, resolveCommand } = require('./src/env');
 const providers = require('./src/providers');
 const { cleanScript } = require('./src/worktree-scripts');
@@ -1947,6 +1948,33 @@ app.whenReady().then(async () => {
     if (!dir) throw new Error(tr('worktree がありません'));
     const err = await shell.openPath(dir);
     if (err) throw new Error(err);
+  });
+
+  // エディタ（VS Code・Cursor・JetBrains）で worktree を開く。使えるものは、そのつど探す（入れた・消したがすぐ反映されるように）
+  const findEditors = () => editors.detectEditors({ which: resolveCommand });
+  handle('editor:list', () => findEditors().map((e) => ({ id: e.id, label: e.label, family: e.family })));
+  handle('card:openEditor', async ({ id, editor } = {}) => {
+    const c = agents.must(id);
+    const dir = c.noGit ? c.repoPath : c.worktreePath;
+    if (!dir) throw new Error(tr('worktree がありません'));
+    const found = findEditors().find((e) => e.id === editor);
+    if (!found) throw new Error(tr('{name} が見つかりません。インストールして、コマンド（code・cursor・idea など）を PATH に入れてください', { name: (editors.editorById(editor) || { label: String(editor || '') }).label }));
+    const cmd = editors.openCommand(found, dir, { parseWslPath: wsl.parseWslPath });
+    await new Promise((resolve, reject) => {
+      let child;
+      try {
+        child = require('child_process').spawn(cmd.file, cmd.args, { detached: true, stdio: 'ignore', windowsHide: true, shell: !!cmd.shell });
+      } catch (err) {
+        reject(err);
+        return;
+      }
+      child.once('error', reject);
+      child.once('spawn', () => {
+        child.unref();
+        resolve();
+      });
+    });
+    return { editor: found.id };
   });
 
   // 前回ホストを有効にしていたら、起動時に待ち受けを再開する

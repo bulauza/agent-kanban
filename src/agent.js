@@ -30,6 +30,7 @@ const PrMessage = require('./pr-message');
 const CommitMessage = require('./commit-message');
 const Learnings = require('./learnings');
 const Checkpoints = require('./checkpoints');
+const HumanEdits = require('./human-edits');
 const { SCRIPT_KINDS, SCRIPT_SETTINGS, PORT_START, PORT_END, PORT_COUNT, portsFree, cleanScript, appendOutput, startScript } = require('./worktree-scripts');
 const { SHARED_REL } = require('./shared-settings');
 const MergeQueue = require('./merge-queue');
@@ -940,6 +941,7 @@ class AgentManager extends EventEmitter {
     this.opts = opts;
     this.trackers = (opts && opts.trackers) || new trackers.Trackers({ store });
     this.procs = new Map(); // cardId -> child process
+    this.humanMarks = new Map(); // cardId -> worktree の中身を記録している途中の Promise（human-edits.js）
     this.scriptRuns = new Map(); // cardId -> 最後に動かしたスクリプト（セットアップ・片付け・実行）
     this.shellRuns = new Map(); // cardId -> チャットの「!」で動かしているコマンド
     this.pending = new Map(); // permission request id -> { cardId, toolName, input, resolve }
@@ -999,6 +1001,8 @@ class AgentManager extends EventEmitter {
         c.interrupted = { at: now, kind: 'running', prompt: c.sessionId ? resumePrompt : c.lastPromptSent || this.firstPrompt(c), attachments: c.sessionId ? undefined : (c.lastPromptSent ? c.lastAttachmentsSent : c.attachments) || undefined };
         c.status = 'failed';
         c.error = quitInterruptMessage();
+        // 実行の途中で落ちた: エージェントがどこまで変えたか分からないので、人の直しとして伝えない
+        c.humanBase = null;
       }
       c.pendingPrompt = null;
       c.pendingAttachments = null;
@@ -1084,7 +1088,7 @@ class AgentManager extends EventEmitter {
       .filter((c) => !repoPath || c.repoPath === repoPath)
       .map((c) => {
         // checkpoints と、戻すときに一時的に持つ元の指示は渡さない（指示文が入っている）。画面は rewind だけを見る
-        const { logs, finalDiff, checkpoints, rewindPrompt, rewindHandoff, ...rest } = c;
+        const { logs, finalDiff, checkpoints, rewindPrompt, rewindHandoff, humanEditsHeld, ...rest } = c;
         return { ...rest, rewind: Checkpoints.publicView(c, this.rewindContext(c)) };
       });
   }
@@ -1948,8 +1952,10 @@ class AgentManager extends EventEmitter {
           continue;
         }
         const label = k.relay.branchOf.label;
+        await this.holdHumanEdits(p);
         try {
           await git.merge(p.worktreePath, k.branch, `Merge parallel branch: ${label} (${k.branch})`, p.branch);
+          await this.markWorktree(p);
         } catch (err) {
           if (!err.conflictFiles) throw err;
           // 解消の画面（エージェントに頼む・自分で直す）は、マージ先と同じものを使う。解消したら markResolved から続ける
@@ -2337,9 +2343,11 @@ class AgentManager extends EventEmitter {
       if ((st.merge === 'review' || item.manual) && !approved) continue;
       if (!this.subtaskReady(k, { manual: approved })) continue;
       if (await git.mergeInProgress(p.worktreePath)) return;
+      await this.holdHumanEdits(p);
       await git.commitAll(p.worktreePath, this.commitMessageFor(p));
       try {
         await git.merge(p.worktreePath, k.branch, `Merge subtask: ${item.title} (${k.branch})`, p.branch);
+        await this.markWorktree(p);
       } catch (err) {
         if (!err.conflictFiles) throw err;
         // ほかのサブタスクの変更とぶつかった: 親のエージェントに解消してもらう（解消したら markResolved から続ける）
@@ -4394,6 +4402,71 @@ class AgentManager extends EventEmitter {
     if (applied) this.changed(c);
   }
 
+  // ---------- 人の直し（human-edits.js） ----------
+
+  canTrackHumanEdits(c) {
+    return !!c && !isChat(c) && !isNoGit(c) && !!c.worktreePath && fs.existsSync(c.worktreePath);
+  }
+
+  /**
+   * worktree の今の中身を「エージェント・アプリが作った状態」として記録する。このあとの変更は人の直しとみなす。
+   * マージ・rebase の途中なら記録しない（終わったときにもう一度呼ぶ）。同じカードの記録は順に行う
+   */
+  markWorktree(c) {
+    if (!this.canTrackHumanEdits(c)) return Promise.resolve();
+    const wt = c.worktreePath;
+    const p = (this.humanMarks.get(c.id) || Promise.resolve())
+      .then(async () => {
+        if (await git.operationInProgress(wt)) return;
+        c.humanBase = await HumanEdits.snapshot(wt);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (this.humanMarks.get(c.id) === p) this.humanMarks.delete(c.id);
+      });
+    this.humanMarks.set(c.id, p);
+    return p;
+  }
+
+  // アプリが worktree を変える（ベースの取り込み・サブタスクのマージなど）前に、それまでの人の直しを取っておく
+  async holdHumanEdits(c) {
+    if (!this.canTrackHumanEdits(c)) return;
+    await this.humanMarks.get(c.id);
+    if (!c.humanBase) return;
+    try {
+      if (await git.operationInProgress(c.worktreePath)) return;
+      const { edits, now } = await HumanEdits.diffSince(c.worktreePath, c.humanBase);
+      if (edits) c.humanEditsHeld = HumanEdits.mergeHeld(c.humanEditsHeld, edits);
+      c.humanBase = now;
+    } catch {
+      /* 比べられなかった: 人の直しは伝えない */
+    }
+  }
+
+  /**
+   * エージェントを動かす前に、前回の実行のあとの人の直しを、指示の前に付ける文にして取り出す（なければ ''）。
+   * コンフリクトの解消で動かすときは、取り込んだ変更と区別できないので伝えない（取っておいた分は、次の指示で伝える）
+   */
+  async takeHumanEdits(c) {
+    if (!this.canTrackHumanEdits(c) || c.conflict) return '';
+    await this.humanMarks.get(c.id);
+    let edits = c.humanEditsHeld || null;
+    try {
+      if (c.humanBase && !(await git.operationInProgress(c.worktreePath))) {
+        const r = await HumanEdits.diffSince(c.worktreePath, c.humanBase);
+        edits = HumanEdits.mergeHeld(edits, r.edits);
+        c.humanBase = r.now;
+      }
+    } catch {
+      /* 比べられなかった: 取っておいた分だけ伝える */
+    }
+    c.humanEditsHeld = null;
+    if (!edits || !edits.files.length) return '';
+    const names = edits.files.map((f) => f.path);
+    this.log(c, 'system', tr('人が worktree で直したところをエージェントに伝えます（{n} 件のファイル: {files}）', { n: names.length, files: names.slice(0, 10).join(', ') + (names.length > 10 ? ' …' : '') }));
+    return HumanEdits.noteText(edits);
+  }
+
   // ファイルを戻す。失敗したら例外（カードはまだ変えない）
   async restoreFiles(c, cp) {
     if (!cp.commit) throw new Error(tr('戻す時点のコミットがありません'));
@@ -4404,6 +4477,9 @@ class AgentManager extends EventEmitter {
     const op = await git.operationInProgress(wt);
     if (op) throw new Error(tr('git の操作（{op}）が途中なので戻せません', { op }));
     await git.resetHardClean(wt, cp.commit);
+    // 戻した時点からやり直す: それまでの人の直しも戻したので、伝えない
+    c.humanEditsHeld = null;
+    await this.markWorktree(c);
   }
 
   // 会話の戻し方。ファイルを切り詰めるのは、条件がすべて揃った Claude の会話だけ
@@ -4494,6 +4570,9 @@ class AgentManager extends EventEmitter {
       c.delegating = true;
       followed = Subtasks.withDelegateNote(followed, this.delegateChoices(c.repoPath), { follow: true });
     }
+    // 前回の実行のあとに人が worktree を直していたら、そのことを指示の前に添える（ログ・チェックポイントには残さない）
+    const humanNote = !chat && !afterDone && !inFolder && followed ? await this.takeHumanEdits(c) : '';
+    if (humanNote) followed = humanNote + followed;
     const spoken = withReplyLanguage(progressFollow ? withProgressFollowNote(followed, this.requireTodos(c)) : followed);
     let args;
     let rpcKind = null;
@@ -4654,6 +4733,9 @@ class AgentManager extends EventEmitter {
         } catch (err) {
           this.log(c, 'error',tr('コミットに失敗しました: {message}', { message: err.message }));
         }
+        if (!this.store.card(c.id)) return;
+        // ここまでがエージェントの作業。このあと worktree が変わったら、人の直しとして次の指示で伝える
+        await this.markWorktree(c);
         if (!this.store.card(c.id)) return;
       }
       if (this.shuttingDown) {
@@ -6530,6 +6612,7 @@ class AgentManager extends EventEmitter {
       await this.refreshBaseSync(c);
       return { upToDate: true };
     }
+    await this.holdHumanEdits(c);
     await git.commitAll(wt, this.commitMessageFor(c));
     if (mode === 'merge') {
       c.conflict = { target: base, files: [], catchUp: true, at: Date.now() };
@@ -6552,6 +6635,7 @@ class AgentManager extends EventEmitter {
 
   // 追いつけたあと: 見込みを確かめ直す
   async afterCatchUp(c) {
+    await this.markWorktree(c);
     c.baseSync = null;
     this.changed(c);
     await this.refreshBaseSync(c).catch(() => {});
@@ -6647,6 +6731,7 @@ class AgentManager extends EventEmitter {
     if (await git.mergeInProgress(wt)) {
       files = await git.conflictFiles(wt);
     } else {
+      await this.holdHumanEdits(c);
       await git.commitAll(wt, this.commitMessageFor(c));
       let ref = target;
       if (c.conflict.pr) {
@@ -6802,6 +6887,7 @@ class AgentManager extends EventEmitter {
     if (c.worktreePath && (await git.mergeInProgress(c.worktreePath))) await git.abortMerge(c.worktreePath);
     if (c.worktreePath && (await git.rebaseInProgress(c.worktreePath))) await git.abortRebase(c.worktreePath);
     if (c.conflict) c.conflict = { ...c.conflict, manual: false, resolving: false, unresolved: undefined };
+    await this.markWorktree(c);
     this.log(c, 'system',tr('取り込みを中止しました'));
     this.changed(c);
   }
@@ -6814,6 +6900,8 @@ class AgentManager extends EventEmitter {
   }
 
   markResolved(c, msg) {
+    // 取り込んだ変更は人の直しではないので、ここからを新しい基準にする
+    this.markWorktree(c);
     // サブタスクのマージでのコンフリクト: そのサブタスクはマージできたので、残りのサブタスクへ進む
     if (c.conflict.subtask && c.subtasks) {
       const kid = this.store.card(c.conflict.subtask);
