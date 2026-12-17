@@ -1377,6 +1377,63 @@ function budgetBoxHtml(c) {
 }
 
 // タスクごとの上限を変えるダイアログ
+// ---- タスクの振り返り（GIF・スライド。src/recap.js） ----
+// 作業が終わった（レビュー待ち・完了・エラー）タスクだけ。会話は対象にしない
+function canRecap(c) {
+  return !!c && !isChat(c) && !!api.recap && ['review', 'done', 'failed'].includes(c.status);
+}
+const RECAP_HIDE_KEY = 'recapHide';
+function recapHidePrefs() {
+  try {
+    const v = JSON.parse(localStorage.getItem(RECAP_HIDE_KEY) || '{}');
+    return { hideCost: v.hideCost === true, hidePrompt: v.hidePrompt === true };
+  } catch {
+    return { hideCost: false, hidePrompt: false };
+  }
+}
+function openRecapDialog(c) {
+  const p = recapHidePrefs();
+  openModal(
+    `<h2>${icon('image')}${esc(tr('タスクの振り返り'))}</h2>
+     <p class="muted small">${esc(tr('指示 → 主な操作 → 画面の変化 → マージ を、GIF とスライドにまとめます。PR の説明やチームへの共有、SNS への投稿に使えます。画面の比較で撮った画像がないときは、画面の変化の代わりに変更の要約を入れます。'))}</p>
+     <label class="check"><input type="checkbox" id="rcHideCost" ${p.hideCost ? 'checked' : ''} /> ${esc(tr('費用を隠す'))}</label>
+     <label class="check"><input type="checkbox" id="rcHidePrompt" ${p.hidePrompt ? 'checked' : ''} /> ${esc(tr('指示の本文を隠す（タイトルだけにする）'))}</label>
+     <div id="rcPreview" class="recap-preview"></div>
+     <div class="modal-actions">
+       <button class="btn ghost" id="rcClose">${esc(tr('閉じる'))}</button>
+       <button class="btn" id="rcShow" hidden>${esc(tr('PNG のフォルダを開く'))}</button>
+       <button class="btn" id="rcSaveHtml" hidden>${esc(tr('スライドを保存…'))}</button>
+       <button class="btn" id="rcSaveGif" hidden>${esc(tr('GIF を保存…'))}</button>
+       <button class="btn primary" id="rcMake">${esc(tr('作る'))}</button>
+     </div>`,
+    () => {
+      const draw = (r) => {
+        const has = !!(r && r.gifUrl);
+        $('rcPreview').innerHTML = has
+          ? `<img src="${esc(r.gifUrl)}" alt="${esc(tr('振り返りの GIF'))}" /><div class="muted small">${esc(tr('GIF {size} · スライド {n} 枚 · {at}', { size: `${Math.max(1, Math.round(r.size / 1024))} KB`, n: r.slides.length, at: new Date(r.at).toLocaleString(I18n.locale()) }))}</div>`
+          : '';
+        for (const id of ['rcShow', 'rcSaveHtml', 'rcSaveGif']) $(id).hidden = !has;
+        $('rcMake').textContent = has ? tr('作り直す') : tr('作る');
+      };
+      api.recapResult(c.id).then(draw).catch(() => draw(null));
+      $('rcClose').onclick = closeModal;
+      $('rcMake').onclick = async () => {
+        const opts = { hideCost: $('rcHideCost').checked, hidePrompt: $('rcHidePrompt').checked };
+        localStorage.setItem(RECAP_HIDE_KEY, JSON.stringify(opts));
+        const r = await runBusy(tr('振り返りを作っています…'), () => api.recap(c.id, opts), tr('振り返りを作りました'));
+        if (r && $('rcPreview')) draw(r);
+      };
+      const save = async (kind) => {
+        const r = await run(() => api.recapSave(c.id, kind));
+        if (r && r.path) toast(tr('{file} に保存しました', { file: r.path }), 'ok');
+      };
+      $('rcSaveGif').onclick = () => save('gif');
+      $('rcSaveHtml').onclick = () => save('html');
+      $('rcShow').onclick = () => run(() => api.recapShow(c.id));
+    },
+  );
+}
+
 function openBudgetDialog(c) {
   const s = state.board.settings;
   const own = (k) => (c[k] === undefined || c[k] === null ? '' : String(c[k]));
@@ -2736,6 +2793,7 @@ function renderDetailHead() {
     s === 'done' && tr('<button class="btn" data-act="fixTask" title="このタスクのやりとり（完了後の会話も含む）を引き継いで、修正のための新しいタスクを作ります">{v}修正タスクを作る</button>', { v: (icon('wrench')) }),
     (c.worktreePath || isNoGit(c)) && tr('<button class="btn ghost" data-act="open">フォルダを開く</button>'),
     CycleView.detailButtonHtml(c),
+    canRecap(c) && `<button class="btn ghost" data-act="recap" title="${esc(tr('このタスクの流れ（指示 → 主な操作 → 画面の変化 → マージ）を、GIF とスライドにまとめます'))}">${icon('image')}${esc(tr('振り返り'))}</button>`,
     AppView.canSchedule(c) && tr('<button class="btn ghost" data-act="schedule" title="このタスクの内容をコピーして、スケジュールに登録します（添付ファイルはコピーしません）">{v}スケジュール登録</button>', { v: (icon('calendar')) }),
     // 完了したタスク（完了後の会話の途中も含む）は削除できない
     s !== 'done' && !c.afterDone && tr('<button class="btn danger" data-act="discard">破棄</button>'),
@@ -2960,6 +3018,7 @@ async function detailAction(e) {
     return;
   }
   if (act === 'schedule') return openScheduleEditor(c);
+  if (act === 'recap') return openRecapDialog(c);
   if (act === 'cycles') return CycleView.openCardCycles(c);
   if (act === 'discard' && isChat(c)) {
     if (confirm(tr('会話「{title}」をボードから削除しますか？\n{v}', { title: (c.title), v: (agentOf(c) === 'claude' ? tr('（Claude Code の会話の記録は残るので、あとで「既存の会話」から引き継げます）') : '') }))) {

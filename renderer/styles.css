@@ -1487,3 +1487,9 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 /* 「学んだこと」の提案 */
 .d-learn .ln-item { margin: 6px 0 8px; }
 .d-learn .ln-text { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: inherit; }
+
+/* タスクの振り返り（GIF・スライド） */
+.recap-preview:empty { display: none; }
+.recap-preview { margin: 4px 0 12px; display: flex; flex-direction: column; gap: 6px; }
+.recap-preview img { width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line); background: #0f172a; }
+.modal-box h2 svg { vertical-align: -3px; margin-right: 6px; }

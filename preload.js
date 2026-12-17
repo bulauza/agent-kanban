@@ -134,6 +134,11 @@ contextBridge.exposeInMainWorld('api', {
   visualCompareResult: (id) => call('card:visualCompareResult', id),
   visualCompareLogin: () => call('visualCompare:login'),
   visualCompareSetPassword: (password) => call('visualCompare:setPassword', { password }),
+  // タスクの振り返り（GIF・スライド）
+  recap: (id, opts) => call('card:recap', { ...(opts || {}), id }),
+  recapResult: (id) => call('card:recapResult', id),
+  recapSave: (id, kind) => call('card:recapSave', { id, kind }),
+  recapShow: (id) => call('card:recapShow', id),
   stopScript: (id) => call('card:stopScript', id),
   merge: (id, opts) => call('card:merge', { id, ...(opts || {}) }),
   queueMerge: (id, opts) => call('card:queueMerge', { id, ...(opts || {}) }),

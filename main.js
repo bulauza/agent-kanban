@@ -150,6 +150,7 @@ let mobileServer = null; // スマホ用のサーバー（src/mobile-server.js�
 let mobileTunnel = null; // 外からスマホ用のサーバーへつなぐ Cloudflare Tunnel
 let mobilePair = null; // 画面に出したペアリングコード（{ code, expiresAt }）。QR に入れる URL を作るため
 let visualCompare = null; // 変更の前と後の画面を並べて比べる（src/visual-compare.js）
+let recap = null; // タスクの振り返り（GIF・スライド。src/recap.js）
 let secretStore = null; // OS の安全な保存先に置く秘密（連携のトークン・名前付きトンネルのトークン）
 let remoteClient = null;
 let sshTunnel = null;
@@ -936,6 +937,34 @@ app.whenReady().then(async () => {
       }, 200);
     });
     visualCompare.onChanged(); // 起動したときの状態を覚える（すでにレビュー待ちのものは撮らない）
+  }
+  // タスクの振り返り（GIF・スライド）。カードのボタンから作る
+  {
+    const { nativeImage } = require('electron');
+    const { Recap } = require('./src/recap');
+    recap = new Recap({
+      agents,
+      store,
+      dir: path.join(userData, 'recap'),
+      visualCompareDir: path.join(userData, 'visual-compare'),
+      render: renderSlides,
+      toBitmap: (png, { width, height }) => {
+        let img = nativeImage.createFromBuffer(png);
+        const s = img.getSize();
+        if (s.width !== width || s.height !== height) img = img.resize({ width, height, quality: 'best' });
+        const size = img.getSize();
+        return { width: size.width, height: size.height, data: img.toBitmap() };
+      },
+    });
+    recap.prune();
+    let recapTimer = null;
+    agents.on('changed', () => {
+      if (recapTimer) return;
+      recapTimer = setTimeout(() => {
+        recapTimer = null;
+        recap.prune();
+      }, 5000);
+    });
   }
   terminals = new TerminalManager({ which: resolveCommand, parseWslPath: wsl.parseWslPath, wslExe: wsl.wslExe() });
   // 出力は、この画面と、このマシンにつないでいる操作側（遠隔）と、許可していればスマホへ送る
@@ -1865,6 +1894,29 @@ app.whenReady().then(async () => {
   // 画面の比較: 撮り直す・結果（画像は data URL）・ログインのパスワード（今のプロジェクト。画面には有無だけを返す）
   handle('card:visualCompare', (id) => visualCompare.start(id));
   handle('card:visualCompareResult', (id) => visualCompare.images(id));
+  // タスクの振り返り: 作る・前に作ったもの・保存する・フォルダを開く
+  handle('card:recap', ({ id, hideCost, hidePrompt } = {}) => recap.generate(id, { hideCost: !!hideCost, hidePrompt: !!hidePrompt }));
+  handle('card:recapResult', (id) => recap.result(id));
+  handle('card:recapSave', async ({ id, kind } = {}) => {
+    const c = store.card(id);
+    const r = c && recap.result(c.id);
+    if (!r) throw new Error(tr('まだ振り返りを作っていません'));
+    const ext = kind === 'html' ? 'html' : 'gif';
+    const out = await dialog.showSaveDialog(win, {
+      title: ext === 'gif' ? tr('振り返りの GIF を保存') : tr('振り返りのスライドを保存'),
+      defaultPath: path.join(app.getPath('downloads'), require('./src/recap').fileName(c.title, ext)),
+      filters: [ext === 'gif' ? { name: 'GIF', extensions: ['gif'] } : { name: tr('スライド（HTML）'), extensions: ['html'] }],
+    });
+    if (out.canceled || !out.filePath) return null;
+    fs.copyFileSync(ext === 'gif' ? r.gif : r.html, out.filePath);
+    return { path: out.filePath };
+  });
+  handle('card:recapShow', (id) => {
+    const r = recap.result(id);
+    if (!r) throw new Error(tr('まだ振り返りを作っていません'));
+    shell.showItemInFolder(r.slides[0] || r.gif);
+    return true;
+  });
   handle('visualCompare:login', () => visualCompare.loginState(store.settings.repoPath));
   handle('visualCompare:setPassword', ({ password } = {}) => visualCompare.setPassword(store.settings.repoPath, String(password || '').slice(0, 1000)));
   handle('card:runScript', ({ id, kind }) => agents.startScriptNow(id, kind));
@@ -2126,6 +2178,35 @@ function maybeAutoUpdate() {
     installUpdate();
   } catch {
     /* 次に確かめたときにもう一度 */
+  }
+}
+
+// 振り返りのスライド（HTML のファイル）を、画面に出さないウィンドウで開いて PNG にする（src/recap.js から使う）
+// JS は動かさない。ほかのページへは移らせない
+async function renderSlides(files, { width, height }) {
+  const win = new BrowserWindow({
+    show: false,
+    width,
+    height,
+    useContentSize: true,
+    paintWhenInitiallyHidden: true,
+    webPreferences: { partition: 'recap-slides', offscreen: true, sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: false, backgroundThrottling: false },
+  });
+  const wc = win.webContents;
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+  wc.on('will-navigate', (e) => e.preventDefault());
+  try {
+    const out = [];
+    for (const file of files) {
+      await win.loadFile(file);
+      await new Promise((r) => setTimeout(r, 250)); // 画像と文字の描画が落ち着くまで
+      const img = await wc.capturePage({ x: 0, y: 0, width, height });
+      const s = img.getSize();
+      out.push(s.width !== width || s.height !== height ? img.resize({ width, height, quality: 'best' }).toPNG() : img.toPNG());
+    }
+    return out;
+  } finally {
+    if (!win.isDestroyed()) win.destroy();
   }
 }
 
