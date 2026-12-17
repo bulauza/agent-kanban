@@ -142,6 +142,7 @@ contextBridge.exposeInMainWorld('api', {
   prDraft: (id, opts) => call('card:prDraft', { id, ...(opts || {}) }),
   discard: (id) => call('card:discard', id),
   complete: (id) => call('card:complete', id),
+  catchUpBase: (id, mode) => call('base:catchUp', { id, mode }),
   resolveConflict: (id, mode) => call('conflict:resolve', { id, mode }),
   completeConflict: (id) => call('conflict:complete', id),
   abortConflict: (id) => call('conflict:abort', id),

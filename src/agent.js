@@ -1060,6 +1060,7 @@ class AgentManager extends EventEmitter {
   async shutdown(timeoutMs = 10000) {
     this.shuttingDown = true;
     this.unwatchPullRequests();
+    this.unwatchBaseSync();
     clearInterval(this.budgetTimer);
     const runs = [...(this.runs || new Map()).values()];
     // スクリプトは別のプロセスグループで動くので、止めないとアプリの終了後も残る
@@ -5522,6 +5523,7 @@ class AgentManager extends EventEmitter {
       }
       c.mergedInto = [...new Set([...(c.mergedInto || []), target])];
       c.lastMergeTarget = target;
+      setImmediate(() => this.checkBaseSync().catch(() => {})); // ほかのレビュー待ちのタスクの「◯ コミット遅れ」を出し直す
       c.conflict = null;
       c.conflictResolved = null;
 
@@ -6292,6 +6294,149 @@ class AgentManager extends EventEmitter {
     return true;
   }
 
+  // ---------- ベースブランチへの追いつき ----------
+
+  // 一定の間隔で、レビュー待ちのタスクがベースブランチから何コミット遅れているか・取り込むとコンフリクトしそうかを確かめる
+  watchBaseSync(intervalMs = 60000) {
+    this.unwatchBaseSync();
+    this.checkBaseSync().catch(() => {});
+    this.baseSyncTimer = setInterval(() => this.checkBaseSync().catch(() => {}), intervalMs);
+    this.baseSyncTimer.unref?.();
+  }
+
+  unwatchBaseSync() {
+    if (this.baseSyncTimer) clearInterval(this.baseSyncTimer);
+    this.baseSyncTimer = null;
+  }
+
+  // 追いつきの見込みを出すタスク（レビュー待ちで worktree があるもの。サブタスク・合流待ちは親が取り込むので除く）
+  baseSyncTarget(c) {
+    return !!c && !isChat(c) && !isNoGit(c) && !c.readOnly && ['review', 'failed'].includes(c.status) && !!c.worktreePath && !!c.branch && !!c.baseBranch && !this.subtaskParentOf(c) && !(c.relay && c.relay.waiting);
+  }
+
+  /**
+   * レビュー待ちのタスクごとに、ベースブランチから何コミット遅れているかと、取り込むとコンフリクトしそうかを c.baseSync に入れる
+   * （ベースブランチとタスクのブランチの先頭が変わっていなければ、git merge-tree の見込みは前のものを使う）
+   */
+  async checkBaseSync() {
+    if (this.checkingBaseSync) return this.checkingBaseSync;
+    const run = (async () => {
+      for (const c of [...this.store.cards]) {
+        if (this.shuttingDown) break;
+        try {
+          await this.refreshBaseSync(c);
+        } catch {
+          /* git が動かないなど。次の回にまた確かめる */
+        }
+      }
+    })();
+    this.checkingBaseSync = run;
+    try {
+      await run;
+    } finally {
+      this.checkingBaseSync = null;
+    }
+  }
+
+  async refreshBaseSync(c) {
+    if (!this.store.card(c.id)) return;
+    if (!this.baseSyncTarget(c) || !fs.existsSync(c.worktreePath)) {
+      if (c.baseSync && c.status !== 'running' && c.status !== 'queued') {
+        c.baseSync = null;
+        this.changed(c);
+      }
+      return;
+    }
+    const base = c.baseBranch;
+    const repo = c.repoPath;
+    const [baseSha, headSha] = await Promise.all([git.revParse(repo, base).catch(() => null), git.revParse(repo, c.branch).catch(() => null)]);
+    if (!baseSha || !headSha) return;
+    const prev = c.baseSync;
+    const key = `${headSha}:${baseSha}`;
+    if (prev && prev.key === key && prev.base === base) return;
+    const behind = await git.countCommits(repo, `${headSha}..${baseSha}`);
+    let next;
+    if (!behind) next = null;
+    else {
+      const p = await git.predictMerge(repo, headSha, baseSha);
+      next = { base, behind, conflict: p ? p.conflict : null, files: p ? p.files.slice(0, 20) : [], key, at: Date.now() };
+    }
+    if (!this.store.card(c.id)) return;
+    if (JSON.stringify(prev ? { ...prev, at: 0 } : null) === JSON.stringify(next ? { ...next, at: 0 } : null)) return;
+    c.baseSync = next;
+    this.changed(c);
+  }
+
+  /**
+   * ベースブランチの新しいコミットを、タスクのブランチに取り込む（ボタン1つで）。
+   * merge: ベースブランチをマージする。コンフリクトしたら、今のコンフリクトの解消の仕組みでエージェントに直してもらう
+   * rebase: ベースブランチの上に積み直す。コンフリクトで止まったら、エージェントに解消して rebase を最後まで進めてもらう
+   * @param {'merge'|'rebase'} mode
+   */
+  async catchUpBase(id, mode = 'merge') {
+    const c = this.must(id);
+    this.assertNotRewinding(c);
+    if (isChat(c) || isNoGit(c)) throw new Error(tr('このタスクにはベースブランチがありません'));
+    if (!['review', 'failed'].includes(c.status)) throw new Error(tr('レビュー中のタスクだけ追いつけます'));
+    if (!c.worktreePath || !fs.existsSync(c.worktreePath)) throw new Error(tr('worktree がありません'));
+    if (c.conflict) throw new Error(tr('コンフリクトを解消してから追いついてください'));
+    if (c.mergeQueue && c.mergeQueue.state === 'running') throw new Error(tr('マージキューで処理しているところです。終わるのを待つか、キューから外してください'));
+    if (this.merging?.has(id)) throw new Error(tr('マージ中です'));
+    if (mode !== 'merge' && mode !== 'rebase') throw new Error(tr('追いつき方は merge か rebase を選んでください'));
+    const wt = c.worktreePath;
+    const base = c.baseBranch;
+    if (!base) throw new Error(tr('このタスクにはベースブランチがありません'));
+    git.assertSafeRef(base, tr('ベースブランチ名'));
+    const op = await git.operationInProgress(wt);
+    if (op) throw new Error(tr('worktree で {op} が途中です。終わらせるか中止してから、もう一度試してください', { op }));
+    if (mode === 'rebase' && c.prUrl && c.prState === 'OPEN') throw new Error(this.prText(c, tr('PR を出したブランチは rebase すると強制 push が必要になるので、merge で追いついてください')));
+    const behind = await git.countCommits(c.repoPath, `${c.branch}..${base}`);
+    if (!behind) {
+      await this.refreshBaseSync(c);
+      return { upToDate: true };
+    }
+    await git.commitAll(wt, this.commitMessageFor(c));
+    if (mode === 'merge') {
+      c.conflict = { target: base, files: [], catchUp: true, at: Date.now() };
+      c.conflictResolved = null;
+      this.log(c, 'system', tr('{base} の新しいコミット {n} 件を merge で取り込みます', { base, n: behind }));
+      return this.resolveConflict(id, 'agent');
+    }
+    this.log(c, 'system', tr('{base} の新しいコミット {n} 件の上に rebase します', { base, n: behind }));
+    const files = await git.startRebase(wt, base);
+    if (!files.length) {
+      this.log(c, 'system', tr('{base} の上に rebase しました', { base }));
+      await this.afterCatchUp(c);
+      return { resolved: true };
+    }
+    c.conflict = { target: base, files, catchUp: true, rebase: true, at: Date.now() };
+    c.conflictResolved = null;
+    this.log(c, 'error', tr('rebase の途中で {base} とコンフリクトしました: {v}', { base, v: files.join(', ') }));
+    return this.resolveConflict(id, 'agent');
+  }
+
+  // 追いつけたあと: 見込みを確かめ直す
+  async afterCatchUp(c) {
+    c.baseSync = null;
+    this.changed(c);
+    await this.refreshBaseSync(c).catch(() => {});
+    if (c.prUrl && c.prState === 'OPEN') this.log(c, 'system', this.prText(c, tr('PR を更新（push）すると、GitHub にも反映されます')));
+  }
+
+  rebasePrompt(c, files) {
+    const target = c.conflict.target;
+    return [
+      `このブランチを \`${target}\` の上に rebase しようとしたところ、コンフリクトで止まりました（git rebase は途中の状態です）。`,
+      '',
+      'いまコンフリクトしているファイル:',
+      ...files.map((f) => `- ${f}`),
+      '',
+      'それぞれのファイルの <<<<<<< / ======= / >>>>>>> を、両方の変更の意図を保つように解消し、`git add` してから `GIT_EDITOR=true git rebase --continue` で進めてください。',
+      '次のコミットでもコンフリクトしたら、同じように解消して、rebase が最後まで終わるまで続けてください（`git rebase --abort` はしないでください）。テストがあれば実行して確かめてください。',
+      '最後に、どう解消したかを短くまとめてください。',
+    ].join('\n');
+  }
+
   // ---------- コンフリクトの解消 ----------
 
   /**
@@ -6305,6 +6450,7 @@ class AgentManager extends EventEmitter {
     if (!['review', 'failed'].includes(c.status)) throw new Error(tr('実行中は解消を始められません'));
     const wt = c.worktreePath;
     const target = c.conflict.target;
+    if (c.conflict.rebase) return this.resolveRebaseConflict(c, mode);
     const files = await this.beginConflictMerge(c);
     if (!files) return { resolved: true };
     c.conflict = { ...c.conflict, files, manual: mode === 'manual', resolving: mode === 'agent', inChild: undefined, unresolved: undefined };
@@ -6323,6 +6469,33 @@ class AgentManager extends EventEmitter {
       `解消したら \`git add\` してから \`git commit --no-edit\` でマージを完了してください。テストがあれば実行して確かめてください。`,
       '最後に、どう解消したかを短くまとめてください。',
     ].join('\n');
+    this.log(c, 'user', prompt);
+    this.enqueue(c, prompt);
+    return { agent: true };
+  }
+
+  // rebase で追いつく途中のコンフリクト: rebase が止まっていなければ、もう一度始める
+  async resolveRebaseConflict(c, mode) {
+    const wt = c.worktreePath;
+    let files;
+    if (await git.rebaseInProgress(wt)) {
+      files = await git.conflictFiles(wt);
+      if (!files.length) files = c.conflict.files || [];
+    } else {
+      await git.commitAll(wt, this.commitMessageFor(c));
+      files = await git.startRebase(wt, c.conflict.target);
+      if (!files.length) {
+        this.markResolved(c, tr('コンフリクトなしで rebase できました'));
+        return { resolved: true };
+      }
+    }
+    c.conflict = { ...c.conflict, files, manual: mode === 'manual', resolving: mode === 'agent', inChild: undefined, unresolved: undefined };
+    if (mode === 'manual') {
+      this.log(c, 'system', tr('自分で解消するモード: {wt} で {v} を直して git rebase --continue で最後まで進めてから「解消した」を押してください', { wt, v: files.join(', ') }));
+      this.changed(c);
+      return { manual: true, path: wt };
+    }
+    const prompt = this.rebasePrompt(c, files);
     this.log(c, 'user', prompt);
     this.enqueue(c, prompt);
     return { agent: true };
@@ -6471,6 +6644,11 @@ class AgentManager extends EventEmitter {
     const c = this.must(id);
     if (!c.conflict) throw new Error(tr('コンフリクトはありません'));
     const wt = c.worktreePath;
+    if (c.conflict.rebase) {
+      if (await git.rebaseInProgress(wt)) throw new Error(tr('rebase がまだ途中です。コンフリクトを直して git add し、git rebase --continue で最後まで進めてから押してください'));
+      this.markResolved(c, tr('rebase のコンフリクトを解消しました'));
+      return;
+    }
     if (!(await git.mergeInProgress(wt))) {
       const marked = await git.filesWithMarkers(wt, c.conflict.files);
       if (marked.length) throw new Error(tr('まだコンフリクトの印（<<<<<<< など）が残っています: {v}', { v: marked.join(', ') }));
@@ -6487,6 +6665,7 @@ class AgentManager extends EventEmitter {
   async abortConflict(id) {
     const c = this.must(id);
     if (c.worktreePath && (await git.mergeInProgress(c.worktreePath))) await git.abortMerge(c.worktreePath);
+    if (c.worktreePath && (await git.rebaseInProgress(c.worktreePath))) await git.abortRebase(c.worktreePath);
     if (c.conflict) c.conflict = { ...c.conflict, manual: false, resolving: false, unresolved: undefined };
     this.log(c, 'system',tr('取り込みを中止しました'));
     this.changed(c);
@@ -6525,6 +6704,17 @@ class AgentManager extends EventEmitter {
       setImmediate(() => this.tryJoin(c.id)); // エージェントが解消したときは、動き終わってから（tryJoin は動いている間は何もしない）
       return;
     }
+    // ベースブランチへの追いつき: 取り込めたら、それで終わり（マージやり直しの案内は出さない）
+    if (c.conflict.catchUp) {
+      const target = c.conflict.target;
+      c.conflict = null;
+      c.conflictResolved = null;
+      c.error = null;
+      this.log(c, 'system', tr('{msg}。{target} に追いつきました', { msg, target }));
+      setImmediate(() => this.afterCatchUp(c).catch(() => {}));
+      this.changed(c);
+      return;
+    }
     const pr = !!c.conflict.pr;
     c.conflictResolved = { target: c.conflict.target, push: c.conflict.push, keep: c.conflict.keep, ...(pr ? { pr: true } : {}) };
     c.conflict = null;
@@ -6537,7 +6727,18 @@ class AgentManager extends EventEmitter {
     const wt = c.worktreePath;
     if (!c.conflict || !c.conflict.resolving) {
       // 取り込みの途中（自分で解消中）なら、印の残ったファイルをコミットしない
-      return !(await git.mergeInProgress(wt));
+      return !(await git.mergeInProgress(wt)) && !(await git.rebaseInProgress(wt));
+    }
+    if (c.conflict.rebase) {
+      if (await git.rebaseInProgress(wt)) {
+        const left = await git.conflictFiles(wt);
+        const files = left.length ? left : c.conflict.files || [];
+        c.conflict = { ...c.conflict, resolving: false, manual: true, files, unresolved: files };
+        this.log(c, 'error', tr('rebase がまだ終わっていません: {v}。もう一度 {agentShort} に頼むか、自分で直してください', { v: files.join(', '), agentShort: agentShort(agentOf(c)) }));
+        return false;
+      }
+      this.markResolved(c, tr('{who} が rebase のコンフリクトを解消しました', { who: agentShort(agentOf(c)) }));
+      return true;
     }
     const inProgress = await git.mergeInProgress(wt);
     const marked = await git.filesWithMarkers(wt, c.conflict.files);

@@ -473,8 +473,12 @@ function conflictBoxHtml(c) {
       actions = prTr(c, tr('<div class="cf-actions"><button class="btn primary" data-cact="agent">{who} に解消してもらう</button><button class="btn" data-cact="manual">自分で解消する</button>{v}<button class="btn ghost" data-cact="dismiss">閉じる</button></div>\n        <p class="muted small">どちらも、origin/{target} をこのタスクのブランチに取り込んで解消します。解消できたら「PR を更新」で push すると、PR のコンフリクトがなくなります。</p>'), { who, v: (c.prUrl ? prTr(c, tr('<button class="btn ghost" data-cact="openPr">GitHub で見る</button>')) : ''), target: (esc(k.target)) });
     else
       actions = tr('<div class="cf-actions"><button class="btn primary" data-cact="agent">{who} に解消してもらう</button><button class="btn" data-cact="manual">自分で解消する</button><button class="btn ghost" data-cact="dismiss">閉じる</button></div>\n        <p class="muted small">どちらも、{target} をこのタスクのブランチに取り込んで解消します。{target} 自体は解消が終わってマージするまで変わりません。</p>', { who, target: (esc(k.target)) });
+    if (k.catchUp && !k.manual && !(k.resolving && busy))
+      actions = tr('<div class="cf-actions"><button class="btn primary" data-cact="agent">{who} に解消してもらう</button><button class="btn" data-cact="manual">自分で解消する</button><button class="btn ghost" data-cact="abort">取り込みを中止</button><button class="btn ghost" data-cact="dismiss">閉じる</button></div>', { who });
+    if (k.catchUp && k.rebase && k.manual) actions = actions.replace(/<p class="small">[\s\S]*?<\/p>/, tr('<p class="small">タスクの worktree で、上のファイルのコンフリクトを直して <code>git add</code> し、<code>git rebase --continue</code> で rebase を最後まで進めてから「解消した」を押してください。</p>'));
+    const head = k.catchUp ? (k.rebase ? tr('{target} の上に rebase しているところで、コンフリクトしました', { target: esc(k.target) }) : tr('{target} に追いつこうとしたところ、コンフリクトしました', { target: esc(k.target) })) : null;
     return `<div class="cf-box">
-      <b>${icon('alert')}${k.pr ? prTr(c, tr('PR が {target} とコンフリクトしています'), { target: (esc(k.target)) }) : tr('{target} とコンフリクトしています', { target: (esc(k.target)) })}${k.unresolved && k.unresolved.length ? tr('（まだ残っています）') : ''}</b>
+      <b>${icon('alert')}${head ? head : k.pr ? prTr(c, tr('PR が {target} とコンフリクトしています'), { target: (esc(k.target)) }) : tr('{target} とコンフリクトしています', { target: (esc(k.target)) })}${k.unresolved && k.unresolved.length ? tr('（まだ残っています）') : ''}</b>
       ${files.length ? `<ul class="cf-files">${files.map((f) => `<li class="mono">${esc(f)}</li>`).join('')}</ul>` : tr('<p class="muted small">コンフリクトしているファイルは、解消を始めると表示されます。</p>')}
       ${actions}
     </div>`;
@@ -487,6 +491,39 @@ function conflictBoxHtml(c) {
     return tr('<div class="cf-box ok"><b>{v}{target} を取り込んで、コンフリクトを解消しました</b>\n      <p class="small">差分タブで解消の内容を確かめてから、マージしてください。</p>\n      <div class="cf-actions"><button class="btn primary" data-cact="remerge">{merge}</button><button class="btn ghost" data-cact="dismiss">閉じる</button></div></div>', { v: (icon('check')), target: (esc(r.target)), merge: mergeLabel });
   }
   return '';
+}
+
+// ベースブランチ（main など）が進んだとき: 「◯ コミット遅れ・コンフリクトの見込み」と、追いつくボタン
+function baseSyncShown(c) {
+  const b = c && c.baseSync;
+  return !!(b && b.behind > 0 && !c.conflict && !c.mergeQueue && c.worktreePath && (c.status === 'review' || c.status === 'failed'));
+}
+function baseSyncText(c) {
+  const b = c.baseSync;
+  const v = { base: b.base, n: b.behind };
+  if (b.conflict === true) return tr('{base} から {n} コミット遅れ・コンフリクトの見込みあり', v);
+  if (b.conflict === false) return tr('{base} から {n} コミット遅れ・コンフリクトなしで取り込めます', v);
+  return tr('{base} から {n} コミット遅れ', v);
+}
+function baseSyncCardHtml(c) {
+  if (!baseSyncShown(c)) return '';
+  const b = c.baseSync;
+  const tip = b.conflict && (b.files || []).length ? tr('ぶつかりそうなファイル: {v}', { v: b.files.join(', ') }) : tr('開いて「追いつく」を押すと、ベースブランチの新しいコミットを取り込みます');
+  return `<div class="card-sub card-behind${b.conflict ? ' card-act' : ''}" title="${esc(tip)}">${icon('branch')}<span>${esc(baseSyncText(c))}</span></div>`;
+}
+function catchUpBoxHtml(c) {
+  if (!baseSyncShown(c) || c.status === 'running' || c.status === 'queued' || isSubtaskChild(c)) return '';
+  const b = c.baseSync;
+  const who = esc(agentShort(agentOf(c)));
+  const prOpen = !!(c.prUrl && c.prState === 'OPEN');
+  const files = b.conflict && (b.files || []).length ? `<ul class="cf-files">${b.files.map((f) => `<li class="mono">${esc(f)}</li>`).join('')}</ul>` : '';
+  const rebaseTitle = prOpen ? prTr(c, tr('PR を出したブランチは、rebase すると強制 push が必要になるので merge で追いついてください')) : tr('{base} の上に、このブランチのコミットを積み直します', { base: b.base });
+  return `<div class="cf-box${b.conflict ? '' : ' ok'} catchup-box">
+      <b>${icon('branch')}${esc(baseSyncText(c))}</b>
+      ${files}
+      <div class="cf-actions"><button class="btn primary" data-cact="catchMerge" title="${esc(tr('{base} をこのブランチにマージします', { base: b.base }))}">${tr('merge で追いつく')}</button><button class="btn" data-cact="catchRebase" title="${esc(rebaseTitle)}"${prOpen ? ' disabled' : ''}>${tr('rebase で追いつく')}</button></div>
+      <p class="muted small">${tr('ほかのタスクが {base} にマージされました。コンフリクトしたときは {who} に直してもらいます。', { base: esc(b.base), who })}</p>
+    </div>`;
 }
 
 // サブタスクを親のブランチにマージしたときのコンフリクト（親のカードに出す。サブタスクのカードにも、親を操作するボタンとして出す）
@@ -523,6 +560,15 @@ function subtaskConflictHtml(k) {
 }
 
 async function conflictAction(c, act) {
+  if (act === 'catchMerge' || act === 'catchRebase') {
+    const mode = act === 'catchRebase' ? 'rebase' : 'merge';
+    const base = (c.baseSync && c.baseSync.base) || c.baseBranch;
+    const r = await runBusy(tr('{base} に追いついています…', { base }), () => api.catchUpBase(c.id, mode));
+    if (!r) return;
+    if (r.agent) toast(tr('コンフリクトしたので、{who} に解消を頼みました', { who: agentShort(agentOf(c)) }), 'ok');
+    else if (r.resolved || r.upToDate) toast(tr('{base} に追いつきました', { base }), 'ok');
+    return;
+  }
   if (act === 'openSub') return c.conflict && card(c.conflict.subtask) ? select(c.conflict.subtask, { subFrom: c.id }) : undefined;
   if (act === 'openParent') return select(c.id);
   if (act === 'retry') return runBusy(tr('マージをやり直しています…'), () => api.retrySubtaskMerge(c.id), tr('マージをやり直しました'));
@@ -604,6 +650,7 @@ function cardHtml(c) {
       ${isChat(c) && c.lastMessage && !waiting ? `<div class="card-msg">${esc(plainText(c.lastMessage))}</div>` : ''}
       ${isSpecPending(c) ? tr('<div class="card-msg card-spec">{v}内容が詰まっていないので、開発を開始できません。開いて質問に答えてください</div>', { v: (icon('note')) }) : ''}
       ${hasSubtaskProposal(c) ? tr('<div class="card-msg card-spec">{v}サブタスクに分けて進めることを提案しています。開いて、サブタスクでやるかを選んでください</div>', { v: (icon('branch')) }) : ''}
+      ${baseSyncCardHtml(c)}
       ${subtasksRunning(c) ? `<div class="card-msg card-sub${subNeedsYou(c) ? ' card-act' : ''}">${icon('branch')}<span>${esc(subPhaseText(c))}</span></div>` : ''}
       ${c.budgetHold ? `<div class="card-msg card-act">${icon('pause')}<span>${esc(tr('予算の上限で止めました。開いて、続けるかを選んでください'))}</span></div>` : ''}
       ${isInterrupted(c) ? tr('<div class="int-quick"><button class="btn small primary" data-resume="{id}" title="中断したところから続けます">{v}再開</button></div>', { id: (c.id), v: (icon('play')) }) : ''}
@@ -2599,7 +2646,7 @@ function startTitleEdit(id) {
 function renderDetailHead() {
   const c = card(state.selected);
   if (!c) return closeDetailOrBack();
-  const sig = JSON.stringify([c.conflict, c.conflictResolved, c.status, c.title, c.error, c.branch, c.worktreePath, c.costUsd, c.permissions, c.alwaysAllow, c.mergedInto, c.pushedTo, c.prUrl, c.prBase, c.prState, c.prMergeable, c.prChecks, c.ciFix, c.prReview, c.reviewFix, state.board.settings.integration, c.sessionId, c.forkNext, c.sessions, c.questions, c.awaitingReply, c.specState, c.specQuestions, c.interrupted, c.agent, c.relay, c.compete, competitors(c).map((x) => [x.id, x.status, x.branch]), relayKidsSig(c), c.subtasks, c.subtaskProposal, c.subtaskOf, subKidsSig(c), c.cycleIds, state.board.cycles, c.mergeQueue, c.mergeQueueError, mergeQueuePos(c)]);
+  const sig = JSON.stringify([c.conflict, c.conflictResolved, c.baseSync, c.status, c.title, c.error, c.branch, c.worktreePath, c.costUsd, c.permissions, c.alwaysAllow, c.mergedInto, c.pushedTo, c.prUrl, c.prBase, c.prState, c.prMergeable, c.prChecks, c.ciFix, c.prReview, c.reviewFix, state.board.settings.integration, c.sessionId, c.forkNext, c.sessions, c.questions, c.awaitingReply, c.specState, c.specQuestions, c.interrupted, c.agent, c.relay, c.compete, competitors(c).map((x) => [x.id, x.status, x.branch]), relayKidsSig(c), c.subtasks, c.subtaskProposal, c.subtaskOf, subKidsSig(c), c.cycleIds, state.board.cycles, c.mergeQueue, c.mergeQueueError, mergeQueuePos(c)]);
   if (sig === state.headSig) return;
   state.headSig = sig;
   const s = c.status;
@@ -2990,6 +3037,7 @@ function chatActionsHtml(c) {
     budgetBoxHtml(c),
     conflictBoxHtml(c),
     subtaskConflictHtml(c),
+    catchUpBoxHtml(c),
     subtaskApproveHtml(c),
     subtaskChatBoxHtml(c),
     questionFormHtml(c),

@@ -1861,3 +1861,82 @@ test('PR テンプレートもルールもなければ、エージェントに�
   assert.deepStrictEqual(d.docs, []);
   assert.strictEqual(d.title, 'plain');
 });
+
+test('ベースブランチが進んだら「◯ コミット遅れ・コンフリクトの見込み」を出し、merge / rebase で追いつける', async () => {
+  const { repo, store, agents } = setup();
+  store.settings.permissionMode = 'bypassPermissions';
+  const git = require('../src/git');
+  const commitIn = (dir, file, text, msg) => {
+    fs.writeFileSync(path.join(dir, file), text);
+    execFileSync('git', ['add', file], { cwd: dir });
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', msg], { cwd: dir });
+  };
+  const make = async (title) => {
+    const c = agents.createCard({ title, prompt: title });
+    agents.start(c.id);
+    await waitFor(() => c.status === 'review');
+    commitIn(c.worktreePath, 'README.md', `hello from ${title}\n`, `task ${title}`);
+    return c;
+  };
+
+  // 1) コンフリクトなしで取り込めるとき: 遅れを出し、merge で追いつくと消える
+  const a = await make('a');
+  await agents.checkBaseSync();
+  assert.strictEqual(a.baseSync || null, null, '遅れていなければ出さない');
+  commitIn(repo, 'other.txt', 'x\n', 'main other');
+  commitIn(repo, 'other2.txt', 'y\n', 'main other2');
+  await agents.checkBaseSync();
+  assert.strictEqual(a.baseSync.behind, 2);
+  assert.strictEqual(a.baseSync.base, 'main');
+  assert.strictEqual(a.baseSync.conflict, false);
+  const r = await agents.catchUpBase(a.id, 'merge');
+  assert.ok(r.resolved);
+  await waitFor(() => a.baseSync === null && !a.conflict);
+  assert.ok(fs.existsSync(path.join(a.worktreePath, 'other2.txt')));
+  assert.strictEqual(fs.readFileSync(path.join(a.worktreePath, 'README.md'), 'utf8'), 'hello from a\n');
+
+  // 2) コンフリクトの見込みあり → merge で追いつく → エージェントが解消する
+  commitIn(repo, 'README.md', 'hello from main 1\n', 'main 1');
+  await agents.checkBaseSync();
+  assert.strictEqual(a.baseSync.behind, 1);
+  assert.strictEqual(a.baseSync.conflict, true);
+  assert.deepStrictEqual(a.baseSync.files, ['README.md']);
+  const r2 = await agents.catchUpBase(a.id, 'merge');
+  assert.ok(r2.agent);
+  assert.ok(a.conflict.catchUp);
+  await waitFor(() => a.status === 'review' && !a.conflict);
+  await waitFor(() => a.baseSync === null);
+  assert.strictEqual(a.conflictResolved, null, '追いつきでは「もう一度マージ」の案内を出さない');
+  const merged = fs.readFileSync(path.join(a.worktreePath, 'README.md'), 'utf8');
+  assert.match(merged, /hello from a/);
+  assert.match(merged, /hello from main 1/);
+  assert.ok(!(await git.mergeInProgress(a.worktreePath)));
+
+  // 3) rebase で追いつく（コンフリクトあり → エージェントが rebase を最後まで進める）
+  const b = await make('b');
+  commitIn(repo, 'README.md', 'hello from main 2\n', 'main 2');
+  await agents.checkBaseSync();
+  assert.strictEqual(b.baseSync.conflict, true);
+  const r3 = await agents.catchUpBase(b.id, 'rebase');
+  assert.ok(r3.agent);
+  assert.ok(b.conflict.rebase);
+  await waitFor(() => b.status === 'review' && !b.conflict);
+  assert.ok(!(await git.rebaseInProgress(b.worktreePath)));
+  assert.strictEqual(execFileSync('git', ['rev-list', '--count', `${b.branch}..main`], { cwd: repo }).toString().trim(), '0', 'main の上に積み直した');
+  assert.strictEqual(execFileSync('git', ['rev-list', '--merges', '--count', `main..${b.branch}`], { cwd: repo }).toString().trim(), '0', 'マージコミットは作らない');
+
+  // 4) コンフリクトなしの rebase
+  const c = await make('c');
+  commitIn(repo, 'other3.txt', 'z\n', 'main other3');
+  const r4 = await agents.catchUpBase(c.id, 'rebase');
+  assert.ok(r4.resolved);
+  assert.ok(fs.existsSync(path.join(c.worktreePath, 'other3.txt')));
+  assert.strictEqual(execFileSync('git', ['rev-list', '--count', `${c.branch}..main`], { cwd: repo }).toString().trim(), '0');
+
+  // 5) 遅れていなければ何もしない。PR を出したブランチは rebase できない
+  assert.ok((await agents.catchUpBase(c.id, 'merge')).upToDate);
+  commitIn(repo, 'other4.txt', 'w\n', 'main other4');
+  c.prUrl = 'https://github.com/o/r/pull/1';
+  c.prState = 'OPEN';
+  await assert.rejects(agents.catchUpBase(c.id, 'rebase'), /強制 push/);
+});
