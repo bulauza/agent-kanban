@@ -31,6 +31,7 @@ const CommitMessage = require('./commit-message');
 const Checkpoints = require('./checkpoints');
 const { SCRIPT_KINDS, SCRIPT_SETTINGS, PORT_START, PORT_END, PORT_COUNT, portsFree, cleanScript, appendOutput, startScript } = require('./worktree-scripts');
 const { SHARED_REL } = require('./shared-settings');
+const MergeQueue = require('./merge-queue');
 const I18n = require('../renderer/i18n');
 const BoardColumns = require('../renderer/board-columns');
 const AgentSprite = require('../renderer/agent-sprite');
@@ -948,6 +949,8 @@ class AgentManager extends EventEmitter {
     // 前回の終了で止まっていたサブタスクの続き（終わっていたサブタスクのマージなど）
     setImmediate(() => {
       for (const c of this.store.cards) if (c.subtasks && c.subtasks.phase === 'run') this.advanceSubtasks(c.id);
+      // 前回の終了で止まっていたマージキューの続き
+      if (!(opts && opts.noMergeQueueResume)) this.resumeMergeQueues().catch(() => {});
     });
   }
 
@@ -1001,6 +1004,7 @@ class AgentManager extends EventEmitter {
     const c = this.must(id);
     const it = c.interrupted;
     if (!it) throw new Error(tr('このタスクは中断されていません'));
+    this.assertNotMergeQueueBusy(c);
     if (c.status === 'running' || c.status === 'queued') throw new Error(tr('このタスクはもう動いています'));
     if (it.kind === 'running') this.log(c, 'user', [RESUME_PROMPT, CHAT_RESUME_PROMPT, FOLDER_RESUME_PROMPT].includes(it.prompt) ? tr('（中断したところから再開）') : it.prompt);
     else this.log(c, 'system',tr('中断されていた指示で再開します'));
@@ -2469,6 +2473,7 @@ class AgentManager extends EventEmitter {
   async placeCard(id, col, lane) {
     const c = this.must(id);
     this.assertNotRewinding(c);
+    this.assertNotMergeQueueBusy(c);
     if (isChat(c)) throw new Error(tr('会話は列を動かせません'));
     if (this.subtaskParentOf(c)) throw new Error(tr('サブタスクの状態は、親のタスクの「サブタスク」タブで変えてください'));
     const cfg = this.boardColumnsOf(c.repoPath);
@@ -2889,10 +2894,17 @@ class AgentManager extends EventEmitter {
   send(id, message, skill, files, { noPropose = false, agent: nextAgent, model: nextModel } = {}) {
     const c = this.must(id);
     this.assertNotRewinding(c);
+    this.assertNotMergeQueueBusy(c);
     if (!message || !message.trim()) throw new Error(tr('追加指示を入力してください'));
     // 「! コマンド」は、エージェントには送らずにその場で動かす（エージェントの実行中でも動かせる）
     const command = shellCommandOf(message);
     if (command !== null) return this.runShell(c, command);
+    // 追加の作業をするので、マージキューで待っていたら外す（終わったら、もう一度入れてもらう）
+    if (c.mergeQueue) {
+      c.mergeQueue = null;
+      this.log(c, 'system', tr('追加指示を送ったので、マージキューから外しました'));
+    }
+    c.mergeQueueError = null;
     if (this.shellRuns.has(c.id)) throw new Error(tr('「!」で動かしたコマンドがまだ動いています。終わるのを待つか、止めてから送ってください'));
     // 質問の返事を待って止まっているときは、追加指示を質問への返事として渡す（実行中でも送れる）
     if (this.waitingAnswer(c)) {
@@ -3617,6 +3629,7 @@ class AgentManager extends EventEmitter {
     if (!(await this.allowScript(c, kind, script))) throw new Error(tr('リポジトリで共有しているスクリプト（{file}）を動かすのを許可しませんでした', { file: SHARED_REL }));
     await this.ensureDevPort(c); // この機能より前に作った worktree には、まだ割り当てがない
     if (this.merging?.has(id)) throw new Error(tr('処理中です'));
+    this.assertNotMergeQueueBusy(c);
     if (this.scriptRuns.get(id)?.running) throw new Error(tr('ほかのスクリプトが動いています'));
     this.execScript(c, kind, script).then((run) => {
       if (kind !== 'setup' || !scriptPassed(run) || !this.store.card(id)) return;
@@ -5021,6 +5034,7 @@ class AgentManager extends EventEmitter {
   async merge(id, opts = {}) {
     const c = this.must(id);
     this.assertNotRewinding(c);
+    if (!opts.fromQueue) this.assertNotMergeQueueBusy(c);
     if (isChat(c)) throw new Error(tr('会話はマージできません（タスクにすると、worktree で作業してマージできます）'));
     if (isNoGit(c)) throw new Error(tr('git で管理していないフォルダのタスクはマージできません。「完了にする」で完了にしてください'));
     this.assertNotInRelayJoin(c);
@@ -5205,6 +5219,7 @@ class AgentManager extends EventEmitter {
   async createPullRequest(id, opts = {}) {
     const c = this.must(id);
     this.assertNotRewinding(c);
+    this.assertNotMergeQueueBusy(c);
     if (isChat(c)) throw new Error(this.prText(c, tr('会話からは PR を作れません（タスクにすると、worktree で作業して PR を作れます）')));
     if (isNoGit(c)) throw new Error(this.prText(c, tr('git で管理していないフォルダのタスクからは PR を作れません。「完了にする」で完了にしてください')));
     this.assertNotInRelayJoin(c);
@@ -6128,6 +6143,7 @@ class AgentManager extends EventEmitter {
   async discard(id) {
     const c = this.must(id);
     this.assertNotRewinding(c);
+    this.assertNotMergeQueueBusy(c);
     if (this.isUndeletable(c)) throw new Error(tr('完了したタスクは削除できません'));
     // 並列の枝を待っているカードを消すときは、枝のタスクも消す。枝のタスクを消したら、親は合流できなくなる
     const kids = c.relay && c.relay.waiting ? [...c.relay.waiting.children] : [];
@@ -6163,5 +6179,7 @@ class AgentManager extends EventEmitter {
     }
   }
 }
+
+MergeQueue.install(AgentManager, { scriptPassed, scriptFailReason, isChat, isNoGit, SHARED_REL });
 
 module.exports = { READ_ONLY_DISALLOWED_TOOLS, withReadOnlyNote, withProgressNote, PROGRESS_NOTE, withProgressFollowNote, PROGRESS_FOLLOW_NOTE, PROGRESS_TODO_NOTE, PROGRESS_TODO_FOLLOW_NOTE, relayStepsOf, whoLabel, AgentManager, isNoGit, toolResultText, toolResultImages, agentOf, promptWithSkill, buildRelayStepPrompt, buildComparePrompt, PERMISSION_TOOL, endsWithQuestion, SPEC_MARKER, withSpecCheck, stripSpecMarker, extractSpecQuestions, parseMarkdownQuestions, isOtherOption, withReplyLanguage, takeChromeCommand, isQuitInterrupt, SKILL_SUGGEST_PROMPT, SKILL_SUGGEST_REPEAT_NOTE, buildSkillSuggestPrompt, buildAfterDonePrompt, isChat, isSessionId, quoteForCmd, cleanBranchName, buildBranchNamePrompt, cleanModel, modelOf };
