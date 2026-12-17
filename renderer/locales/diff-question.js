@@ -1,0 +1,23 @@
+// 差分の行への「質問」（コードを変えずに、なぜこうしたのかを聞く）の文言。原文（日本語）がキー
+(typeof module === 'object' && module.exports ? require('../i18n.js') : I18n).add({
+  "この行にコメント・質問": { en: "Comment on or ask about this line", es: "Comentar o preguntar sobre esta línea", fr: "Commenter cette ligne ou poser une question", zh: "评论或提问此行" },
+  "コメントの種類": { en: "Comment type", es: "Tipo de comentario", fr: "Type de commentaire", zh: "评论类型" },
+  "直してほしいことを書きます。貯めておいて、まとめてエージェントに送ります": { en: "Write what should be fixed. Comments are collected and sent to the agent together", es: "Escribe qué hay que corregir. Los comentarios se acumulan y se envían juntos al agente", fr: "Écrivez ce qu’il faut corriger. Les commentaires sont regroupés et envoyés ensemble à l’agent", zh: "写下需要修改的地方。评论会先积攒，再一起发送给代理" },
+  "コードは変えずに、なぜこうしたのかを聞きます。答えはこの行の下に出ます": { en: "Ask why it was written this way without changing any code. The answer appears under this line", es: "Pregunta por qué se hizo así sin cambiar el código. La respuesta aparece debajo de esta línea", fr: "Demandez pourquoi c’est écrit ainsi, sans modifier le code. La réponse s’affiche sous cette ligne", zh: "不修改代码，询问为什么这样写。回答会显示在这一行下方" },
+  "質問する": { en: "Ask", es: "Preguntar", fr: "Demander", zh: "提问" },
+  "前の質問と答えも一緒に送ります": { en: "The earlier question and answer are sent along with it", es: "La pregunta y la respuesta anteriores se envían junto con él", fr: "La question et la réponse précédentes sont envoyées avec", zh: "之前的提问和回答也会一起发送" },
+  "なぜこうしたのかを聞く（コードは変えません。Ctrl/⌘ + Enter で質問）": { en: "Ask why it was done this way (no code is changed; Ctrl/⌘ + Enter to ask)", es: "Pregunta por qué se hizo así (no se cambia el código; Ctrl/⌘ + Enter para preguntar)", fr: "Demandez pourquoi c’est fait ainsi (le code n’est pas modifié ; Ctrl/⌘ + Entrée pour demander)", zh: "询问为什么这样做（不会修改代码；Ctrl/⌘ + Enter 提问）" },
+  "質問から切り替えたコメント（前の質問と答えも一緒に送ります）": { en: "Turned from a question (the earlier question and answer are sent along with it)", es: "Convertido desde una pregunta (la pregunta y la respuesta anteriores se envían junto con él)", fr: "Issu d’une question (la question et la réponse précédentes sont envoyées avec)", zh: "由提问转来的评论（之前的提问和回答也会一起发送）" },
+  "答えを考えています…（コードは変えません）": { en: "Working on an answer… (no code is changed)", es: "Preparando la respuesta… (no se cambia el código)", fr: "Réponse en préparation… (le code n’est pas modifié)", zh: "正在思考回答…（不会修改代码）" },
+  "答えを出せませんでした: {error}": { en: "Could not answer: {error}", es: "No se pudo responder: {error}", fr: "Impossible de répondre : {error}", zh: "无法回答：{error}" },
+  "もう一度聞く": { en: "Ask again", es: "Volver a preguntar", fr: "Redemander", zh: "再问一次" },
+  "この質問を「直させる」コメントにします（前の質問と答えも一緒に送ります）": { en: "Turn this question into a fix comment (the question and answer are sent along with it)", es: "Convierte esta pregunta en un comentario para corregir (la pregunta y la respuesta se envían junto con él)", fr: "Transformer cette question en commentaire de correction (la question et la réponse sont envoyées avec)", zh: "把这个提问改为「让它修复」的评论（提问和回答也会一起发送）" },
+  "差分から消えた行への質問": { en: "Questions about lines no longer in the diff", es: "Preguntas sobre líneas que ya no están en el diff", fr: "Questions sur des lignes qui ne sont plus dans le diff", zh: "关于已不在差异中的行的提问" },
+  "（この行について前に質問したときのやりとり）": { en: "(Earlier question and answer about this line)", es: "(Pregunta y respuesta anteriores sobre esta línea)", fr: "(Question et réponse précédentes sur cette ligne)", zh: "（之前关于这一行的提问和回答）" },
+  "質問:": { en: "Question:", es: "Pregunta:", fr: "Question :", zh: "提问：" },
+  "答え:": { en: "Answer:", es: "Respuesta:", fr: "Réponse :", zh: "回答：" },
+  "このタスクには差分がありません": { en: "This task has no diff", es: "Esta tarea no tiene diff", fr: "Cette tâche n’a pas de diff", zh: "此任务没有差异" },
+  "質問を入力してください": { en: "Enter a question", es: "Escribe una pregunta", fr: "Saisissez une question", zh: "请输入提问" },
+  "質問する行が分かりません": { en: "Could not tell which line the question is about", es: "No se sabe a qué línea se refiere la pregunta", fr: "Impossible de savoir sur quelle ligne porte la question", zh: "无法确定提问针对哪一行" },
+  "{agentShort} から答えが返ってきませんでした": { en: "{agentShort} did not return an answer", es: "{agentShort} no devolvió ninguna respuesta", fr: "{agentShort} n’a renvoyé aucune réponse", zh: "{agentShort} 没有返回回答" },
+});

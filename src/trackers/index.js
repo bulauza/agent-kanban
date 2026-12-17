@@ -328,5 +328,6 @@ class Trackers extends EventEmitter {
 const BUILTIN = ['./github', './gitlab', './linear', './jira'];
 for (const file of BUILTIN) register(require(file));
 register(require('../slack').provider); // 課題管理ではないので、本体は src/slack.js にある
+register(require('../notion').provider); // 日・週のまとめの書き込み先。本体は src/notion.js にある
 
 module.exports = { Trackers, register, unregister, get, list, issueProviders, isIssueProvider, issueProviderMeta, cleanConfig, secretName };

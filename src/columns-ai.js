@@ -36,6 +36,7 @@ ${JSON.stringify(columnsForPrompt(cfg), null, 2)}
 - manualDone: true/false（マージせずに完了にした）
 - hasSubtasks: true/false（サブタスクに分けている）
 - reviewComments: true/false（PR にレビューコメントが付いている）
+- proposal: true/false（AI が出した改善の提案で、まだタスクにするか人が選んでいない。todo の段階だけにある）
 - pr: ["none" | "open" | "merged" | "closed"] のどれか（closed はマージされずに閉じた PR）
 - ci: ["none" | "pending" | "success" | "failure"] のどれか（PR の CI の結果）
 - agents: [${BC.FACTS.agents.values.map((x) => `"${x}"`).join(' | ')}] のどれか（担当のエージェント）

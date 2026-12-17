@@ -15,6 +15,9 @@ test('遠隔で転送するチャンネルと、しないチャンネル', () =>
   assert.strictEqual(isProxyChannel('repo:choose'), false);
   assert.strictEqual(isProxyChannel('repo:chooseParent'), false);
   assert.strictEqual(isProxyChannel('card:open'), false);
+  assert.strictEqual(isProxyChannel('card:openEditor'), false);
+  // 使えるエディタは、操作側のマシンで探す
+  assert.strictEqual(isLocalChannel('editor:list'), true);
   // 代わりに、ホストのフォルダを操作側の画面で辿って、パスを指定して開く
   assert.strictEqual(isProxyChannel('repo:browse'), true);
   assert.strictEqual(isProxyChannel('repo:open'), true);
@@ -31,8 +34,8 @@ test('main.js の操作は、転送するか・手元で動かすか・わざと
   const src = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
   const channels = [...src.matchAll(/\bhandle\('([^']+)'/g)].map((m) => m[1]);
   assert.ok(channels.length > 20);
-  // ホストの画面にダイアログや Finder・外部のターミナルが出るだけなので、遠隔中は止める操作
-  const blocked = new Set(['repo:choose', 'repo:chooseParent', 'card:open', 'terminal:openExternal']);
+  // ホストの画面にダイアログや Finder・外部のターミナル・エディタが出るだけなので、遠隔中は止める操作
+  const blocked = new Set(['repo:choose', 'repo:chooseParent', 'card:open', 'card:openEditor', 'terminal:openExternal', 'card:recapSave', 'card:recapShow', 'digest:recapSave', 'digest:recapShow', 'repoMap:openAdr']);
   const unknown = channels.filter((ch) => !isProxyChannel(ch) && !isLocalChannel(ch) && !blocked.has(ch));
   assert.deepStrictEqual(unknown, [], `遠隔中に「この操作を使えません」になる操作があります: ${unknown.join(', ')}`);
 });

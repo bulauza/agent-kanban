@@ -190,11 +190,43 @@ async function turn(prompt, sessionId) {
     out({ type: 'result', subtype: 'success', is_error: false, result: '対象の画面はどれですか？', session_id: sessionId, total_cost_usd: 0, duration_ms: 10 });
     return;
   }
+  // [plan] があれば（実装の前に計画を出すよう頼まれていれば）、印を付けた計画を出して止まる（作業の種類も頼まれていれば印を書く）。指摘（[fix]）が来たら直した計画にする
+  if (prompt.includes('[plan]') && prompt.includes('[[PLAN]]')) {
+    const head = prompt.includes('[fix]') ? '直した計画' : '最初の計画';
+    out({ type: 'assistant', message: { content: [{ type: 'text', text: `[[PLAN]]\n## 変えるファイル\n- README.md（${head}）\n## やり方\n- 1行足す\n## 確かめ方\n- npm test\n## 完了の条件\n- README に1行ある\n\nこの計画で進めてよいですか？${prompt.includes('## 作業の種類（モデルの振り分け）') ? `\n\n[[KIND:${process.env.FAKE_KIND || 'small'}]]` : ''}` }] } });
+    out({ type: 'result', subtype: 'success', is_error: false, result: '[[PLAN]]\nこの計画で進めてよいですか？', session_id: sessionId, total_cost_usd: 0, duration_ms: 10 });
+    return;
+  }
+  // 作業の種類（モデルの振り分け）を頼まれたら、決まった仕様と [[KIND:…]]（FAKE_KIND、なければ small）を書いて止まる
+  if (prompt.includes('## 作業の種類（モデルの振り分け）')) {
+    const kind = process.env.FAKE_KIND || 'small';
+    out({ type: 'assistant', message: { content: [{ type: 'text', text: `## 決まった仕様\n- そのまま作る\n\n[[KIND:${kind}]]` }] } });
+    out({ type: 'result', subtype: 'success', is_error: false, result: '決まった仕様', session_id: sessionId, total_cost_usd: 0, duration_ms: 10 });
+    return;
+  }
   // [q] があれば、最後に文章で質問して止まる
   // [progress] があれば（進み具合の報告を頼まれていれば）、進み具合の印を付けて返事をする
   if (prompt.includes('[progress]') && prompt.includes('[[PROGRESS:')) {
     out({ type: 'assistant', message: { content: [{ type: 'text', text: '調べ終えました\n[[PROGRESS:40]]\n次は直します' }] } });
     out({ type: 'result', subtype: 'success', is_error: false, result: '[[PROGRESS:40]]\n直しました', session_id: sessionId, total_cost_usd: 0, duration_ms: 10 });
+    return;
+  }
+  // [human] があれば（人の作業を書き出すように頼まれていれば）、環境変数を読むコードを書き、人の作業のブロックを付けて返事をする
+  if (prompt.includes('[human]') && prompt.includes('```human-tasks')) {
+    fs.writeFileSync('config.js', 'module.exports = { key: process.env.NEW_SECRET_KEY, old: process.env.OLD_KEY, stripe: process.env.STRIPE_KEY };\n');
+    out({ type: 'assistant', message: { content: [{ type: 'text', text: '作りました。\n\n```human-tasks\n[{"text": "本番の環境変数 STRIPE_KEY を足す", "detail": "Stripe の管理画面から"}, {"text": "Apple の管理画面で設定する"}]\n```' }] } });
+    out({ type: 'result', subtype: 'success', is_error: false, result: '作りました。', session_id: sessionId, total_cost_usd: 0, duration_ms: 10 });
+    return;
+  }
+  // [checklist] があれば（完了の条件のチェックリストを頼まれていれば）、満たした／未確認と根拠を付けたブロックで返す
+  if (prompt.includes('[checklist]') && prompt.includes('```done-checklist')) {
+    const items = [
+      { item: 'ボタンを押すと保存される', status: 'met', evidence: 'test/save.test.js の「保存できる」' },
+      { item: '既存のテストがすべて通る', status: 'met', evidence: 'npm test（120 件すべて通った）' },
+      { item: 'スマホの画面でも崩れない', status: 'unverified', evidence: '画面の比較を動かせなかった' },
+    ];
+    out({ type: 'assistant', message: { content: [{ type: 'text', text: `直しました。\n\n\`\`\`done-checklist\n${JSON.stringify(items)}\n\`\`\`` }] } });
+    out({ type: 'result', subtype: 'success', is_error: false, result: '直しました。', session_id: sessionId, total_cost_usd: 0, duration_ms: 10 });
     return;
   }
   if (prompt.includes('[q]')) {
@@ -242,6 +274,22 @@ async function turn(prompt, sessionId) {
     let all = '';
     process.stdin.setEncoding('utf8');
     for await (const chunk of process.stdin) all += chunk;
+    // 設計の判断の記録（ADR）を頼まれたら、FAKE_ADR（なければ「なし」）を返す
+    if (all.includes('設計の判断の記録（ADR）の下書き')) {
+      if (process.env.FAKE_ARGS_LOG) fs.appendFileSync(process.env.FAKE_ARGS_LOG, `${JSON.stringify({ kind: 'adr', prompt: all })}\n`);
+      process.stdout.write(`${process.env.FAKE_ADR || 'なし'}\n`);
+      process.exit(0);
+    }
+    // リポジトリの地図を頼まれたら、FAKE_MAP（なければ短い地図）を返す
+    if (all.includes('このリポジトリの「地図」を書いてください')) {
+      if (process.env.FAKE_ARGS_LOG) fs.appendFileSync(process.env.FAKE_ARGS_LOG, `${JSON.stringify({ kind: 'map', prompt: all, cwd: process.cwd() })}\n`);
+      if (process.env.FAKE_MAP_FAIL) {
+        process.stderr.write('map boom\n');
+        process.exit(1);
+      }
+      process.stdout.write(`${process.env.FAKE_MAP || '# 地図\n\n## 概要\nテスト用のリポジトリです。README.md だけがあります。\n\n## テストのやり方\n```sh\nnpm test\n```'}\n`);
+      process.exit(0);
+    }
     // 「学んだこと」を頼まれたら、FAKE_LEARN（なければ「なし」）を返す
     if (all.includes('このリポジトリでのはまりどころ')) {
       if (process.env.FAKE_ARGS_LOG) fs.appendFileSync(process.env.FAKE_ARGS_LOG, `${JSON.stringify({ kind: 'learn', prompt: all })}\n`);
