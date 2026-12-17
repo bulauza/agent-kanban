@@ -176,3 +176,25 @@ test('エージェントの返事と差分から人の作業をカードに足�
   assert.ok(n && n.body.includes('STRIPE_KEY') && n.body.includes('NEW_SECRET_KEY') && !n.body.includes('Apple'));
   assert.deepStrictEqual(agents.pendingHumanTasks({ mergedOnly: true }).map((x) => [x.cardId, x.items.length]), [[c.id, 2]]);
 });
+
+test('留守のあいだ: マージ・完了したのに人の作業が残っているタスクを「人の作業が残っている」に出す（前に見る前のものも）', () => {
+  const AwayModel = require('../renderer/away-model');
+  const now = 1_000_000_000;
+  const since = now - 60_000;
+  const cards = [
+    { id: 'old', title: '前にマージ', repoPath: '/r', status: 'done', mergedAt: since - 3_600_000, humanTasks: [{ id: '1', text: 'STRIPE_KEY を足す', done: false }, { id: '2', text: '済んだ', done: true }] },
+    { id: 'new', title: '今マージ', repoPath: '/r', status: 'done', mergedAt: now - 1000, humanTasks: [{ id: '3', text: 'a', done: false }, { id: '4', text: 'b', done: false }, { id: '5', text: 'c', done: false }, { id: '6', text: 'd', done: false }] },
+    { id: 'rv', title: 'レビュー待ち', repoPath: '/r', status: 'review', finishedAt: now - 500, humanTasks: [{ id: '7', text: 'まだマージしていない', done: false }] },
+    { id: 'all', title: '全部済んだ', repoPath: '/r', status: 'done', mergedAt: now - 500, humanTasks: [{ id: '8', text: 'x', done: true }] },
+  ];
+  const s = AwayModel.summarize(cards, { since, now });
+  const g = s.groups.find((x) => x.key === 'human');
+  assert.deepStrictEqual(g.items.map((x) => [x.id, x.isNew]), [['new', true], ['old', false]]);
+  assert.strictEqual(g.items[1].reason, 'まだ済んでいない人の作業: STRIPE_KEY を足す');
+  assert.strictEqual(g.items[0].reason, 'まだ済んでいない人の作業: a / b / c ほか 1 件');
+  assert.strictEqual(s.counts.human, 2);
+  // 完了のかたまりにも出る
+  assert.ok(s.groups.find((x) => x.key === 'done').items.some((x) => x.id === 'new'));
+  assert.ok(AwayModel.headline(s).includes('2件に人の作業が残っている'));
+  for (const k of ['人の作業が残っている', '{n}件に人の作業が残っている', 'まだ済んでいない人の作業: {items}', 'まだ済んでいない人の作業: {items} ほか {n} 件']) for (const lang of ['en', 'es', 'fr', 'zh']) assert.ok(I18n.has(k, lang), `${lang}: ${k}`);
+});
