@@ -317,16 +317,67 @@ async function addWorktreeForBranch(repo, wtPath, branch) {
 // 日本語などのファイル名を "\343..." のようにエスケープさせない
 const Q = ['-c', 'core.quotepath=false'];
 
+// a が b の祖先（または同じ）か
+async function isAncestor(dir, a, b) {
+  try {
+    await git(dir, ['merge-base', '--is-ancestor', a, b]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 差分の起点（PR の差分と同じ、ベースブランチとの分かれ目）を決める。
+ * 作業の途中でベースブランチを取り込む（merge・rebase）と、作ったときのベースコミットからの差分には
+ * 取り込んだ分まで入ってしまうので、HEAD とベースブランチの merge-base のうち一番新しいものを使う。
+ * ・ブランチがもうベースブランチに入っている（マージ済み）ときは、その ref は使わない（差分が空になるため）
+ * ・merge-base が取れない・ベースコミットより古いときは、ベースコミットのまま
+ * @param {string} wt worktree
+ * @param {string} baseCommit タスクを作ったときのベースコミット
+ * @param {string[]} refs ベースブランチの候補（例: main, origin/main）
+ */
+async function diffBase(wt, baseCommit, refs = []) {
+  let best = baseCommit || '';
+  const head = (await git(wt, ['rev-parse', '--verify', '-q', 'HEAD']).catch(() => '')).trim();
+  if (!head) return best;
+  for (const ref of [...new Set(refs.filter(Boolean))]) {
+    if (String(ref).startsWith('-')) continue;
+    const mb = (await git(wt, ['merge-base', 'HEAD', ref]).catch(() => '')).trim();
+    if (!mb || mb === head || mb === best) continue;
+    if (!best || (await isAncestor(wt, best, mb))) best = mb;
+  }
+  return best;
+}
+
 // ベースコミットからの差分（コミット済み＋未コミット＋未追跡ファイル）
+// refs（ベースブランチ）を渡すと、PR と同じくベースブランチとの分かれ目からの差分にする（取り込んだベースの変更を入れない）
 // index を触らないので、エージェントの実行中に呼んでも安全
-async function diff(wt, baseCommit) {
-  let out = await git(wt, [...Q, 'diff', baseCommit]);
+async function diff(wt, baseCommit, refs) {
+  const from = refs && refs.length ? await diffBase(wt, baseCommit, refs) : baseCommit;
+  let out = await git(wt, [...Q, 'diff', from]);
   const untracked = (await git(wt, [...Q, 'ls-files', '--others', '--exclude-standard']))
     .split('\n')
     .filter(Boolean);
   for (const file of untracked.slice(0, 200)) {
     out += await git(wt, [...Q, 'diff', '--no-index', '--', '/dev/null', file], { allowExitCodes: [1] }).catch(() => '');
   }
+  return out;
+}
+
+/**
+ * タスクが触っているファイルと関数（衝突の予告用）。ベースブランチとの分かれ目から今の作業ツリーまで（未コミット・未追跡も含む）。
+ * index を触らないので、エージェントの実行中に呼んでも安全
+ * @returns {Promise<string>} git diff -U0 の出力（未追跡のファイルは「+++ b/名前」の行だけ足す）
+ */
+async function touchDiff(wt, baseBranch, baseCommit) {
+  let from = null;
+  if (baseBranch) from = (await git(wt, ['merge-base', 'HEAD', baseBranch]).catch(() => '')).trim() || null;
+  if (!from) from = baseCommit;
+  if (!from) return '';
+  let out = await git(wt, [...Q, 'diff', '-U0', '--no-color', '--no-ext-diff', from]);
+  const untracked = (await git(wt, [...Q, 'ls-files', '--others', '--exclude-standard'])).split('\n').filter(Boolean);
+  for (const file of untracked.slice(0, 500)) out += `diff --git a/${file} b/${file}\n--- /dev/null\n+++ b/${file}\n`;
   return out;
 }
 
@@ -490,6 +541,8 @@ async function listWorktrees(repo) {
 }
 
 module.exports = {
+  diffBase,
+  isAncestor,
   worktreeStatus,
   listWorktrees,
   checkedOutAtFromError,
@@ -501,6 +554,7 @@ module.exports = {
   finishMerge,
   abortMerge,
   predictMerge,
+  touchDiff,
   rebaseInProgress,
   startRebase,
   abortRebase,

@@ -303,7 +303,7 @@ test('作成: 入力した内容で登録する', async () => {
   el('schedWd1').checked = true;
   el('schedWd5').checked = true;
   await el('schedOk').onclick();
-  assert.deepStrictEqual(plain(calls), [['create', { title: '週次', prompt: '集計して', skill: null, agent: 'claude', model: '', readOnly: false, catchUp: false, rule: { kind: 'weekly', hour: 8, minute: 30, weekdays: [1, 5] }, issues: null, enabled: true }]]);
+  assert.deepStrictEqual(plain(calls), [['create', { title: '週次', prompt: '集計して', skill: null, agent: 'claude', model: '', readOnly: false, catchUp: false, rule: { kind: 'weekly', hour: 8, minute: 30, weekdays: [1, 5] }, issues: null, digest: null, enabled: true }]]);
   assert.strictEqual(toasts[0][0], 'ok');
   assert.strictEqual(doc.modalOpen, false);
 });
@@ -342,6 +342,52 @@ test('Issue の監視: 詳細に対象を出し、今すぐ確認で結果を知
   assert.doesNotMatch(wrap.innerHTML, /タスクだけ作成/);
   await wrap.onclick({ target: { closest: (q) => (q === '[data-sched-do]' ? { dataset: { schedDo: 'check' } } : null) } });
   assert.ok(toasts.some((x) => JSON.stringify(x).includes('新しい Issue のタスクを 2 件作りました')), JSON.stringify(toasts));
+});
+
+test('日・週のまとめ: 設定がオフなら種類に出ない。オンなら指示なしで、投稿先を選んで登録できる', async () => {
+  const off = setup();
+  off.ctx.SchedulerView.openEditor();
+  assert.strictEqual(off.doc.els.get('schedDigestBox'), undefined);
+  assert.doesNotMatch(off.doc.els.get('modalBox') ? off.doc.els.get('modalBox').innerHTML : '', /value="digest"/);
+
+  const { ctx, doc, calls, toasts } = setup({ settings: { repoPath: '/repo', digestEnabled: true } });
+  ctx.SchedulerView.openEditor();
+  const el = (id) => doc.els.get(id);
+  assert.strictEqual(el('schedDigestBox').classList.contains('hidden'), true);
+  el('schedType').value = 'digest';
+  el('schedType').onchange();
+  assert.strictEqual(el('schedDigestBox').classList.contains('hidden'), false);
+  assert.strictEqual(el('schedTaskBox').classList.contains('hidden'), true);
+  assert.strictEqual(el('schedReadOnlyBox').classList.contains('hidden'), true);
+  // 投稿先なしは登録しない
+  el('schedDigestSlack').checked = false;
+  el('schedDigestNotion').checked = false;
+  await el('schedOk').onclick();
+  assert.strictEqual(calls.length, 0);
+  assert.ok(toasts.some((x) => JSON.stringify(x).includes('投稿先を1つ以上')), JSON.stringify(toasts));
+  el('schedDigestNotion').checked = true;
+  el('schedDigestPeriod').value = 'week';
+  el('schedDigestScope').value = 'all';
+  await el('schedOk').onclick();
+  const [name, data] = calls[0];
+  assert.strictEqual(name, 'create');
+  assert.strictEqual(data.prompt, '');
+  assert.strictEqual(data.issues, null);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(data.digest)), { period: 'week', scope: 'all', targets: ['notion'] });
+});
+
+test('日・週のまとめ: 詳細に期間と投稿先を出し、今すぐ実行で結果を知らせる', async () => {
+  const s = { id: 's1', title: '日報', prompt: '', enabled: true, rule: { kind: 'daily', hour: 18, minute: 0 }, runs: [], issues: null, digest: { period: 'day', scope: 'repo', targets: ['slack', 'notion'] } };
+  const { ctx, doc, toasts } = setup({ schedules: [s], settings: { repoPath: '/repo', digestEnabled: false }, apiOverride: { runSchedule: async () => 'まとめを Slack・Notion に投稿しました' } });
+  ctx.SchedulerView.render();
+  doc.els.get('schedulerView').onclick({ target: { closest: (q) => (q === '[data-sched-id]' ? { dataset: { schedId: 's1' } } : null) } });
+  const wrap = doc.els.get('schedDetail');
+  assert.match(wrap.innerHTML, /この24時間/);
+  assert.match(wrap.innerHTML, /このプロジェクト → Slack・Notion/);
+  assert.match(wrap.innerHTML, /設定でオフ/);
+  assert.doesNotMatch(wrap.innerHTML, /タスクだけ作成/);
+  await wrap.onclick({ target: { closest: (q) => (q === '[data-sched-do]' ? { dataset: { schedDo: 'digest' } } : null) } });
+  assert.ok(toasts.some((x) => JSON.stringify(x).includes('Slack・Notion に投稿しました')), JSON.stringify(toasts));
 });
 
 test('ruleFromForm: N分おき', () => {
@@ -475,7 +521,7 @@ test('編集: 今の内容を出して保存し、詳細に戻る', async () => 
   assert.strictEqual(el('schedCatchUp').checked, true);
   el('schedTitle').value = '月次2';
   await el('schedOk').onclick();
-  assert.deepStrictEqual(plain(calls), [['update', { id: 's1', title: '月次2', prompt: '依存を更新', skill: 'release', agent: 'codex', model: 'gpt-5', readOnly: false, catchUp: true, rule: { kind: 'monthly', hour: 23, minute: 59, day: 31 }, issues: null }]]);
+  assert.deepStrictEqual(plain(calls), [['update', { id: 's1', title: '月次2', prompt: '依存を更新', skill: 'release', agent: 'codex', model: 'gpt-5', readOnly: false, catchUp: true, rule: { kind: 'monthly', hour: 23, minute: 59, day: 31 }, issues: null, digest: null }]]);
   assert.ok(el('schedDetail'), '保存後は詳細に戻る');
   assert.strictEqual(doc.modalOpen, true);
 });

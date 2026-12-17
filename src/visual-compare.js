@@ -12,12 +12,18 @@
 //   capture({ origin, pages, login, width }) → [{ path, png?: Buffer, error?: string }]
 //   decode(png) → { width, height, data: Buffer (BGRA) } / encode({ width, height, data }) → png Buffer
 // パスワードは secrets（OS の安全な保存先で暗号化）に、プロジェクトごとの名前で入れる。画面・ログには出さない
+//
+// デザイン（指示に付けた画像・Figma のリンク。src/design-ref.js）があれば、デザインと「できた画面」（タスクのサーバーで、
+// デザインの幅で撮ったもの）も並べて比べ（c.visualCompare.designs）、完了の条件の「デザインと一致」に結果を入れる
+//   resize(png, width) → png（デザインの画像を、撮った画面の幅に合わせる）
+// Figma のアクセストークンも secrets に入れる（FIGMA_TOKEN_SECRET。全プロジェクト共通）
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
 const crypto = require('crypto');
 const git = require('./git');
 const { tr } = require('../renderer/i18n');
+const DesignRef = require('./design-ref');
 const { PORT_START, PORT_END, portsFree, cleanScript, startScript, appendOutput } = require('./worktree-scripts');
 
 const MAX_PAGES = 10;
@@ -28,6 +34,7 @@ const PIXEL_THRESHOLD = 24; // 色の差（RGB のいちばん大きい差）が
 const BASE_PORT_COUNT = 10;
 
 const passwordSecret = (repoPath) => `visualCompare.password:${repoPath}`;
+const FIGMA_TOKEN_SECRET = 'figma.token';
 
 // 設定の「撮るページ」（1行に1つのパス）を、/ で始まるパスの一覧にする。空なら / だけ
 function parsePages(text) {
@@ -118,6 +125,11 @@ function summaryText(result) {
       ? tr('画面の比較: {n} ページのうち {d} ページに違いがあります', { n: pages.length, d: diffs.length })
       : tr('画面の比較: {n} ページとも、見た目の違いはありません', { n: pages.length });
   const lines = pages.map((p) => (p.error ? `- ${p.path}: ${tr('撮れませんでした（{reason}）', { reason: p.error })}` : `- ${p.path}: ${p.changed ? tr('違い {ratio}', { ratio: formatRatio(p.ratio) }) : tr('違いなし')}`));
+  const designs = (result && result.designs) || [];
+  if (designs.length) {
+    lines.push(tr('デザインとの比較:'));
+    for (const d of designs) lines.push(d.error ? `- ${d.name}（${d.page}）: ${tr('比べられませんでした（{reason}）', { reason: d.error })}` : `- ${d.name}（${d.page}）: ${tr('違い {ratio}', { ratio: formatRatio(d.ratio) })}`);
+  }
   return [head, ...lines].join('\n');
 }
 
@@ -149,7 +161,9 @@ class VisualCompare {
   /**
    * @param {{ agents: object, store: object, dir: string, secrets?: object, capture: Function, decode: Function, encode: Function, waitMs?: number }} p
    */
-  constructor({ agents, store, dir, secrets = null, capture, decode, encode, waitMs = WAIT_SERVER_MS }) {
+  constructor({ agents, store, dir, secrets = null, capture, decode, encode, resize = null, fetch = globalThis.fetch, waitMs = WAIT_SERVER_MS }) {
+    this.resize = resize;
+    this.fetch = fetch;
     this.agents = agents;
     this.store = store;
     this.dir = dir;
@@ -190,6 +204,41 @@ class VisualCompare {
     if (!s) this.secrets.delete(passwordSecret(repoPath));
     else this.secrets.set(passwordSecret(repoPath), s);
     return this.loginState(repoPath);
+  }
+
+  // ---------- Figma のアクセストークン（全プロジェクト共通） ----------
+
+  figmaState() {
+    return { hasToken: !!(this.secrets && this.secrets.has(FIGMA_TOKEN_SECRET)), available: !!(this.secrets && this.secrets.available()) };
+  }
+
+  setFigmaToken(token) {
+    if (!this.secrets) throw new Error(tr('パスワードを保存できません'));
+    const s = String(token || '').trim();
+    if (!s) this.secrets.delete(FIGMA_TOKEN_SECRET);
+    else this.secrets.set(FIGMA_TOKEN_SECRET, s);
+    return this.figmaState();
+  }
+
+  figmaToken() {
+    return this.secrets && this.secrets.has(FIGMA_TOKEN_SECRET) ? this.secrets.get(FIGMA_TOKEN_SECRET) : '';
+  }
+
+  // 詳細の「画面」タブで決めた、デザインを比べるか・比べるページ
+  setDesignSettings(id, patch) {
+    const c = this.store.card(id);
+    if (!c) throw new Error(tr('タスクが見つかりません'));
+    c.designSettings = DesignRef.cleanDesignSettings(c, patch);
+    this.agents.changed(c);
+    return this.designs(id);
+  }
+
+  // カードのデザインの一覧（画面に出す。画像のパスは出さない）
+  designs(id) {
+    const c = this.store.card(id);
+    if (!c) throw new Error(tr('タスクが見つかりません'));
+    const pages = parsePages(this.store.repoSettings(c.repoPath).visualComparePages);
+    return { pages, designs: DesignRef.designsOf(c, pages).map((d) => ({ key: d.key, kind: d.kind, name: d.name, url: d.url || '', nodeId: d.nodeId || '', use: d.use, page: d.page })), figma: this.figmaState() };
   }
 
   // 内蔵ブラウザで開いている localhost のページが、どのプロジェクトのものか（ポートから）。自動ログインに使う
@@ -309,6 +358,7 @@ class VisualCompare {
     const setupScript = cleanScript(rs.setupScript);
     if (!runScript) throw new Error(tr('実行スクリプト（開発サーバーを立ち上げるコマンド）を設定してください'));
     const pages = parsePages(rs.visualComparePages);
+    const designs = DesignRef.designsOf(c, pages).filter((d) => d.use);
     c.visualCompare = { ...c.visualCompare, state: 'running', step: 'base', pages: [], baseBranch: c.baseBranch || '' };
     this.agents.log(c, 'system', tr('画面の比較を始めます（ベース {base} とこのタスクで、{n} ページを撮ります）', { base: c.baseBranch || '-', n: pages.length }));
     this.agents.changed(c);
@@ -373,9 +423,21 @@ class VisualCompare {
         fs.writeFileSync(path.join(outDir, files.diff), this.encode(d));
         return { path: p, ratio: d.ratio, changed: d.changed > 0, width: d.width, height: d.height, files };
       });
+      // ---- デザインと、できた画面 ----
+      let designResults = [];
+      if (designs.length) {
+        c.visualCompare = { ...c.visualCompare, step: 'design' };
+        this.agents.changed(c);
+        designResults = await this.compareDesigns(c, designs, { origin: `http://localhost:${c.devPort}`, login: loginOpt, outDir });
+      }
       const cc = this.store.card(id);
       if (!cc) return null;
-      cc.visualCompare = { state: 'done', startedAt: c.visualCompare.startedAt, endedAt: Date.now(), baseBranch: c.baseBranch || '', basePort, taskPort: c.devPort, pages: results };
+      cc.visualCompare = { state: 'done', startedAt: c.visualCompare.startedAt, endedAt: Date.now(), baseBranch: c.baseBranch || '', basePort, taskPort: c.devPort, pages: results, ...(designResults.length ? { designs: designResults } : {}) };
+      // 完了の条件の「デザインと一致」に、比べた結果を入れる
+      if (designResults.length) {
+        const item = DesignRef.checklistItem(designResults, DesignRef.cleanMaxPercent(rs.visualCompareDesignMax));
+        cc.doneChecklist = DesignRef.withChecklistItem(cc.doneChecklist, item);
+      }
       this.agents.log(cc, 'system', summaryText(cc.visualCompare));
       this.agents.changed(cc);
       return cc.visualCompare;
@@ -383,6 +445,36 @@ class VisualCompare {
       await Promise.all(handles.map((h) => h.stop().catch(() => {})));
       this.basePorts.delete(c.repoPath);
     }
+  }
+
+  // デザインごとに、デザインの画像を用意し、タスクのサーバーで同じ幅で撮って比べる
+  async compareDesigns(c, designs, { origin, login, outDir }) {
+    const out = [];
+    for (let i = 0; i < designs.length; i++) {
+      const d = designs[i];
+      const base = { key: d.key, kind: d.kind, name: DesignRef.fileLabel(d), page: d.page, ...(d.url ? { url: d.url } : {}) };
+      try {
+        const png = d.kind === 'figma' ? await DesignRef.fetchFigmaPng({ fileKey: d.fileKey, nodeId: d.nodeId, token: this.figmaToken(), fetch: this.fetch }) : fs.readFileSync(d.path);
+        let design = this.decode(png);
+        if (!design || !design.width || !design.height) throw new Error(tr('デザインの画像を読めませんでした'));
+        const width = DesignRef.captureWidth(design.width);
+        const [shot] = await this.capture({ origin, pages: [d.page], login, width });
+        if (!shot || shot.error || !shot.png) throw new Error((shot && shot.error) || tr('画像がありません'));
+        let designPng = design.width === width || !this.resize ? null : this.resize(png, width);
+        if (designPng) design = this.decode(designPng);
+        else designPng = this.encode(design);
+        const task = this.decode(shot.png);
+        const diff = diffBitmaps(design, task);
+        const files = { design: `d${i}-design.png`, task: `d${i}-task.png`, diff: `d${i}-diff.png` };
+        fs.writeFileSync(path.join(outDir, files.design), designPng);
+        fs.writeFileSync(path.join(outDir, files.task), shot.png);
+        fs.writeFileSync(path.join(outDir, files.diff), this.encode(diff));
+        out.push({ ...base, ratio: diff.ratio, changed: diff.changed > 0, width: diff.width, height: diff.height, files });
+      } catch (err) {
+        out.push({ ...base, error: String((err && err.message) || err).slice(0, 300) });
+      }
+    }
+    return out;
   }
 
   // ベースの worktree（アプリのデータフォルダの中、プロジェクトごとに1つ）を、今のベースブランチの先に合わせる
@@ -442,7 +534,11 @@ class VisualCompare {
         return '';
       }
     };
-    return { ...v, pages: v.pages.map((p) => (p.files ? { ...p, base: url(p.files.base), task: url(p.files.task), diff: url(p.files.diff) } : p)) };
+    return {
+      ...v,
+      pages: v.pages.map((p) => (p.files ? { ...p, base: url(p.files.base), task: url(p.files.task), diff: url(p.files.diff) } : p)),
+      ...(v.designs ? { designs: v.designs.map((p) => (p.files ? { ...p, design: url(p.files.design), task: url(p.files.task), diff: url(p.files.diff) } : p)) } : {}),
+    };
   }
 
   // タスクを消したときに、撮った画像を片付ける
@@ -451,4 +547,4 @@ class VisualCompare {
   }
 }
 
-module.exports = { VisualCompare, parsePages, cleanLoginPath, diffBitmaps, formatRatio, summaryText, waitForServer, passwordSecret, PIXEL_THRESHOLD };
+module.exports = { VisualCompare, parsePages, cleanLoginPath, diffBitmaps, formatRatio, summaryText, waitForServer, passwordSecret, FIGMA_TOKEN_SECRET, PIXEL_THRESHOLD };

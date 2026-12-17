@@ -109,6 +109,7 @@ function send(socket, obj) {
 // クライアントからホストへ転送してよいチャンネル（遠隔のボード操作）
 const PROXY_CHANNELS = new Set([
   'board:get',
+  'away:summary',
   'env:check',
   'wsl:distros',
   // repo:choose / repo:chooseParent はホストの画面にダイアログが出て、操作側からは閉じられないので転送しない。
@@ -129,11 +130,14 @@ const PROXY_CHANNELS = new Set([
   'shared:approveScripts',
   'flaky:list',
   'flaky:dismiss',
+  'models:routing',
+  'models:detect',
   'flow:generate',
   'columns:convert',
   'columns:save',
   'columns:reset',
   'card:create',
+  'card:estimate',
   'chat:create',
   'card:createFromIssues',
   'repo:github',
@@ -164,6 +168,9 @@ const PROXY_CHANNELS = new Set([
   'subtasks:accept',
   'subtasks:decline',
   'learnings:settle',
+  'repoMap:get',
+  'repoMap:generate',
+  'repoMap:save',
   'subtasks:approve',
   'subtasks:startOne',
   'subtasks:move',
@@ -180,6 +187,11 @@ const PROXY_CHANNELS = new Set([
   'schedules:update',
   'schedules:delete',
   'schedules:run',
+  // まとめはホストのボードのもの
+  'digest:preview',
+  'digest:post',
+  'digest:recap',
+  'digest:recapResult',
   // サイクルもホストのボードのもの
   'cycles:create',
   'cycles:update',
@@ -194,6 +206,8 @@ const PROXY_CHANNELS = new Set([
   'sessions:delete',
   'card:logs',
   'card:diff',
+  'card:askDiff',
+  'card:deleteDiffQuestion',
   'card:worktree',
   'worktrees:usage',
   'worktrees:cleanup',
@@ -201,9 +215,17 @@ const PROXY_CHANNELS = new Set([
   'card:runScript',
   'card:stopScript',
   'card:visualCompare',
+  'card:diffTour',
   'card:visualCompareResult',
+  'card:agentVerifyResult',
+  'card:recap',
+  'card:recapResult',
   'visualCompare:login',
   'visualCompare:setPassword',
+  'card:designs',
+  'card:designSettings',
+  'visualCompare:figma',
+  'visualCompare:setFigmaToken',
   'card:merge',
   'card:queueMerge',
   'card:unqueueMerge',
@@ -212,6 +234,9 @@ const PROXY_CHANNELS = new Set([
   'card:discard',
   'card:complete',
   'base:catchUp',
+  'overlap:wait',
+  'overlap:release',
+  'overlap:continue',
   'conflict:resolve',
   'conflict:complete',
   'conflict:abort',
@@ -259,7 +284,7 @@ function terminalSide(channel, arg, localPrefix) {
 // 遠隔に接続中でも、操作側のマシンで動かすチャンネル（それ以外の非転送チャンネルは接続中は使えない）
 // mobile: はこのマシンのスマホ用の設定（スマホが見るのも、いつもこのマシンのボード）
 function isLocalChannel(channel) {
-  return channel === 'app:info' || channel === 'editor:list' || channel === 'app:language' || channel === 'app:setLanguage' || channel === 'open:external' || String(channel).startsWith('file:') || String(channel).startsWith('remote:') || String(channel).startsWith('mobile:') || String(channel).startsWith('cli:') || String(channel).startsWith('api:') || String(channel).startsWith('update:') || String(channel).startsWith('browser:');
+  return channel === 'app:info' || channel === 'editor:list' || channel === 'app:language' || channel === 'app:setLanguage' || channel === 'open:external' || String(channel).startsWith('file:') || String(channel).startsWith('remote:') || String(channel).startsWith('mobile:') || String(channel).startsWith('cli:') || String(channel).startsWith('hooks:') || String(channel).startsWith('api:') || String(channel).startsWith('update:') || String(channel).startsWith('browser:');
 }
 
 function isProxyChannel(channel) {
