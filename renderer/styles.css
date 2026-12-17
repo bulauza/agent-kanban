@@ -1576,6 +1576,16 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 .rm-running { color: var(--muted); }
 .rm-error { color: var(--err); }
 #rmActions { display: inline-flex; gap: 8px; }
+.rm-adrs { margin-top: 18px; padding-top: 10px; border-top: 1px solid var(--line); }
+.rm-adrs h3 { margin: 0 0 4px; font-size: 14px; }
+.rm-adr-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.rm-adr { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 7px 10px; text-align: left; font: inherit; color: inherit; background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+.rm-adr:hover, .rm-adr:focus-visible { border-color: var(--accent); outline: none; }
+.rm-adr-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.rm-adr-num { font-family: var(--mono, ui-monospace, monospace); font-size: 11px; color: var(--muted); flex: none; }
+.rm-adr-title { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rm-adr-date { font-size: 11px; flex: none; }
+.rm-adr-sum { font-size: 12px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 
 /* 「留守のあいだ」（前に見てから起きたことのまとめ） */
 .away-banner { background: color-mix(in srgb, var(--accent) 12%, var(--panel)); border-bottom-color: color-mix(in srgb, var(--accent) 45%, transparent); }

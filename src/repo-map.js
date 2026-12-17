@@ -16,6 +16,8 @@ const MAX_PROMPT_CHARS = 8000;
 // 手がかりとして集める量の上限
 const MAX_ENTRIES = 80;
 const MAX_SCRIPTS = 40;
+// 地図を書いてもらうときに手がかりとして渡す ADR の数（新しいものから）
+const MAX_ADRS = 30;
 // 地図を書いてもらう言葉（画面の言葉に合わせる）
 const LANG_NAMES = { ja: '日本語', en: '英語（English）', es: 'スペイン語（español）', fr: 'フランス語（français）', zh: '中国語（简体中文）' };
 // 一覧に出さないフォルダ（生成物・依存・道具のもの）
@@ -149,10 +151,28 @@ function factsText(facts) {
 }
 
 /**
- * 地図を書いてもらう指示
- * @param {{ facts?: object, current?: string, language?: string }} o current: 今の地図（作り直すとき）
+ * 設計の判断の記録（ADR）の手がかり。adrDir があれば（ADR を使う設定）、ADR がまだなくても置き場所を伝える
+ * @param {{ adrs?: object[], adrDir?: string }} o adrs: src/adr.js の listAdrs の結果
  */
-function buildMapPrompt({ facts, current, language } = {}) {
+function adrText({ adrs, adrDir } = {}) {
+  const items = (adrs || []).filter((x) => x && x.rel);
+  if (!adrDir && !items.length) return '';
+  const lines = [`- ADR の置き場所: ${adrDirOf({ adrs: items, adrDir })}/（「何を選び、なぜ別の案を選ばなかったか」を1件1ファイルで残しています）`];
+  if (!items.length) lines.push('- ADR はまだありません');
+  else {
+    const shown = items.slice(-MAX_ADRS).reverse();
+    lines.push(`- ADR の一覧（${items.length} 件。新しいものから）:`, ...shown.map((x) => `  - ${x.rel} — ${x.title || ''}${x.date ? `（${x.date}）` : ''}`.trimEnd()));
+    if (items.length > shown.length) lines.push(`  - （古いものがほかに ${items.length - shown.length} 件あります）`);
+  }
+  return lines.join('\n');
+}
+
+/**
+ * 地図を書いてもらう指示
+ * @param {{ facts?: object, current?: string, language?: string, adrs?: object[], adrDir?: string }} o current: 今の地図（作り直すとき）。
+ *   adrs / adrDir: 設計の判断の記録（ADR）の一覧と置き場所（あれば地図に「設計の判断」の節を入れてもらう）
+ */
+function buildMapPrompt({ facts, current, language, adrs, adrDir } = {}) {
   const lang = LANG_NAMES[language] || LANG_NAMES.ja;
   const lines = [
     'このリポジトリの「地図」を書いてください。初めてこのリポジトリで作業するエージェントに毎回の前提として渡し、新しく入った人にも説明として見せます。',
@@ -162,6 +182,8 @@ function buildMapPrompt({ facts, current, language } = {}) {
   ];
   const ft = factsText(facts);
   if (ft) lines.push('## 手がかり（アプリが集めたもの）', ft, '');
+  const at = adrText({ adrs, adrDir });
+  if (at) lines.push('## 設計の判断の記録（ADR）', at, '');
   if (current && String(current).trim()) lines.push('## 今の地図（古くなっているかもしれません。今のコードに合わせて書き直してください）', String(current).trim().slice(0, MAX_MAP_CHARS), '');
   lines.push(
     '---',
@@ -175,11 +197,20 @@ function buildMapPrompt({ facts, current, language } = {}) {
     '  - ## 動かし方: 依存の入れ方・起動の仕方・ビルドの仕方（コマンドはコードブロックで）',
     '  - ## テストのやり方: テスト全体・1つだけの動かし方、テストの置き場所、lint・型チェックがあればそのコマンド',
     '  - ## 気をつけること: 作業するときの決まりごと（コードの書き方・生成されるファイル・触ってはいけない場所など）。README や CLAUDE.md などに書いてあるものだけ',
+    ...(at
+      ? [`  - ## 設計の判断: 「なぜこうなっているか」は ${adrDirOf({ adrs, adrDir })}/ の ADR を見る、と書いてください。ADR があれば、構成や主なモジュールに関わる主なものを数件（ファイルの場所と一言）挙げてください（全部は並べない）`]
+      : []),
     `- 全体で ${Math.round(MAX_PROMPT_CHARS / 2)} 文字くらいまでにまとめてください（エージェントに毎回渡すので、長すぎないように）`,
     '- ファイルは変えないでください。コマンドも動かさないでください（読むだけ）',
     '- 返事は地図の Markdown だけにしてください（前置き・あとがき・コードブロックで全体を囲むのはやめてください）',
   );
   return lines.join('\n');
+}
+
+function adrDirOf({ adrs, adrDir } = {}) {
+  if (adrDir) return String(adrDir).replace(/\/+$/, '');
+  const r = ((adrs || []).find((x) => x && x.rel) || {}).rel || '';
+  return r.includes('/') ? r.slice(0, r.lastIndexOf('/')) : 'docs/adr';
 }
 
 // 返事から地図を取り出す（全体を囲むコードブロックや、見出しより前の前置きを除く）。地図らしくなければ空
@@ -237,6 +268,7 @@ module.exports = {
   writeMap,
   collectFacts,
   factsText,
+  adrText,
   buildMapPrompt,
   parseMap,
   withMap,

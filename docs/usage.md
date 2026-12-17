@@ -167,6 +167,7 @@ When you open a repository for the first time, the agent reads it and writes a "
 - It is passed along with the first instruction of new tasks (if it is very long, the beginning is passed and the agent is told to read the rest from the file)
 - See it from "…" at the top right → "Repository map". There you can edit it by hand, or press "Remake" to have the agent rewrite it to match the current code. Repositories that were already open before this feature can make one with "Make the map"
 - To write the map, the default agent is called once on its own in the repository folder (it only reads files; it does not change them or run commands). It runs in the background, and a message appears when it is done
+- At the bottom of the map dialog, the "Design decisions (ADR)" section lists the [ADRs](#architecture-decision-records-adr) (number, title, date and summary, newest first). Click one to read it in the dialog, or press "Open the file" to open it in your default app. The ADR list and folder are also given to the agent when it writes the map, so the map itself gets a section saying "for why things are this way, see `docs/adr/`"
 - Folders not managed by git do not get a map
 - You can turn this off with "When a repository is opened for the first time, have the agent make a "map" …" in Settings (per project)
 

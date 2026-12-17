@@ -1947,6 +1947,13 @@ app.whenReady().then(async () => {
     return agents.repoMapStatus(dir);
   });
   handle('repoMap:save', ({ text } = {}) => agents.saveRepoMap(store.settings.repoPath, String(text || '')));
+  // 地図の「設計の判断（ADR）」の節から ADR を開く: 中身を読む・OS の既定のアプリで開く（どちらも一覧にあるものだけ）
+  handle('repoMap:adr', ({ rel } = {}) => agents.readRepoAdr(store.settings.repoPath, rel));
+  handle('repoMap:openAdr', async ({ rel } = {}) => {
+    const { file } = agents.readRepoAdr(store.settings.repoPath, rel);
+    const err = await shell.openPath(file);
+    if (err) throw new Error(err);
+  });
   handle('learnings:settle', ({ id, ids, approve, texts }) => agents.settleLearnings(id, ids, { approve: approve !== false, texts: texts && typeof texts === 'object' ? texts : {} }));
   handle('subtasks:approve', (id) => agents.approveSubtask(id));
   // サブタスクだけ開始する・状態をドラッグ&ドロップで変える・残りを自動で進める。ボードのカードの列を変える

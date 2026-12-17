@@ -172,6 +172,7 @@ const PROXY_CHANNELS = new Set([
   'repoMap:get',
   'repoMap:generate',
   'repoMap:save',
+  'repoMap:adr',
   'subtasks:approve',
   'subtasks:startOne',
   'subtasks:move',

@@ -1855,9 +1855,37 @@ class AgentManager extends EventEmitter {
     return { file: RepoMap.MAP_REL, exists: updatedAt > 0, updatedAt, running: !!run, startedAt: run ? run.startedAt : 0, error: err || '', enabled: this.usesRepoMap(dir), noGit: !!dir && isNoGitRepo(this.store.settings, dir) };
   }
 
-  // 地図の中身と状態
+  // 地図の中身と状態（設計の判断の記録＝ADR の一覧も添える）
   repoMapGet(dir) {
-    return { ...this.repoMapStatus(dir), text: dir ? RepoMap.readMap(dir) : '' };
+    const a = this.repoAdrs(dir);
+    return { ...this.repoMapStatus(dir), text: dir ? RepoMap.readMap(dir) : '', adrDir: a.dir, adrEnabled: a.enabled, adrs: a.list.map(({ file, ...x }) => x) };
+  }
+
+  /**
+   * リポジトリ（今の main 側のフォルダ）にある ADR の一覧と置き場所。地図の画面と、地図を書いてもらう指示に使う
+   * @returns {{ enabled: boolean, dir: string, list: { file: string, rel: string, num: number, title: string, date: string, summary: string }[] }}
+   */
+  repoAdrs(dir) {
+    if (!dir || isNoGitRepo(this.store.settings, dir)) return { enabled: false, dir: '', list: [] };
+    const rs = this.store.repoSettings(dir);
+    const rel = Adr.cleanAdrDir(rs.adrDir);
+    return { enabled: rs.adr !== false, dir: rel, list: Adr.listRepoAdrs(dir, rel) };
+  }
+
+  /**
+   * 地図の画面から ADR を開く: 一覧にあるものだけを読む（一覧にない場所は読まない）
+   * @returns {{ rel: string, file: string, num: number, title: string, date: string, text: string }}
+   */
+  readRepoAdr(dir, rel) {
+    const x = this.repoAdrs(dir).list.find((a) => a.rel === String(rel || ''));
+    if (!x) throw new Error(tr('その ADR は見つかりませんでした: {file}', { file: String(rel || '') }));
+    let text = '';
+    try {
+      text = fs.readFileSync(x.file, 'utf8').replace(/^\uFEFF/, '');
+    } catch {
+      throw new Error(tr('その ADR は見つかりませんでした: {file}', { file: x.rel }));
+    }
+    return { rel: x.rel, file: x.file, num: x.num, title: x.title, date: x.date, text: text.slice(0, Adr.MAX_BODY_CHARS) };
   }
 
   /**
@@ -1874,7 +1902,9 @@ class AgentManager extends EventEmitter {
     if (cur) return cur.promise;
     const run = { startedAt: Date.now(), promise: null };
     run.promise = (async () => {
-      const prompt = RepoMap.buildMapPrompt({ facts: RepoMap.collectFacts(dir), current: RepoMap.readMap(dir), language: I18n.getLanguage() });
+      // 設計の判断の記録（ADR）の一覧と置き場所も渡して、地図に「設計の判断」の節を入れてもらう（ADR を切っていても、ファイルがあれば一覧は渡す）
+      const adr = this.repoAdrs(dir);
+      const prompt = RepoMap.buildMapPrompt({ facts: RepoMap.collectFacts(dir), current: RepoMap.readMap(dir), language: I18n.getLanguage(), adrs: adr.list, adrDir: adr.enabled ? adr.dir : '' });
       const agent = this.helperAgent(null);
       const text = await this.askOnce(agent, dir, prompt, '', 600000);
       const map = RepoMap.parseMap(text);
@@ -2175,13 +2205,13 @@ class AgentManager extends EventEmitter {
     if (!isChat(c)) body = DoneChecklist.withChecklistNote(body);
     // このリポジトリで学んだこと（.worktree-kanban/notes.md）を添える
     if (!isChat(c) && !isNoGit(c) && this.store.repoSettings(c.repoPath).learnNotes !== false) body = Learnings.withNotes(body, Learnings.readNotes(c.repoPath));
-    // このリポジトリの地図（.worktree-kanban/map.md）を、作業の前提としていちばん前に添える
-    if (!isChat(c) && !isNoGit(c) && this.usesRepoMap(c.repoPath)) body = RepoMap.withMap(body, RepoMap.readMap(c.repoPath));
     // 設計の判断の記録（ADR）の題名と場所の一覧を添える（新しいものから 30 件まで）
     if (!isChat(c) && !isNoGit(c)) {
       const rs = this.store.repoSettings(c.repoPath);
       if (rs.adr !== false) body = Adr.withAdrs(body, Adr.listRepoAdrs(c.repoPath, rs.adrDir));
     }
+    // このリポジトリの地図（.worktree-kanban/map.md）を、作業の前提としていちばん前に添える（ADR の一覧より前）
+    if (!isChat(c) && !isNoGit(c) && this.usesRepoMap(c.repoPath)) body = RepoMap.withMap(body, RepoMap.readMap(c.repoPath));
     const p = this.skillPrompt(c, c.skill, providers.withPersona(c.persona, inSpecCheck(c) ? this.withKindCheck(c, withSpecCheck(body)) : body));
     return c.relay && !isChat(c) ? buildRelayFirstPrompt(c, p) : p;
   }

@@ -5751,6 +5751,28 @@ const WT_KIND_LABEL = {
 // 初めて開いたリポジトリでエージェントが作り、新しいタスクの最初の指示に添えて渡す。人には新しく入った人向けの説明として見せる
 
 let repoMapDialogRedraw = null;
+
+// 地図の画面の「設計の判断（ADR）」の節: ADR の一覧（新しいものから。番号・題名・日付・要約）。押すとその ADR を開く
+function repoMapAdrsHtml(m) {
+  const list = (m && m.adrs) || [];
+  if (!list.length && !(m && m.adrEnabled)) return '';
+  const dir = `<code>${esc(`${(m && m.adrDir) || 'docs/adr'}/`)}</code>`;
+  const items = list
+    .slice()
+    .sort((a, b) => b.num - a.num)
+    .map(
+      (a) => `<li><button type="button" class="rm-adr" data-rel="${esc(a.rel)}" title="${esc(a.rel)}">
+        <span class="rm-adr-head"><span class="rm-adr-num">${esc(String(a.num).padStart(4, '0'))}</span><span class="rm-adr-title">${esc(a.title || a.rel)}</span>${a.date ? `<span class="rm-adr-date muted">${esc(a.date)}</span>` : ''}</span>
+        ${a.summary ? `<span class="rm-adr-sum muted">${esc(a.summary)}</span>` : ''}
+      </button></li>`,
+    )
+    .join('');
+  return `<section class="rm-adrs">
+    <h3>${tr('設計の判断（ADR）')}</h3>
+    <p class="muted small">${tr('「なぜこうなっているか」は {dir} の ADR（設計の判断の記録）を見てください。押すと開きます。', { dir })}</p>
+    ${list.length ? `<ul class="rm-adr-list">${items}</ul>` : `<p class="muted small">${tr('まだ ADR はありません。タスクがレビュー待ちになると、エージェントが下書きを書きます（承認すると {dir} にコミットします）。', { dir })}</p>`}
+  </section>`;
+}
 const repoMapKey = (m) => (m ? `${m.running ? 1 : 0}:${m.updatedAt || 0}:${m.error || ''}` : '');
 
 function openRepoMap() {
@@ -5764,11 +5786,14 @@ function openRepoMap() {
       let data = null;
       let editing = false;
       let shownKey = '';
+      // 「設計の判断（ADR）」の節から開いている ADR（{ rel, num, title, date, text }。null なら地図を出す）
+      let adr = null;
       const file = () => `<code>${esc((data && data.file) || '.worktree-kanban/map.md')}</code>`;
       const draw = () => {
         const box = $('rmBox');
         if (!box || !data) return;
         shownKey = repoMapKey(data);
+        if (adr) return drawAdr(box);
         const fmt = (t) => new Date(t).toLocaleString(I18n.locale());
         $('rmMeta').innerHTML = data.exists && !editing ? tr('{file}・{at} に更新', { file: file(), at: esc(fmt(data.updatedAt)) }) : '';
         let body;
@@ -5779,7 +5804,17 @@ function openRepoMap() {
         else body = `<p class="muted small">${tr('まだ地図がありません。「地図を作る」を押すと、エージェントがリポジトリを読んでまとめ、{file} に保存します。', { file: file() })}</p>`;
         if (data.error && !data.running && !editing) body = `<p class="rm-error">${tr('地図を作れませんでした: {message}', { message: esc(data.error) })}</p>${body}`;
         if (!data.enabled && !data.noGit && !editing) body += `<p class="muted small">${tr('プロジェクトの設定で地図を使わないようにしているので、タスクには渡していません。')}</p>`;
+        if (!data.noGit && !editing) body += repoMapAdrsHtml(data);
         box.innerHTML = body;
+        box.querySelectorAll('.rm-adr[data-rel]').forEach((b) => {
+          b.onclick = async () => {
+            const r = await run(() => api.readRepoAdr(b.dataset.rel));
+            if (!r || !$('rmBox')) return;
+            adr = r;
+            draw();
+            $('rmBox').scrollTop = 0;
+          };
+        });
         const acts = [];
         if (!data.noGit && editing) acts.push(`<button class="btn ghost" id="rmCancel">${tr('やめる')}</button>`, `<button class="btn" id="rmSave">${tr('保存')}</button>`);
         else if (!data.noGit && !data.running) {
@@ -5802,6 +5837,16 @@ function openRepoMap() {
           if (st) data = { ...data, ...st, running: true, error: '' };
           draw();
         };
+      };
+      // 開いた ADR を出す（「地図に戻る」で戻る。このマシンのリポジトリなら、エディタなどの既定のアプリでも開ける）
+      const drawAdr = (box) => {
+        $('rmMeta').innerHTML = `<code>${esc(adr.rel)}</code>${adr.date ? `・${esc(adr.date)}` : ''}`;
+        box.innerHTML = mdHtml(adr.text || '');
+        const acts = [`<button class="btn ghost" id="rmAdrBack">${tr('地図に戻る')}</button>`];
+        if (!viewingHost()) acts.push(`<button class="btn" id="rmAdrOpen" title="${esc(tr('ファイルを、この PC の既定のアプリで開きます'))}">${tr('ファイルを開く')}</button>`);
+        $('rmActions').innerHTML = acts.join('');
+        $('rmAdrBack').onclick = () => { adr = null; draw(); };
+        if ($('rmAdrOpen')) $('rmAdrOpen').onclick = () => run(() => api.openRepoAdr(adr.rel));
       };
       const load = async () => {
         const r = await run(() => api.getRepoMap());

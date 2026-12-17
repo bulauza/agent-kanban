@@ -104,6 +104,8 @@ contextBridge.exposeInMainWorld('api', {
   getRepoMap: () => call('repoMap:get'),
   generateRepoMap: () => call('repoMap:generate'),
   saveRepoMap: (text) => call('repoMap:save', { text }),
+  readRepoAdr: (rel) => call('repoMap:adr', { rel }),
+  openRepoAdr: (rel) => call('repoMap:openAdr', { rel }),
   approveSubtask: (id) => call('subtasks:approve', id),
   startSubtaskOnly: (id, key) => call('subtasks:startOne', { id, key }),
   moveSubtask: (id, key, to) => call('subtasks:move', { id, key, to }),

@@ -148,6 +148,80 @@ test('地図を作れなかったら理由を覚え、何も保存しない。gi
   assert.strictEqual(agents.repoMapStatus(plain).noGit, true);
 });
 
+test('repo-map: 地図を書いてもらう指示に ADR の一覧と置き場所を入れ、「設計の判断」の節を頼む', () => {
+  const adrs = [
+    { rel: 'docs/adr/0001-保存は-json.md', num: 1, title: '保存は JSON', date: '2026-12-01', summary: 'x' },
+    { rel: 'docs/adr/0002-api-は-ipc.md', num: 2, title: 'API は IPC', date: '', summary: '' },
+  ];
+  const p = RepoMap.buildMapPrompt({ facts: {}, adrs, adrDir: 'docs/adr' });
+  assert.match(p, /## 設計の判断の記録（ADR）\n- ADR の置き場所: docs\/adr\//);
+  // 新しいものから。日付があれば添える
+  assert.ok(p.indexOf('docs/adr/0002-api-は-ipc.md — API は IPC') < p.indexOf('docs/adr/0001-保存は-json.md — 保存は JSON（2026-12-01）'));
+  assert.match(p, /## 設計の判断: 「なぜこうなっているか」は docs\/adr\/ の ADR を見る/);
+  // まだ ADR がなくても、ADR を使う設定なら置き場所を伝える
+  const empty = RepoMap.buildMapPrompt({ facts: {}, adrs: [], adrDir: 'design/decisions' });
+  assert.match(empty, /ADR の置き場所: design\/decisions\/[\s\S]*ADR はまだありません/);
+  assert.match(empty, /「なぜこうなっているか」は design\/decisions\/ の ADR を見る/);
+  // ADR を切っていて、ファイルもなければ何も入れない
+  const none = RepoMap.buildMapPrompt({ facts: {}, adrs: [], adrDir: '' });
+  assert.doesNotMatch(none, /ADR/);
+  // 切っていてもファイルがあれば、一覧の場所から置き場所を出す
+  assert.match(RepoMap.buildMapPrompt({ facts: {}, adrs }), /ADR の置き場所: docs\/adr\//);
+  // 多ければ新しいものから 30 件まで
+  const many = Array.from({ length: 35 }, (_, i) => ({ rel: `docs/adr/${String(i + 1).padStart(4, '0')}-x.md`, num: i + 1, title: `t${i + 1}` }));
+  const t = RepoMap.adrText({ adrs: many, adrDir: 'docs/adr' });
+  assert.match(t, /0035-x\.md — t35/);
+  assert.doesNotMatch(t, /0005-x\.md/);
+  assert.match(t, /古いものがほかに 5 件/);
+});
+
+test('地図の画面に ADR の一覧を出し、一覧にあるものだけ開ける。地図を作るときにも ADR を渡す', async (t) => {
+  const log = path.join(os.tmpdir(), `wk-map-adr-args-${process.pid}.log`);
+  process.env.FAKE_ARGS_LOG = log;
+  t.after(() => {
+    delete process.env.FAKE_ARGS_LOG;
+    fs.rmSync(log, { force: true });
+  });
+  const { agents, store, repo } = setup();
+  const Adr = require('../src/adr');
+  // ADR がまだない
+  let m = agents.repoMapGet(repo);
+  assert.deepStrictEqual([m.adrs, m.adrDir, m.adrEnabled], [[], 'docs/adr', true]);
+  Adr.writeAdr(repo, 'docs/adr', { title: '保存は JSON にする', body: '# 保存は JSON にする\n\n- 日付: 2026-12-01\n\n## 決めたこと\nボードは JSON に保存する。\n\n## 選ばなかった案\nSQLite' });
+  Adr.writeAdr(repo, 'docs/adr', { title: 'API は IPC', body: '# API は IPC\n\n## 決めたこと\nレンダラからは IPC で呼ぶ。' });
+  // 番号・題名・日付・要約（絶対パスは画面に渡さない）
+  m = agents.repoMapGet(repo);
+  assert.strictEqual(m.adrs.length, 2);
+  assert.deepStrictEqual(m.adrs[0], { rel: 'docs/adr/0001-保存は-json-にする.md', num: 1, title: '保存は JSON にする', date: '2026-12-01', summary: 'ボードは JSON に保存する。' });
+  assert.strictEqual(m.adrs[1].num, 2);
+  assert.ok(m.adrs.every((a) => !('file' in a)));
+  // 押すと開ける
+  const r = agents.readRepoAdr(repo, m.adrs[0].rel);
+  assert.match(r.text, /## 選ばなかった案\nSQLite/);
+  assert.strictEqual(fs.realpathSync(r.file), fs.realpathSync(path.join(repo, 'docs', 'adr', '0001-保存は-json-にする.md')));
+  // 一覧にない場所は読まない
+  fs.writeFileSync(path.join(repo, 'secret.md'), 'secret');
+  assert.throws(() => agents.readRepoAdr(repo, '../secret.md'), /その ADR は見つかりませんでした/);
+  assert.throws(() => agents.readRepoAdr(repo, 'secret.md'), /その ADR は見つかりませんでした/);
+  // 地図を作るときの指示に ADR の一覧が入る
+  await agents.generateRepoMap(repo);
+  const call = fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).find((x) => x.kind === 'map');
+  assert.match(call.prompt, /docs\/adr\/0002-api-は-ipc\.md — API は IPC/);
+  assert.match(call.prompt, /「なぜこうなっているか」は docs\/adr\/ の ADR を見る/);
+  // タスクの最初の指示には、地図（いちばん前）と ADR の一覧の両方を添える
+  const [c] = agents.createTask({ title: '作業', prompt: '作業をする', agent: 'claude' });
+  assert.match(agents.firstPrompt(c), /^## このリポジトリの地図[\s\S]*## このリポジトリの設計の判断の記録（ADR）[\s\S]*docs\/adr\/0001-保存は-json-にする\.md — 保存は JSON にする[\s\S]*作業をする/);
+  // 置き場所を変えると、そちらを見る
+  store.setRepoSettings(repo, { adrDir: 'design/adr' });
+  m = agents.repoMapGet(repo);
+  assert.deepStrictEqual([m.adrs, m.adrDir], [[], 'design/adr']);
+  // ADR を切ると adrEnabled は false（ファイルがあれば一覧は出す）
+  store.setRepoSettings(repo, { adr: false, adrDir: 'docs/adr' });
+  m = agents.repoMapGet(repo);
+  assert.strictEqual(m.adrEnabled, false);
+  assert.strictEqual(m.adrs.length, 2);
+});
+
 test('リポジトリの地図の言葉は、4言語とも訳があり、差し込みが一致する', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'locales', 'repo-map.js'), 'utf8');
   const keys = [...src.matchAll(/^ {2}("(?:\\.|[^"\\])*"): \{/gm)].map((m) => JSON.parse(m[1]));
@@ -168,4 +242,10 @@ test('リポジトリの地図の言葉は、4言語とも訳があり、差し�
   const html = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'index.html'), 'utf8');
   assert.ok(html.indexOf('locales/repo-map.js') < html.indexOf('renderer.js'));
   assert.match(html, /id="repoMapBtn"/);
+  // 地図の画面の ADR の節は、言葉を tr() で出し、API は preload と遠隔操作の両方にある
+  const r = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'renderer.js'), 'utf8');
+  for (const k of ['設計の判断（ADR）', '地図に戻る', 'ファイルを開く']) assert.ok(r.includes(`tr('${k}')`), k);
+  const preload = fs.readFileSync(path.join(__dirname, '..', 'preload.js'), 'utf8');
+  assert.match(preload, /readRepoAdr: \(rel\) => call\('repoMap:adr'/);
+  assert.ok(require('../src/remote').PROXY_CHANNELS.has('repoMap:adr'));
 });
