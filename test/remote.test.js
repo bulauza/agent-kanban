@@ -35,7 +35,7 @@ test('main.js の操作は、転送するか・手元で動かすか・わざと
   const channels = [...src.matchAll(/\bhandle\('([^']+)'/g)].map((m) => m[1]);
   assert.ok(channels.length > 20);
   // ホストの画面にダイアログや Finder・外部のターミナル・エディタが出るだけなので、遠隔中は止める操作
-  const blocked = new Set(['repo:choose', 'repo:chooseParent', 'card:open', 'card:openEditor', 'terminal:openExternal', 'card:recapSave', 'card:recapShow', 'digest:recapSave', 'digest:recapShow', 'repoMap:openAdr']);
+  const blocked = new Set(['repo:choose', 'repo:chooseParent', 'card:open', 'gallery:reveal', 'card:openEditor', 'terminal:openExternal', 'card:recapSave', 'card:recapShow', 'digest:recapSave', 'digest:recapShow', 'repoMap:openAdr']);
   const unknown = channels.filter((ch) => !isProxyChannel(ch) && !isLocalChannel(ch) && !blocked.has(ch));
   assert.deepStrictEqual(unknown, [], `遠隔中に「この操作を使えません」になる操作があります: ${unknown.join(', ')}`);
 });

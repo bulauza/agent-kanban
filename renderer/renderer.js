@@ -5189,6 +5189,7 @@ VerifyView.init({ api, esc, settings: () => state.board.settings || {} });
 
 function openModal(html, onReady) {
   state.chatListOpen = false;
+  $('modalBox').className = 'modal-box'; // 前のダイアログが付けた大きさのクラス（成果物のギャラリーなど）を外す
   $('modalBox').classList.remove('search-modal'); // 検索の画面の印（ほかのダイアログには残さない）
   state.laterListOpen = false;
   $('modalBox').innerHTML = html;
@@ -9138,6 +9139,7 @@ $('detail').addEventListener('animationend', (e) => {
 });
 $('sessionsBtn').onclick = openSessionManager;
 $('worktreesBtn').onclick = openWorktreeCleanup;
+$('galleryBtn').onclick = () => GalleryView.open();
 $('repoMapBtn').onclick = openRepoMap;
 $('digestBtn').onclick = () => (typeof window.DigestView?.open === 'function' ? window.DigestView.open() : toast(tr('日・週のまとめを読み込めませんでした')));
 $('rcBtn').onclick = openRemoteSettings;
