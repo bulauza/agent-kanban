@@ -48,6 +48,7 @@ const BoardColumns = require('../renderer/board-columns');
 const AgentSprite = require('../renderer/agent-sprite');
 const ProgressEta = require('../renderer/progress-eta');
 const Budget = require('../renderer/budget');
+const Priority = require('./priority');
 const Later = require('../renderer/later');
 const DiffParse = require('../renderer/diff-parse');
 const DiffQuestion = require('../renderer/diff-question');
@@ -429,6 +430,9 @@ function inSpecCheck(c) {
 }
 const RESUME_PROMPT ='前回の作業は、アプリの終了で途中で中断されました。worktree の今の状態（git status / git diff など）を確かめて、中断したところから作業を続けてください。';
 const CHAT_RESUME_PROMPT = '前回の返事は、アプリの終了で途中で中断されました。中断したところから続けてください。';
+// 優先度の高いタスクに席を譲って一時停止したタスクを、席が空いて再開するとき
+const YIELD_RESUME_PROMPT = '優先度の高いタスクに席を譲るため、作業を一時停止していました。worktree の今の状態（git status / git diff など）を確かめて、止まったところから作業を続けてください。';
+const FOLDER_YIELD_RESUME_PROMPT = '優先度の高いタスクに席を譲るため、作業を一時停止していました。フォルダの今の状態を確かめて、止まったところから作業を続けてください。';
 const FOLDER_RESUME_PROMPT = '前回の作業は、アプリの終了で途中で中断されました。フォルダの今の状態を確かめて、中断したところから作業を続けてください。';
 
 // モデルを選んだ理由（画面に出す）
@@ -1012,6 +1016,10 @@ class AgentManager extends EventEmitter {
       c.questions = [];
       c.bgWaiting = false;
       c.bgTasks = [];
+      // 席を譲る途中・譲って待っていたところで終わった: 下で「中断」として扱う
+      delete c.yielding;
+      delete c.paused;
+      delete c.startNow;
       if (c.conflict) c.conflict.resolving = false;
       // 完了したタスクについての会話が途中だった: タスクは「完了」のまま（もう一度送れば続きを話せる）
       if (c.afterDone && (c.status === 'queued' || c.status === 'running')) {
@@ -1820,10 +1828,10 @@ class AgentManager extends EventEmitter {
     return cards;
   }
 
-  createTaskCards({ title, prompt, issue, session, skill, agent, model, fromChat, attachments: files, readOnly, repoPath, skipSpecCheck, scheduleId, scheduleTitle, slack, planReview }) {
+  createTaskCards({ title, prompt, issue, session, skill, agent, model, fromChat, attachments: files, readOnly, repoPath, skipSpecCheck, scheduleId, scheduleTitle, slack, planReview, priority }) {
     const s = this.store.settings;
     const repo = this.targetRepo(repoPath);
-    const extra = { repoPath: repo, skipSpecCheck, scheduleId, scheduleTitle, slack, planReview };
+    const extra = { repoPath: repo, skipSpecCheck, scheduleId, scheduleTitle, slack, planReview, priority };
     // 添付は先に確かめておく（カードごとに保存する）
     const parsed = attachments.parseAttachments(files);
     // 指定がなければ、そのプロジェクトで最初から選んでおくエージェント（カスタムエージェントのこともある）
@@ -1876,7 +1884,7 @@ class AgentManager extends EventEmitter {
 
   // 競争: 同じタスクを、設定のエージェントそれぞれのカードにする（使わない設定のエージェントは外す）
   // competeId: そのプロジェクトの競争の ID（空なら一覧の先頭）
-  createCompetition({ title, prompt, issue, session, skill, fromChat, parsed, competeId, repoPath, skipSpecCheck, scheduleId, scheduleTitle, slack }) {
+  createCompetition({ title, prompt, issue, session, skill, fromChat, parsed, competeId, repoPath, skipSpecCheck, scheduleId, scheduleTitle, slack, priority }) {
     const s = this.store.settings;
     const repo = this.targetRepo(repoPath);
     if (isNoGitRepo(s, repo)) throw new Error(tr('git で管理していないフォルダでは、競争は使えません（候補ごとに別の作業場所を作れないため）。ほかのエージェントを選んでください'));
@@ -1887,7 +1895,7 @@ class AgentManager extends EventEmitter {
     const group = crypto.randomBytes(4).toString('hex');
     const base = (title && title.trim()) || truncate(String(prompt || '').trim().split('\n')[0], 40);
     return list.map((x, index) =>
-      this.createCard({ title: `${base} [${whoShort(x.agent, x.persona)}]`, prompt, issue, session, skill, agent: x.agent, model: x.model, persona: x.persona, compete: { group, index, total: list.length, title: base, set: { id: set.id, name: set.name } }, fromChat, parsed, repoPath: repo, skipSpecCheck, scheduleId, scheduleTitle: scheduleTitle || base, slack }),
+      this.createCard({ title: `${base} [${whoShort(x.agent, x.persona)}]`, prompt, issue, session, skill, agent: x.agent, model: x.model, persona: x.persona, compete: { group, index, total: list.length, title: base, set: { id: set.id, name: set.name } }, fromChat, parsed, repoPath: repo, skipSpecCheck, scheduleId, scheduleTitle: scheduleTitle || base, slack, priority }),
     );
   }
 
@@ -1941,7 +1949,7 @@ class AgentManager extends EventEmitter {
     return a && providers.isEnabled(s, a) ? a : providers.defaultAgentOf(s);
   }
 
-  createCard({ title, prompt, issue, session, skill, agent, model, persona, relay, compete, fromChat, parsed, readOnly, repoPath, skipSpecCheck, scheduleId, scheduleTitle, slack, planReview }) {
+  createCard({ title, prompt, issue, session, skill, agent, model, persona, relay, compete, fromChat, parsed, readOnly, repoPath, skipSpecCheck, scheduleId, scheduleTitle, slack, planReview, priority }) {
     const s = this.store.settings;
     const repo = this.targetRepo(repoPath);
     if (!repo) throw new Error(tr('先にリポジトリを選んでください'));
@@ -1966,6 +1974,8 @@ class AgentManager extends EventEmitter {
       card.scheduleTitle = String(scheduleTitle || '').trim() || card.title;
     }
     if (slack) card.slack = slack;
+    // 優先度は「中」のときは持たない（前からのカードと同じ）
+    if (Priority.clean(priority) !== Priority.DEFAULT) card.priority = Priority.clean(priority);
     if (noGit) card.noGit = true;
     // ソースを変更しないタスク: git なしのフォルダと同じく、worktree・ブランチ・コミット・マージを使わず、
     // リポジトリのフォルダでそのまま動かす。終わったら確かめて「完了にする」で完了にする
@@ -3815,7 +3825,8 @@ class AgentManager extends EventEmitter {
     const max = Math.max(1, Number(this.store.settings.maxParallel) || 1);
     // 会話（チャット）は軽いので、同時実行数に数えずすぐに動かす（タスクが詰まっていても返事が来るように）
     let running = this.store.cards.filter((c) => c.status === 'running' && !isChat(c)).length;
-    const queued = this.store.cards.filter((c) => c.status === 'queued').sort((a, b) => a.queuedAt - b.queuedAt);
+    // 優先度の高いものから始める（同じなら待ち始めた順）。「今すぐ始める」で席を譲ってもらったタスクは、いちばん先
+    const queued = this.store.cards.filter((c) => c.status === 'queued').sort((a, b) => (b.startNow ? 1 : 0) - (a.startNow ? 1 : 0) || Priority.compareQueue(a, b, (x) => this.priorityOf(x)));
     for (const c of queued) {
       // 予算（金額）の上限に届いたタスクは起動しない（Pipeline の次の工程・CI の自動修正なども、確認してから）
       if (this.holdForBudget(c)) continue;
@@ -3825,11 +3836,105 @@ class AgentManager extends EventEmitter {
       }
       c.status = 'running';
       c.startedAt = Date.now();
+      delete c.paused; // 席を譲って待っていた: また動き出した
+      delete c.startNow;
       delete c.progressReport; // 進み具合の報告は実行ごと（前の実行の 100% を残さない）
       // Pipeline: 今の工程を最初に始めた時刻（追加指示で続けたときは変えない）
       if (c.relay && !isChat(c) && !c.relay.stepStartedAt) c.relay.stepStartedAt = c.startedAt;
       this.changed(c);
       this.launch(c).catch((err) => this.fail(c, err.message));
+    }
+    // 設定: 優先度「高」のタスクが上限で待っていたら、優先度の低いタスクに席を譲ってもらう
+    if (this.store.settings.yieldToHigh) this.yieldForWaiting(max);
+  }
+
+  // ---------- 優先度と、席を譲る（一時停止） ----------
+
+  // カードの優先度。サブタスク・Pipeline の並列の枝は、自分に付いていなければ親の優先度に従う
+  priorityOf(c) {
+    if (c && c.priority) return Priority.clean(c.priority);
+    const parent = (c && c.subtaskOf && this.store.card(c.subtaskOf.parent)) || (c && c.relay && c.relay.branchOf && this.store.card(c.relay.branchOf.parent));
+    return parent && parent !== c && parent.priority ? Priority.clean(parent.priority) : Priority.DEFAULT;
+  }
+
+  setPriority(id, priority) {
+    const c = this.must(id);
+    const p = Priority.clean(priority);
+    if (p === Priority.DEFAULT) delete c.priority;
+    else c.priority = p;
+    this.changed(c);
+    this.pump(); // 待っている順番を並べ直す
+    return p;
+  }
+
+  // 席を譲れる実行中のタスク（エージェントが動いているもの。会話・完了後の会話・コンフリクトの解消中・譲っている途中は外す）
+  yieldableRuns() {
+    return this.store.cards.filter((c) => c.status === 'running' && !isChat(c) && !c.afterDone && !c.yielding && !c.stopRequested && !c.conflict && this.procs.has(c.id));
+  }
+
+  // 上限で待っている優先度「高」のタスクの数だけ、優先度の低いタスクに席を譲ってもらう（譲っている途中の分は数えない）
+  yieldForWaiting(max) {
+    const running = this.store.cards.filter((c) => c.status === 'running' && !isChat(c)).length;
+    if (running < max) return;
+    const waiting = this.store.cards
+      .filter((c) => c.status === 'queued' && !isChat(c) && this.priorityOf(c) === 'high')
+      .sort((a, b) => Priority.compareQueue(a, b, (x) => this.priorityOf(x)));
+    let freeing = this.store.cards.filter((c) => c.yielding).length;
+    for (const w of waiting) {
+      if (freeing > 0) {
+        freeing--;
+        continue;
+      }
+      const v = Priority.pickYield(this.yieldableRuns(), this.priorityOf(w), (x) => this.priorityOf(x));
+      if (!v) break;
+      this.yieldRun(v, w);
+    }
+  }
+
+  // 待機中のタスクを、優先度の低い実行中のタスクに席を譲ってもらって、すぐに始める
+  startNow(id) {
+    const c = this.must(id);
+    if (c.status !== 'queued') throw new Error(tr('順番を待っているタスクではありません'));
+    const max = Math.max(1, Number(this.store.settings.maxParallel) || 1);
+    const running = this.store.cards.filter((x) => x.status === 'running' && !isChat(x)).length;
+    if (running < max || isChat(c)) return this.pump();
+    const v = Priority.pickYield(this.yieldableRuns(), this.priorityOf(c), (x) => this.priorityOf(x));
+    if (!v) throw new Error(tr('席を譲れる、優先度の低い実行中のタスクがありません'));
+    // 譲ってもらった席は、ほかの待機中より先にこのタスクが使う
+    c.startNow = true;
+    this.yieldRun(v, c);
+  }
+
+  // 実行中のタスクを一時停止する。作業をコミットしてから順番待ちに戻し（finish → requeueYielded）、席が空いたら続きから動かす
+  yieldRun(v, to) {
+    const child = this.procs.get(v.id);
+    if (!child) return;
+    v.yielding = { for: to.id, title: to.title, at: Date.now(), queuedAt: v.queuedAt || Date.now() };
+    this.log(v, 'system', tr('優先度の高いタスク「{title}」に席を譲るため、一時停止します。席が空いたら、続きから自動で再開します', { title: to.title }));
+    this.log(to, 'system', tr('優先度の低いタスク「{title}」に一時停止してもらい、席が空いたら始めます', { title: v.title }));
+    this.changed(v);
+    v.stopRequested = true;
+    this.denyAllPending(v.id, tr('優先度の高いタスクに席を譲るため、一時停止しました'));
+    killTree(child);
+  }
+
+  // 席を譲って止まったタスクを、順番待ちに戻す（同じ会話の続きから。会話が始まる前なら同じ指示で）
+  requeueYielded(c) {
+    const y = c.yielding;
+    delete c.yielding;
+    c.stopRequested = false;
+    this.addRunTime(c);
+    c.finishedAt = Date.now();
+    const resume = isNoGit(c) ? FOLDER_YIELD_RESUME_PROMPT : YIELD_RESUME_PROMPT;
+    const prompt = c.sessionId ? resume : c.lastPromptSent || this.firstPrompt(c);
+    const atts = c.sessionId ? null : c.lastAttachmentsSent || null;
+    c.paused = { at: Date.now(), for: y.for, title: y.title };
+    this.log(c, 'system', tr('一時停止しました。席が空いたら、続きから自動で再開します'));
+    this.enqueue(c, prompt, atts, { progressFollow: true });
+    // 同じ優先度のタスクの中では、もとの順番のまま（あとから入ったタスクに抜かされない）
+    if (c.status === 'queued') {
+      c.queuedAt = y.queuedAt;
+      this.changed(c);
     }
   }
 
@@ -4033,6 +4138,9 @@ class AgentManager extends EventEmitter {
 
   stop(id) {
     const c = this.must(id);
+    delete c.yielding; // 自分で止めた: 席を譲ったあとに順番待ちへ戻さない
+    delete c.paused;
+    delete c.startNow;
     if (c.status === 'queued') {
       if (c.afterDone) {
         c.afterDone = false;
@@ -4813,7 +4921,7 @@ class AgentManager extends EventEmitter {
     // recorded があるときは、引き継ぎ文を付けた送信文ではなく、戻した時点の指示を記録する
     const prompt = recorded ? recorded.prompt : (c.pendingPrompt || '');
     const handoffRun = !!(recorded && recorded.handoff);
-    if (prompt === RESUME_PROMPT || prompt === CHAT_RESUME_PROMPT || prompt === FOLDER_RESUME_PROMPT) return;
+    if ([RESUME_PROMPT, CHAT_RESUME_PROMPT, FOLDER_RESUME_PROMPT, YIELD_RESUME_PROMPT, FOLDER_YIELD_RESUME_PROMPT].includes(prompt)) return;
     if (!Checkpoints.shouldRecord(c)) return;
     let commit = null;
     if (!isChat(c) && !isNoGit(c) && c.worktreePath) {
@@ -5256,6 +5364,11 @@ class AgentManager extends EventEmitter {
         c.stopRequested = false;
         this.changed(c);
         return;
+      }
+      // 優先度の高いタスクに席を譲って止めた: レビューに回さず、順番待ちに戻す
+      if (c.yielding) {
+        if (!spawnError) return this.requeueYielded(c);
+        delete c.yielding;
       }
       let relayNext = false;
       let relayTo;

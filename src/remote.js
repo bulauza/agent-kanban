@@ -156,6 +156,8 @@ const PROXY_CHANNELS = new Set([
   'card:resume',
   'card:resumeAll',
   'card:dismissInterrupted',
+  'card:setPriority',
+  'card:startNow',
   'card:setBudget',
   'card:continueBudget',
   'card:dismissBudget',
