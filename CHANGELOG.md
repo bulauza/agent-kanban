@@ -4,7 +4,9 @@ Notable changes to Worktree Kanban (named Agent Kanban before 0.1.84). This file
 
 Each release that changes the app raises the last number of the version. There is no separate compatibility promise while the version is 0.x.
 
-## Unreleased
+## 0.3.0
+
+A large update: a new look, and many features that cut the time people keep agents waiting and the time spent on review. This section also covers the changes released in 0.2.x. A short summary is in [docs/releases/v0.3.0.md](docs/releases/v0.3.0.md) (Japanese).
 
 ### Added
 

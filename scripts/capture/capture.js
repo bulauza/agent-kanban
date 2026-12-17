@@ -11,7 +11,8 @@ const { features: gifFeatures, FEATURE_SIZE } = require('./features');
 const ROOT = path.join(__dirname, '..', '..');
 const LANGS = ['en', 'ja', 'es', 'fr', 'zh'];
 const SIZE = { width: 1680, height: 960 };
-const VERSION = '0.1.84';
+// ヘッダーに出す版の番号（package.json に合わせる）
+const VERSION = require('../../package.json').version;
 const args = process.argv.slice(2);
 const opt = (name) => {
   const a = args.find((x) => x.startsWith(`--${name}=`));

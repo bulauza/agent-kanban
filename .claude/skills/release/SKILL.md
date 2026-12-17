@@ -38,5 +38,6 @@ GitHub Actions ではビルド・リリースをしないので、手元の Mac 
 
 - 公開は外に出る操作なので、必ずユーザーの OK をもらってから 5 に進む
 - バージョンは `scripts/next-version.js` が決める。0.2.0 のように大きく上げたいときは、package.json の version をその番号にして main に入れてから出す
+- Release の説明は `scripts/release-notes.js` がコミットからまとめる。大きな版などで手で書いたまとめを出したいときは、`docs/releases/v<版>.md`（例: `docs/releases/v0.3.0.md`）を main に入れておくと、コミットの一覧の代わりにその文章を使う（ダウンロードの表と Full Changelog は今までどおり付く）
 - 直す流れがいらず、今の main をそのまま出すだけでよいときは、代わりに `scripts/release-local.sh` でもよい（もう一度ビルドしてから公開する）
 - ビルドだけを確かめたいとき（公開しないとき）は `/build-apps review` を使う

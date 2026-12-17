@@ -6,7 +6,10 @@
 // - コミットは、件名の前置き（README: / CI: など）と変わったファイルで「アプリの変更」「ドキュメント」「開発・ビルドまわり」に分ける
 // - アプリの変更のうち、件名に「修正」「不具合」「されない」などがあるものは「不具合の修正」にする
 // - できたファイルを渡すと、OS ごとのダウンロードの表を付ける
+// - docs/releases/v<版>.md があれば、コミットの一覧の代わりにその文章（手で書いたまとめ）を使う。
+//   大きな版（0.3.0 など）で、変更をざっくりまとめて伝えたいときに置く
 const { execFileSync } = require('child_process');
+const fs = require('fs');
 const path = require('path');
 const { parse, APP_PATHS } = require('./next-version');
 
@@ -60,9 +63,9 @@ function classify(c) {
 
 /**
  * @param {{ version: string, prevTag: string|null, repo: string|null,
- *           commits: { subject: string, files: string[] }[], assets?: string[] }} p
+ *           commits: { subject: string, files: string[] }[], assets?: string[], summary?: string|null }} p
  */
-function buildNotes({ version, prevTag, repo, commits, assets = [] }) {
+function buildNotes({ version, prevTag, repo, commits, assets = [], summary = null }) {
   const groups = Object.fromEntries(SECTIONS.map(([k]) => [k, []]));
   const seen = new Set();
   // git log は新しい順なので、古い順に並べ直して読みやすくする
@@ -77,18 +80,23 @@ function buildNotes({ version, prevTag, repo, commits, assets = [] }) {
   }
 
   const out = [];
-  const total = SECTIONS.reduce((n, [k]) => n + groups[k].length, 0);
-  out.push(prevTag ? `${prevTag} からの変更点です。` : 'はじめてのリリースです。');
-  out.push('');
-  if (!total) {
-    out.push('- 細かな調整');
+  if (summary && summary.trim()) {
+    // 手で書いたまとめがあれば、コミットの一覧の代わりに使う
+    out.push(summary.trim(), '');
+  } else {
+    const total = SECTIONS.reduce((n, [k]) => n + groups[k].length, 0);
+    out.push(prevTag ? `${prevTag} からの変更点です。` : 'はじめてのリリースです。');
     out.push('');
-  }
-  for (const [k, title] of SECTIONS) {
-    if (!groups[k].length) continue;
-    out.push(`## ${title}`, '');
-    for (const t of groups[k]) out.push(`- ${t}`);
-    out.push('');
+    if (!total) {
+      out.push('- 細かな調整');
+      out.push('');
+    }
+    for (const [k, title] of SECTIONS) {
+      if (!groups[k].length) continue;
+      out.push(`## ${title}`, '');
+      for (const t of groups[k]) out.push(`- ${t}`);
+      out.push('');
+    }
   }
 
   const names = assets.map((a) => path.basename(a));
@@ -105,6 +113,15 @@ function buildNotes({ version, prevTag, repo, commits, assets = [] }) {
 
   if (repo && prevTag) out.push(`**Full Changelog**: https://github.com/${repo}/compare/${prevTag}...v${version}`);
   return `${out.join('\n').trim()}\n`;
+}
+
+/** docs/releases/v<版>.md（手で書いたまとめ）を読む。なければ null */
+function readSummary(root, version) {
+  try {
+    return fs.readFileSync(path.join(root, 'docs', 'releases', `v${version}.md`), 'utf8');
+  } catch {
+    return null;
+  }
 }
 
 /** origin の URL から owner/repo を取り出す */
@@ -159,7 +176,8 @@ if (require.main === module) {
   } catch {
     repo = null;
   }
-  process.stdout.write(buildNotes({ version, prevTag, repo, commits, assets }));
+  const summary = readSummary(root, version);
+  process.stdout.write(buildNotes({ version, prevTag, repo, commits, assets, summary }));
 }
 
-module.exports = { buildNotes, classify, cleanSubject, previousTag, repoFromUrl };
+module.exports = { buildNotes, classify, cleanSubject, previousTag, readSummary, repoFromUrl };

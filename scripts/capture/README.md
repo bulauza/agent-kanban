@@ -1,6 +1,6 @@
 # README 用の画面と GIF を撮る
 
-実際のアプリを起動して、`docs/images/<言語>/` に画面（18枚）、`demo.gif`、機能ごとの GIF（`feature-<名前>.gif`、14本）を作ります。言語は en / ja / es / fr / zh です。
+実際のアプリを起動して、`docs/images/<言語>/` に画面（20枚。承認と質問の画面 `inbox`・タイムライン `timeline` を含む）、`demo.gif`、機能ごとの GIF（`feature-<名前>.gif`、14本）を作ります。言語は en / ja / es / fr / zh です。
 
 画面に渡すデータは架空のものに差し替えます。`preload.js` のチャンネルをすべて差し替えるので、エージェントや GitHub などの外部サービスは動きません。
 
