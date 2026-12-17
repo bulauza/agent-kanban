@@ -235,7 +235,10 @@ function toast(msg, kind = 'error') {
   t.textContent = msg;
   t.className = `toast ${kind}`;
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => t.classList.add('hidden'), kind === 'error' ? 8000 : 3000);
+  toast.timer = setTimeout(() => {
+    Motion.fadeOut(t);
+    t.classList.add('hidden');
+  }, kind === 'error' ? 8000 : 3000);
 }
 async function run(fn, okMsg) {
   try {
@@ -1046,6 +1049,8 @@ function renderBoard() {
   // 作り直すとスクロールが先頭に戻るので、ボードと各列の位置を覚えておいて戻す
   const boardEl = $('board');
   const boardScroll = [boardEl.scrollLeft, boardEl.scrollTop];
+  // 状態が変わって列を移ったカードを、前の位置から動かす（FLIP）ために、描き直す前の位置を覚える
+  const motionBefore = Motion.snapshot(boardEl);
   const colScroll = {};
   const scrollKey = (sec, list) => `${sec.dataset.col}|${sec.dataset.lane || ''}|${list.closest('[data-slot]')?.dataset.slot || ''}`;
   boardEl.querySelectorAll('.column[data-col]').forEach((sec) => {
@@ -1078,6 +1083,9 @@ function renderBoard() {
     });
   });
   [boardEl.scrollLeft, boardEl.scrollTop] = boardScroll;
+  Motion.play(boardEl, motionBefore);
+  // ドラッグ中に描き直したら、落とせる列の印を付け直す
+  if (boardDragId) markDropTargets();
   AgentSprite.drawNow();
 }
 
@@ -1109,7 +1117,7 @@ function groupFamilies(sorted) {
 }
 // 列の中身。レーンが2つ以上あれば、上下に区切って出す（withEmpty: 空のときに「なし」を出す）
 function columnInnerHtml(list, col, withEmpty) {
-  const empty = () => (withEmpty ? `<div class="col-empty">${col.stage === 'todo' ? tr('「＋ 新しいタスク」から追加') : tr('なし')}</div>` : '');
+  const empty = () => (withEmpty ? emptyColumnHtml(col) : '');
   if (col.lanes.length <= 1) return `<div class="cards">${list.map(cardHtml).join('') || empty()}</div>`;
   const cfg = boardConfig();
   const laneOf = new Map(list.map((c) => [c.id, (BoardColumns.placeOf(cfg, c) || {}).lane]));
@@ -1122,6 +1130,17 @@ function columnInnerHtml(list, col, withEmpty) {
       </div>`;
     })
     .join('')}</div>`;
+}
+
+// 空の列: 待っているロボットと、次にやることのひとこと
+function emptyColumnHtml(col) {
+  const hint = {
+    todo: tr('「＋ 新しいタスク」で、エージェントに最初の仕事を頼みましょう'),
+    running: tr('Todo のカードをここへドラッグすると、エージェントが動き出します'),
+    review: tr('エージェントの作業が終わると、ここで確かめてもらうのを待ちます'),
+    done: tr('レビューが済んでマージしたタスクが、ここに並びます'),
+  }[col.stage] || tr('カードが来るのを待っています');
+  return `<div class="col-empty mo-empty">${Motion.robotSvg()}<span class="mo-hint">${esc(hint)}</span></div>`;
 }
 
 // 対応が必要なものを上に、あとは新しい順
@@ -1252,17 +1271,52 @@ function canDropCard(c, to, slot) {
 }
 let boardDragId = null;
 let boardDragLane = null; // スイムレーンで、ドラッグを始めた段（スプリントの ID か 'none'）
+let boardDragGrab = null; // カードのどこを掴んだか（置いたあと、落とした位置から動かすのに使う）
+let boardDragFrom = ''; // ドラッグを始めた場所（Motion.placeKey）
 $('board').addEventListener('dragstart', (e) => {
   const el = e.target.closest('.card');
   if (!el) return;
   boardDragId = el.dataset.id;
   boardDragLane = el.closest('[data-lane]')?.dataset.lane || null;
   e.dataTransfer.setData('text/plain', el.dataset.id);
+  // 持ち上げたカードは少し傾けて影を濃くする。落とせる列には印を付ける
+  boardDragGrab = Motion.liftCard(e, el);
+  boardDragFrom = Motion.placeKey(el);
+  markDropTargets();
 });
 $('board').addEventListener('dragend', () => {
   boardDragId = null;
   boardDragLane = null;
+  clearDropTargets();
   $('board').querySelectorAll('.column.drop, .col-slot.drop, [data-cycle-drop].drop').forEach((x) => x.classList.remove('drop'));
+});
+// ドラッグ中: 落とせる列（どれかのレーンに落とせればよい）に印を付ける。見た目だけで、落とせるかは dragover で決める
+function markDropTargets() {
+  const c = card(boardDragId);
+  const boardEl = $('board');
+  boardEl.classList.add('mo-drag-active');
+  boardEl.querySelectorAll('.column[data-col]').forEach((col) => {
+    const slots = [...col.querySelectorAll('[data-slot]')];
+    const ok = slots.length ? slots.some((s) => boardDropPlan(c, col, s)) : !!boardDropPlan(c, col, null);
+    col.classList.toggle('mo-can-drop', ok);
+  });
+  // 描き直したあとも、元の場所は「抜けた跡」に見せる
+  if (c) boardEl.querySelector(`.card[data-id="${CSS.escape(c.id)}"]`)?.classList.add('mo-dragging');
+}
+function clearDropTargets() {
+  const boardEl = $('board');
+  boardEl.classList.remove('mo-drag-active');
+  boardEl.querySelectorAll('.mo-can-drop').forEach((x) => x.classList.remove('mo-can-drop'));
+  boardEl.querySelectorAll('.card.mo-dragging').forEach((x) => x.classList.remove('mo-dragging'));
+}
+// ドラッグ中にボードが描き直されると、掴んだカードが外れて dragend がボードまで届かないことがある。
+// ドラッグ中はマウスの移動が来ないので、来たらドラッグは終わっている。印が残らないように片付ける
+document.addEventListener('mousemove', () => {
+  if (!$('board').classList.contains('mo-drag-active')) return;
+  boardDragId = null;
+  boardDragLane = null;
+  clearDropTargets();
+  $('board').querySelectorAll('.column.drop, .col-slot.drop').forEach((x) => x.classList.remove('drop'));
 });
 // 落とす先の列（スイムレーンでは段も）に動かせるか: 列の移動・段の移動のどちらかがあり、どちらも動かせること
 function boardDropPlan(c, col, slotEl) {
@@ -1311,6 +1365,8 @@ $('board').addEventListener('drop', async (e) => {
     e.preventDefault();
     cy.classList.remove('drop');
     boardDragId = null;
+    clearDropTargets();
+    Fx.sound('click');
     return CycleView.dropOn(c, cy.dataset.cycleDrop);
   }
   const col = e.target.closest('.column[data-col]');
@@ -1321,7 +1377,11 @@ $('board').addEventListener('drop', async (e) => {
   const plan = boardDropPlan(c, col, e.target.closest('[data-slot]'));
   const from = boardDragLane;
   boardDragId = null;
+  clearDropTargets();
   if (!plan) return;
+  // 置いた音を鳴らし、次に新しい列で描いたとき、落とした位置から動かして弾ませる
+  Fx.sound('click');
+  if (c && boardDragGrab) Motion.expectLanding(c.id, boardDragFrom, { left: e.clientX - boardDragGrab.dx, top: e.clientY - boardDragGrab.dy });
   if (plan.moveLane) await CycleView.moveLane(c, from, plan.lane);
   if (plan.moveCol) moveCardTo(c, plan.to, plan.slot);
 });
@@ -4307,6 +4367,7 @@ function openModal(html, onReady) {
 function closeModal() {
   // 設定画面の上の Issue ダイアログで gh にログインしたかもしれないので、後ろの gh の欄も確かめ直す
   const ghDialog = state.view === 'settings' && !$('modal').classList.contains('hidden') && $('modal').querySelector('#ghPanel');
+  if (!$('modal').classList.contains('hidden')) globalThis.Motion?.fadeOut($('modal')); // 閉じる動き（写しをフェードで消す）
   $('modal').classList.add('hidden');
   state.chatListOpen = false;
   if (ghDialog) refreshGh();
