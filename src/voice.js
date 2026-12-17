@@ -157,7 +157,7 @@ async function transcribe(audio, { settings = {}, lang = '', detectFn = detect, 
     }
     return cleanOutput(text);
   } finally {
-    fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
+    await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 }
 

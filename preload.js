@@ -57,6 +57,7 @@ contextBridge.exposeInMainWorld('api', {
   setVoiceConfig: (cfg) => call('voice:setConfig', cfg || {}),
   askMic: () => call('voice:askMic'),
   transcribe: (audio) => call('voice:transcribe', { audio }),
+  estimateTask: (p) => call('card:estimate', p),
   updateCard: (p) => call('card:update', p),
   createFromIssues: (p) => call('card:createFromIssues', p),
   createChat: (p) => call('chat:create', p),
@@ -116,6 +117,8 @@ contextBridge.exposeInMainWorld('api', {
   deleteSchedule: (id) => call('schedules:delete', { id }),
   // start が true で「今すぐ実行」、false で「タスクだけ作成」。作ったカードの ID を返す
   runSchedule: (a, b) => call('schedules:run', scheduleArg(a, b)),
+  previewDigest: (p) => call('digest:preview', p),
+  postDigest: (p) => call('digest:post', p),
   // サイクル（期間とゴールを持つ、タスクのまとまり）: { name, startDate, endDate, goal } / { id, ...変える項目, done } / タスクを入れるサイクル
   createCycle: (p) => call('cycles:create', p),
   updateCycle: (id, p) => call('cycles:update', { ...(p || {}), id }),
@@ -129,6 +132,9 @@ contextBridge.exposeInMainWorld('api', {
   deleteSessions: (ids) => call('sessions:delete', { ids }),
   logs: (id) => call('card:logs', id),
   diff: (id) => call('card:diff', id),
+  askDiff: (id, input) => call('card:askDiff', { ...(input || {}), id }),
+  deleteDiffQuestion: (id, qid) => call('card:deleteDiffQuestion', { id, qid }),
+  diffTour: (id) => call('card:diffTour', id),
   worktree: (id) => call('card:worktree', id),
   // 古い worktree の片付け: 一覧と大きさ（node_modules を含む）／選んだものをまとめて消す
   worktreeUsage: (opts) => call('worktrees:usage', opts || {}),
@@ -139,6 +145,11 @@ contextBridge.exposeInMainWorld('api', {
   visualCompareResult: (id) => call('card:visualCompareResult', id),
   visualCompareLogin: () => call('visualCompare:login'),
   visualCompareSetPassword: (password) => call('visualCompare:setPassword', { password }),
+  // タスクの振り返り（GIF・スライド）
+  recap: (id, opts) => call('card:recap', { ...(opts || {}), id }),
+  recapResult: (id) => call('card:recapResult', id),
+  recapSave: (id, kind) => call('card:recapSave', { id, kind }),
+  recapShow: (id) => call('card:recapShow', id),
   stopScript: (id) => call('card:stopScript', id),
   merge: (id, opts) => call('card:merge', { id, ...(opts || {}) }),
   queueMerge: (id, opts) => call('card:queueMerge', { id, ...(opts || {}) }),

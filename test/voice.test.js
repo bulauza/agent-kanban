@@ -131,7 +131,6 @@ test('transcribe: ffmpeg で wav にしてから Whisper に渡し、書かれ�
   assert.strictEqual(calls[0][0], '/bin/ffmpeg');
   assert.deepStrictEqual(calls[0][1].slice(-7), ['-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', path.join(dir, 'voice.wav')]);
   assert.strictEqual(calls[1][0], '/bin/whisper-cli');
-  await new Promise((r) => setTimeout(r, 50));
   assert.strictEqual(fs.existsSync(dir), false);
 });
 
