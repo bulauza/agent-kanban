@@ -22,6 +22,8 @@
     bot: '<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4"/><circle cx="12" cy="3" r="1"/><path d="M9 13v2M15 13v2"/><path d="M2 13v2M22 13v2"/>',
     note: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/>',
     zap: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
+    // 音声で指示する（マイク）
+    mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1"/><path d="M12 18v4M8 22h8"/>',
     wrench: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94z"/>',
     compare: '<path d="M12 3v18"/><path d="M5 7h14"/><path d="M5 7l-3 7a3 3 0 0 0 6 0z"/><path d="M19 7l-3 7a3 3 0 0 0 6 0z"/><path d="M8 21h8"/>',
     lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
@@ -36,12 +38,15 @@
     // スマホから使う（ヘッダーのボタン）
     phone: '<rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/>',
     monitor: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
+    // エディタで開く（< / >）
+    code: '<path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/>',
     terminal: '<rect x="2" y="4" width="20" height="16" rx="2"/><path d="m6 9 3 3-3 3M12 15h5"/>',
     paperclip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
     file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/>',
     image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>',
     clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
     menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+    timeline: '<path d="M3 4v16"/><path d="M7 7h8"/><path d="M10 12h10"/><path d="M6 17h6"/>',
     calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',
     play: '<path d="M7 4.5v15a.5.5 0 0 0 .77.42l11.5-7.5a.5.5 0 0 0 0-.84L7.77 4.08A.5.5 0 0 0 7 4.5z" fill="currentColor"/>',
     pause: '<rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor"/><rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor"/>',
@@ -93,7 +98,7 @@
   const AGENT_ICON = { claude: 'claude', codex: 'codex', antigravity: 'antigravity', gemini: 'gemini', cursor: 'cursor', opencode: 'opencode', copilot: 'copilot', amp: 'amp', pi: 'pi', droid: 'droid' };
 
   // 通知の種類ごとのアイコン
-  const NOTIF = { permission: 'lock', question: 'question', awaiting: 'chat', review: 'eye', failed: 'alert', done: 'checkCircle', skill: 'bulb', similar: 'compare', learn: 'bulb', proposal: 'bulb', conflict: 'conflict', schedule: 'calendar', budget: 'pause', budgetTime: 'clock' };
+  const NOTIF = { permission: 'lock', question: 'question', awaiting: 'chat', review: 'eye', failed: 'alert', done: 'checkCircle', skill: 'bulb', similar: 'compare', learn: 'bulb', proposal: 'bulb', human: 'users', conflict: 'conflict', schedule: 'calendar', budget: 'pause', budgetTime: 'clock', overlap: 'conflict', later: 'clock' };
 
   function icon(name, cls) {
     const p = PATHS[name];

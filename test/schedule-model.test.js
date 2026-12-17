@@ -212,6 +212,7 @@ test('cleanSchedule: 足りない項目を初期値でそろえる', () => {
     rule: { kind: 'daily', hour: 9, minute: 0 },
     issues: null,
     suggest: null,
+    digest: null,
     enabled: true,
     catchUp: false,
     createdAt: now,

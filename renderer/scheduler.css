@@ -58,3 +58,22 @@
 .sched-wd input:checked + span { background: var(--accent); border-color: var(--accent); color: #fff; }
 .sched-wd input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
 .sched-sources { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+
+/* 日・週のまとめ（renderer/digest-view.js） */
+.digest-opts {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.digest-opts .field {
+  flex: 1 1 200px;
+}
+.digest-text {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 260px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+}

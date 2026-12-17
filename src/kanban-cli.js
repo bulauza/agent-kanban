@@ -27,8 +27,9 @@ Board
 
 Create and run
   create <prompt...> [--title T] [--repo P] [--agent A] [--model M] [--skill S]
-         [--pipeline NAME|ID] [--read-only] [--permission-mode M | --bypass] [--start]
+         [--pipeline NAME|ID] [--read-only] [--permission-mode M | --bypass] [--priority P] [--start]
                                  Create a task (in Todo unless --start). Use "-" as the prompt to read it from stdin
+                                 P: high, normal, low (default normal). Waiting tasks start in priority order
                                  M: default, acceptEdits, plan, bypassPermissions (defaults to the project setting).
                                  --bypass is --permission-mode bypassPermissions: no approval is asked at all
   pipelines [--repo P]           List the Pipelines of a repository
@@ -273,7 +274,7 @@ async function run(client, pos, opts, io = {}) {
       else if (opts.prompt) prompt = opts.prompt;
       if (!prompt.trim()) throw new ApiError(`Usage: wtk ${cmd} ${cmd === 'run-pipeline' ? '<NAME|ID> ' : ''}<prompt...>  (or "-" to read from stdin)`);
       const repo = await defaultRepo(client, opts, { forCreate: true });
-      const r = await client.invoke('api:create', { repo, title: opts.title, prompt, agent: opts.agent, model: opts.model, skill: opts.skill, pipeline, readOnly: !!opts['read-only'], permissionMode: opts.bypass ? 'bypassPermissions' : opts['permission-mode'], start: cmd === 'run-pipeline' || !!opts.start });
+      const r = await client.invoke('api:create', { repo, title: opts.title, prompt, agent: opts.agent, model: opts.model, skill: opts.skill, pipeline, readOnly: !!opts['read-only'], permissionMode: opts.bypass ? 'bypassPermissions' : opts['permission-mode'], priority: opts.priority, start: cmd === 'run-pipeline' || !!opts.start });
       return out(r, r.tasks.map(taskLine).join('\n'));
     }
     case 'pipelines': {

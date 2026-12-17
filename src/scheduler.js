@@ -5,6 +5,8 @@
 // - Issue の監視（s.issues）は、時刻になったら GitHub の Issue を読み、新しい Issue 1件につきカードを1枚作る
 // - 改善の提案（s.suggest）は、時刻になったら、そのリポジトリで動いているタスクがなくなるのを待って（空いている時間に）
 //   リポジトリを見て、改善の候補を「提案」のカードにする。提案は人が選ぶまで開始しない
+// - 日・週のまとめ（s.digest）は、時刻になったらカードは作らずに、まとめの文章を作って Slack・Notion に投稿する（src/digest.js）。
+//   設定の「日・週のまとめを使う」がオフのあいだは見送る
 const { EventEmitter } = require('events');
 const crypto = require('crypto');
 const fs = require('fs');
@@ -16,7 +18,7 @@ const TICK_MS = 30 * 1000;
 // 改善の提案で、動いているタスクが終わるのを待つ上限（これを過ぎるか、次の予定の時刻になったら見送る）
 const IDLE_WAIT_MS = 6 * 60 * 60 * 1000;
 // 登録・編集で変えられる項目（履歴や次回の日時は、ここからは変えられない）
-const EDIT_KEYS = ['title', 'prompt', 'skill', 'agent', 'model', 'readOnly', 'rule', 'enabled', 'catchUp', 'suggest'];
+const EDIT_KEYS = ['title', 'prompt', 'skill', 'agent', 'model', 'readOnly', 'rule', 'enabled', 'catchUp', 'suggest', 'digest'];
 
 // まだ終わっていないカードか（Pipeline の親は、並列の枝やサブタスクを待つあいだ review の列にいる）
 function isBusy(c) {
@@ -37,11 +39,13 @@ class Scheduler extends EventEmitter {
    * @param {object} deps.agents AgentManager（createTask / createFromWatchedIssue / listIssues / start / notify / shuttingDown を使う）
    * @param {() => number} [deps.now] 今の時刻
    * @param {(dir: string) => boolean} [deps.exists] フォルダがあるか
+   * @param {object} [deps.digest] src/digest.js の DigestRunner（enabled / post を使う）。なければ、まとめは失敗にする
    */
-  constructor({ store, agents, now = Date.now, exists = fs.existsSync, setTimer = setInterval, clearTimer = clearInterval }) {
+  constructor({ store, agents, digest = null, now = Date.now, exists = fs.existsSync, setTimer = setInterval, clearTimer = clearInterval }) {
     super();
     this.store = store;
     this.agents = agents;
+    this.digest = digest;
     this.now = now;
     this.exists = exists;
     this.setTimer = setTimer;
@@ -79,7 +83,7 @@ class Scheduler extends EventEmitter {
     const now = this.now();
     const form = { repoPath: input.repoPath || this.store.settings.repoPath, sourceCardId: input.sourceCardId };
     for (const k of EDIT_KEYS) form[k] = input[k];
-    form.issues = issueForm(input.issues, null, now);
+    form.issues = form.digest ? null : issueForm(input.issues, null, now);
     const err = scheduleError(form);
     if (err) throw new Error(err);
     if (form.enabled !== false && nextRun(form.rule, now) === null) throw new Error(tr('実行する日時が過ぎています。これからの日時を入力してください'));
@@ -96,6 +100,7 @@ class Scheduler extends EventEmitter {
     const next = { ...s };
     for (const k of EDIT_KEYS) if (patch[k] !== undefined) next[k] = patch[k];
     if (patch.issues !== undefined) next.issues = issueForm(patch.issues, s.issues, now);
+    if (next.digest) next.issues = null;
     const err = scheduleError(next);
     if (err) throw new Error(err);
     const sameRule = JSON.stringify(cleanRule(next.rule)) === JSON.stringify(s.rule);
@@ -131,6 +136,19 @@ class Scheduler extends EventEmitter {
     this.changed(s.id);
     if (res.error) throw new Error(res.error);
     return res.cards;
+  }
+
+  /**
+   * 日・週のまとめを今すぐ作って投稿する（「今すぐ実行」）。次回の予定はそのまま
+   * @returns {Promise<string>} 結果の文
+   */
+  async runDigest(id) {
+    const s = this.must(id);
+    if (this.agents.shuttingDown) throw new Error(tr('アプリを終了しています'));
+    const res = await this.fireDigest(s);
+    if (this.alive(s)) this.changed(s.id);
+    if (res.error) throw new Error(res.error);
+    return res.message;
   }
 
   /**
@@ -171,7 +189,8 @@ class Scheduler extends EventEmitter {
       if (!s.enabled || s.nextRunAt === null || s.nextRunAt > now) continue;
       try {
         // 確認は時間がかかるので待たずに進む。読み終わる前に次の tick が来ないよう、次回の日時は先に進める
-        if (s.issues) checks.push(this.checkDue(s));
+        if (s.digest) checks.push(this.digestDue(s, now));
+        else if (s.issues) checks.push(this.checkDue(s));
         else if (s.suggest) {
           const r = this.suggestDue(s, now);
           if (r === 'wait') continue; // 動いているタスクが終わるまで、次回へは進めない
@@ -305,6 +324,56 @@ class Scheduler extends EventEmitter {
   // 改善の提案で、動いているタスクが終わるのを待っているか（画面に出す）
   isWaitingIdle(id) {
     return this.idleWait.has(id);
+  }
+
+  // 時刻になったまとめを、状況に応じて投稿するか見送る
+  async digestDue(s, now) {
+    const due = s.nextRunAt;
+    if (now - due > LATE_MS && !s.catchUp) {
+      this.record(s, { at: due, status: 'missed', message: tr('予定の時刻にアプリが動いていなかったため、見送りました') });
+      return;
+    }
+    if (!this.digest || !this.digest.enabled()) {
+      this.record(s, { at: now, status: 'skipped', message: tr('日・週のまとめが設定でオフのため、見送りました') });
+      return;
+    }
+    try {
+      const { error } = await this.fireDigest(s);
+      if (!this.alive(s)) return;
+      if (error) this.alert(s, error);
+      this.changed(s.id);
+    } catch (e) {
+      console.error(`スケジュール ${s.id} のまとめに失敗しました`, e);
+    }
+  }
+
+  // まとめを作って投稿し、結果を記録する。{ message, error } を返す（例外は出さない）
+  async fireDigest(s) {
+    const at = this.now();
+    const failed = (error) => {
+      if (this.alive(s)) this.record(s, { at, status: 'failed', message: error });
+      return { message: '', error };
+    };
+    if (!this.digest) return failed(tr('まとめを作れませんでした'));
+    let res;
+    try {
+      res = await this.digest.post({ period: s.digest.period, scope: s.digest.scope, repoPath: s.repoPath, targets: s.digest.targets });
+    } catch (e) {
+      return failed(e.message);
+    }
+    if (!this.alive(s)) return { message: '', error: '' };
+    const names = res.posted.map((t) => (t === 'slack' ? 'Slack' : 'Notion')).join(tr('・'));
+    if (!res.posted.length) return failed(res.errors.join('\n'));
+    s.lastRunAt = at;
+    s.lastCardId = '';
+    const message = tr('まとめを {targets} に投稿しました', { targets: names });
+    if (res.errors.length) {
+      const error = `${message}\n${res.errors.join('\n')}`;
+      this.record(s, { at, status: 'failed', message: error });
+      return { message, error };
+    }
+    this.record(s, { at, status: 'ok', message });
+    return { message, error: '' };
   }
 
   // 消されたスケジュールや、終了中のアプリでは、続けない

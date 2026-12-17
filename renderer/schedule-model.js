@@ -6,6 +6,7 @@
 //   rule,                      繰り返し（下の RULE の形）
 //   issues,                    Issue の監視のときの設定（下の ISSUES の形）。通常のスケジュールは null
 //   suggest,                   改善の提案のときの設定（下の SUGGEST の形）。通常のスケジュールは null
+//   digest,                    日・週のまとめのときの設定（下の DIGEST の形）。通常のスケジュールは null
 //   enabled,                   false なら動かさない（nextRunAt も null）
 //   catchUp,                   予定から大きく遅れたときに、起動後に1回だけ実行する
 //   createdAt, updatedAt,
@@ -33,6 +34,10 @@
 // SUGGEST（時刻になったら、作業中のタスクがなくなるのを待ってリポジトリを見て、改善の候補を「提案」列に並べる。開始はしない）:
 //   { sources,                  見る手がかり（SUGGEST_SOURCES の1つ以上）
 //     max }                     1回に出す提案の上限（1〜SUGGEST_MAX_LIMIT）
+// DIGEST（時刻になったら、カードは作らずに、まとめの文章を作って投稿する。src/digest.js）:
+//   { period,                   'day'（この24時間）/ 'week'（この7日間）
+//     scope,                    'repo'（このプロジェクト）/ 'all'（すべてのプロジェクト）
+//     targets }                 投稿先 'slack' / 'notion' を1つ以上
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -54,6 +59,9 @@
   const MAX_TIME = 8.64e15; // Date で表せる最後の時刻
   const INTERVAL_MIN = 1; // N分おきの範囲。チェックのタイマーが30秒おきなので、これより細かくしても意味がない
   const INTERVAL_MAX = 24 * 60;
+  const DIGEST_PERIODS = ['day', 'week'];
+  const DIGEST_SCOPES = ['repo', 'all'];
+  const DIGEST_TARGETS = ['slack', 'notion'];
   const ISSUE_BATCH = 10; // 1回の確認で作るカードの上限。残りは次回へ回す（Issue が一度に大量に作られても、カードで埋まらないように）
   const SEEN_MAX = 500;
   // 改善の提案で見る手がかり: TODO / FIXME のコメント・lint の警告・古い依存・不安定なテスト・カバレッジの低い所
@@ -213,6 +221,17 @@
     };
   }
 
+  /** 日・週のまとめの設定を整える。まとめでなければ null */
+  function cleanDigest(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const targets = Array.isArray(raw.targets) ? raw.targets : [];
+    return {
+      period: DIGEST_PERIODS.includes(raw.period) ? raw.period : 'day',
+      scope: DIGEST_SCOPES.includes(raw.scope) ? raw.scope : 'repo',
+      targets: DIGEST_TARGETS.filter((t) => targets.includes(t)),
+    };
+  }
+
   /**
    * 改善の提案の設定を整える
    * @returns {object|null} 提案のスケジュールでなければ null
@@ -240,12 +259,13 @@
     const prompt = str(raw.prompt).trim();
     const enabled = raw.enabled !== false;
     const nextRunAt = enabled ? timeOrNull(raw.nextRunAt) || nextRun(rule, now) : null;
-    const issues = cleanIssueWatch(raw.issues, timeOrNull(raw.createdAt) || now);
-    const suggest = issues ? null : cleanSuggest(raw.suggest); // Issue の監視と改善の提案は、どちらか1つ
+    const digest = cleanDigest(raw.digest);
+    const issues = digest ? null : cleanIssueWatch(raw.issues, timeOrNull(raw.createdAt) || now);
+    const suggest = issues || digest ? null : cleanSuggest(raw.suggest); // Issue の監視・日・週のまとめ・改善の提案は、どれか1つ
     return {
       id: str(raw.id).trim(),
       repoPath,
-      title: str(raw.title).trim() || (suggest ? tr('改善の提案') : '') || [...prompt.split('\n')[0].trim()].slice(0, TITLE_MAX).join('') || (issues ? tr('Issue の監視') : ''),
+      title: str(raw.title).trim() || (suggest ? tr('改善の提案') : '') || [...prompt.split('\n')[0].trim()].slice(0, TITLE_MAX).join('') || (issues ? tr('Issue の監視') : digest ? tr('日・週のまとめ') : ''),
       prompt,
       skill: str(raw.skill).trim(),
       agent: str(raw.agent).trim(),
@@ -254,6 +274,7 @@
       rule,
       issues,
       suggest,
+      digest,
       enabled: enabled && nextRunAt !== null,
       catchUp: raw.catchUp === true,
       createdAt: timeOrNull(raw.createdAt) || now,
@@ -285,7 +306,9 @@
   function scheduleError(input) {
     const i = input || {};
     if (!str(i.repoPath).trim()) return tr('先にリポジトリを選んでください');
-    if (!i.issues && !i.suggest && !str(i.prompt).trim()) return tr('指示を入力してください'); // Issue の監視では指示は Issue から、改善の提案では手がかりから作る
+    if (i.digest) {
+      if (!cleanDigest(i.digest).targets.length) return tr('まとめの投稿先を1つ以上選んでください');
+    } else if (!i.issues && !i.suggest && !str(i.prompt).trim()) return tr('指示を入力してください'); // Issue の監視では指示は Issue から、改善の提案では手がかりから作る
     const kind = i.rule && i.rule.kind;
     if (cleanRule(i.rule)) return '';
     if (kind === 'once') return tr('実行する日時を入力してください');
@@ -309,6 +332,10 @@
     SUGGEST_SOURCES,
     SUGGEST_MAX_DEFAULT,
     SUGGEST_MAX_LIMIT,
+    DIGEST_PERIODS,
+    DIGEST_SCOPES,
+    DIGEST_TARGETS,
+    cleanDigest,
     cleanRule,
     nextRun,
     describeRule,
