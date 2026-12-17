@@ -749,6 +749,20 @@ body.resizing-row { cursor: row-resize; user-select: none; }
 .b-ci-ok { background: color-mix(in srgb, var(--ok) 20%, transparent); color: var(--ok); font-weight: 600; }
 .b-ci-wait { background: color-mix(in srgb, var(--muted) 20%, transparent); color: var(--muted); font-weight: 600; }
 .ci-failed { margin-top: 4px; display: flex; flex-wrap: wrap; gap: 4px; }
+/* テスト結果 */
+.card-tests { margin-top: 6px; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; font-size: 12px; color: var(--muted); }
+.card-tests svg { width: 13px; height: 13px; color: var(--ok); }
+.card-tests.has-fail svg { color: var(--err); }
+.card-tests .btn { margin-left: auto; }
+.t-pass { color: var(--ok); }
+.t-fail, .t-new { color: var(--err); font-weight: 600; }
+.t-zero { color: var(--muted); }
+.t-sep { color: var(--muted); opacity: .6; }
+.d-tests { margin: 0 0 12px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
+.t-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.t-head b { margin-right: 6px; }
+.t-list { margin: 4px 0; padding-left: 18px; max-height: 220px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
+.t-list .mono { overflow-wrap: anywhere; }
 .card.conflicting { border-left-color: var(--err); border-color: color-mix(in srgb, var(--err) 55%, transparent); }
 .cf-box { margin-top: 10px; padding: 10px 12px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--err) 50%, transparent); background: color-mix(in srgb, var(--err) 7%, var(--panel)); }
 .cf-box.ok { border-color: color-mix(in srgb, var(--ok) 50%, transparent); background: color-mix(in srgb, var(--ok) 7%, var(--panel)); }

@@ -483,6 +483,8 @@ test('CI が失敗したら、エージェントが直して push し、通っ�
   // 同じコミットで2度は扱わない
   await agents.checkPullRequests();
   assert.strictEqual(c.status, 'review');
+  // CI の結果はテスト結果にも載る
+  assert.deepStrictEqual([c.testReport.ci.passed, c.testReport.ci.failed, c.testReport.ci.failedTests], [0, 1, ['Test / test']]);
 
   // 手で頼むと、失敗したチェックを渡して動かし、終わったら push する
   agents.fixCi(c.id);
