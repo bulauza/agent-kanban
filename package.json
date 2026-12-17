@@ -83,6 +83,9 @@
         "!node_modules/node-pty/prebuilds/win32-*/**"
       ],
       "category": "public.app-category.developer-tools",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "Used to dictate task instructions. The audio is transcribed by Whisper on this Mac and is not sent anywhere."
+      },
       "identity": "-",
       "hardenedRuntime": false,
       "gatekeeperAssess": false

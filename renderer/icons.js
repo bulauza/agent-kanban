@@ -22,6 +22,8 @@
     bot: '<rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 8V4"/><circle cx="12" cy="3" r="1"/><path d="M9 13v2M15 13v2"/><path d="M2 13v2M22 13v2"/>',
     note: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/>',
     zap: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
+    // 音声で指示する（マイク）
+    mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1"/><path d="M12 18v4M8 22h8"/>',
     wrench: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94z"/>',
     compare: '<path d="M12 3v18"/><path d="M5 7h14"/><path d="M5 7l-3 7a3 3 0 0 0 6 0z"/><path d="M19 7l-3 7a3 3 0 0 0 6 0z"/><path d="M8 21h8"/>',
     lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
@@ -93,7 +95,7 @@
   const AGENT_ICON = { claude: 'claude', codex: 'codex', antigravity: 'antigravity', gemini: 'gemini', cursor: 'cursor', opencode: 'opencode', copilot: 'copilot', amp: 'amp', pi: 'pi', droid: 'droid' };
 
   // 通知の種類ごとのアイコン
-  const NOTIF = { permission: 'lock', question: 'question', awaiting: 'chat', review: 'eye', failed: 'alert', done: 'checkCircle', skill: 'bulb', similar: 'compare', learn: 'bulb', conflict: 'conflict', schedule: 'calendar', budget: 'pause', budgetTime: 'clock' };
+  const NOTIF = { permission: 'lock', question: 'question', awaiting: 'chat', review: 'eye', failed: 'alert', done: 'checkCircle', skill: 'bulb', similar: 'compare', learn: 'bulb', conflict: 'conflict', schedule: 'calendar', budget: 'pause', budgetTime: 'clock', overlap: 'conflict' };
 
   function icon(name, cls) {
     const p = PATHS[name];
