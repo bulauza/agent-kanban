@@ -33,6 +33,7 @@ const Learnings = require('./learnings');
 const RepoMap = require('./repo-map');
 const ModelRouting = require('./model-routing');
 const DoneChecklist = require('./done-checklist');
+const DesignRef = require('./design-ref');
 const Checkpoints = require('./checkpoints');
 const { SCRIPT_KINDS, SCRIPT_SETTINGS, PORT_START, PORT_END, PORT_COUNT, portsFree, cleanScript, appendOutput, startScript } = require('./worktree-scripts');
 const { SHARED_REL } = require('./shared-settings');
@@ -2015,10 +2016,22 @@ class AgentManager extends EventEmitter {
     return promptWithSkill(agent, name, prompt, info);
   }
 
+  // デザインの説明を添える（src/design-ref.js）。画面の比較が ON なら、あとでアプリが比べることも伝える
+  withDesign(c, body) {
+    const rs = this.store.repoSettings(c.repoPath);
+    const pages = require('./visual-compare').parsePages(rs.visualComparePages);
+    const designs = DesignRef.designsOf(c, pages);
+    if (!designs.length) return body;
+    const compare = rs.visualCompare === true && !!String(rs.runScript || '').trim();
+    return DesignRef.withDesignNote(body, designs, { compare, toAgentPath: wsl.parseWslPath(c.repoPath || '') ? (p) => wsl.toLinux(p) : undefined });
+  }
+
   // 最初の指示（スキル・Pipelineの担当の説明を付けたもの）
   firstPrompt(c) {
     // 仕様の確認中は、開発を始める前に内容が足りているかを判断してもらう指示を付ける
     let body = this.withAttachments(c, withChatContext(c.chatContext, c.prompt), c.attachments);
+    // デザイン（指示に付けた画像・Figma のリンク）があれば、それに合わせて作ってもらう
+    if (!isChat(c)) body = this.withDesign(c, body);
     // サブタスクが決まっていれば順番を決めてもらい、決まっていなければ、分けたほうがよいときに提案してもらう
     if (c.subtasks && c.subtasks.phase === 'plan') body = Subtasks.withPlanNote(c.subtasks.items, body);
     // 提案は、開発を始める前の相談（仕様の確認）の一部として頼む

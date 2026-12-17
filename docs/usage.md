@@ -78,6 +78,15 @@ When the agent finishes and the task goes to review, it marks each item "met" or
 
 After a follow-up instruction, the agent is shown the current checklist and asked to add or change items for the follow-up and report them again. The agent writes the checklist as a ` ```done-checklist ` block (JSON) at the end of its reply; the block is not shown in the chat.
 
+
+### Build from a design file and compare with the design
+
+Attach a Figma link or a design image to the instructions and the agent's first message gets a note to build to that design (layout, spacing, colors, font sizes and so on). An image counts as a design when the instructions mention words such as "design", "mock" or "Figma", or when its file name looks like one (`top-mock.png`). The agent reads Figma links through the Figma MCP when it is available.
+
+With "Compare screens before and after the change" turned on under Settings → Scripts, a task that becomes ready for review also gets the design and the built screen (the task's dev server captured at the design's width) side by side with differences in red, in the **Screens** tab. The **Design** list in that tab chooses which designs to compare and against which page (a plain image can be turned into a design there too). Comparing with a Figma frame needs a `node-id` in the link (select the frame and use "Copy link") and a Figma personal access token under Settings → Scripts.
+
+For tasks with a design, the agent is asked to include a "Matches the design" item in the done criteria checklist, and the app rewrites that item from the comparison: met when every design differs by no more than "Max difference to count as Matches the design" (10% by default), otherwise unverified, with the percentage for each design as evidence.
+
 ### Test results on the card
 
 Test results are read from the output of the setup and run scripts and from the PR's CI, and the card shows "◯ passed / ◯ failed / ◯ newly failed". "Newly failed" means tests that did not fail in the previous result from the same source (script or CI); it is 0 for the first result.

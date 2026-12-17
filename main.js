@@ -963,6 +963,7 @@ app.whenReady().then(async () => {
         return { width, height, data: img.toBitmap() };
       },
       encode: ({ width, height, data }) => nativeImage.createFromBitmap(data, { width, height }).toPNG(),
+      resize: (png, width) => nativeImage.createFromBuffer(png).resize({ width, quality: 'best' }).toPNG(),
     });
     let vcTimer = null;
     agents.on('changed', () => {
@@ -1703,7 +1704,7 @@ app.whenReady().then(async () => {
     return { branches, current, hasOrigin };
   });
   handle('settings:update', (patch) => {
-    const allowed = ['portStart', 'portCount', 'baseBranch', 'permissionMode', 'allowedTools', 'model', 'claudePath', 'maxParallel', 'defaultSkill', 'integration', 'issueProvider', 'issueComments', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'suggestSkillsOnDone', 'promptLint', 'deleteSessionsOnMerge', 'specCheck', 'autoModel', 'modelTierCheck', 'modelTierCheckDays', 'learnNotes', 'repoMap', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'setupScript', 'teardownScript', 'runScript', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'agentVerify', 'defaultAgent', 'codexPath', 'codexModel', 'antigravityPath', 'antigravityModel', 'geminiPath', 'geminiModel', 'cursorPath', 'cursorModel', 'opencodePath', 'opencodeModel', 'copilotPath', 'copilotModel', 'ampPath', 'ampModel', 'piPath', 'piModel', 'droidPath', 'droidModel', 'relaySteps', 'relayFlow', 'relayFlows', 'relayFlowId', 'competeAgents', 'competeCustomAgents', 'competes', 'customAgents', 'orchestration', 'enabledAgents', 'skillsOffAgents', 'budgetUsd', 'budgetMinutes', 'digestEnabled', 'weeklyResetDay', 'weeklyResetTime', 'cycleView', 'progressScene'];
+    const allowed = ['portStart', 'portCount', 'baseBranch', 'permissionMode', 'allowedTools', 'model', 'claudePath', 'maxParallel', 'defaultSkill', 'integration', 'issueProvider', 'issueComments', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'suggestSkillsOnDone', 'promptLint', 'deleteSessionsOnMerge', 'specCheck', 'autoModel', 'modelTierCheck', 'modelTierCheckDays', 'learnNotes', 'repoMap', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'setupScript', 'teardownScript', 'runScript', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'visualCompareDesignMax', 'agentVerify', 'defaultAgent', 'codexPath', 'codexModel', 'antigravityPath', 'antigravityModel', 'geminiPath', 'geminiModel', 'cursorPath', 'cursorModel', 'opencodePath', 'opencodeModel', 'copilotPath', 'copilotModel', 'ampPath', 'ampModel', 'piPath', 'piModel', 'droidPath', 'droidModel', 'relaySteps', 'relayFlow', 'relayFlows', 'relayFlowId', 'competeAgents', 'competeCustomAgents', 'competes', 'customAgents', 'orchestration', 'enabledAgents', 'skillsOffAgents', 'budgetUsd', 'budgetMinutes', 'digestEnabled', 'weeklyResetDay', 'weeklyResetTime', 'cycleView', 'progressScene'];
     if (patch && 'budgetUsd' in patch) patch = { ...patch, budgetUsd: Budget.cleanUsd(patch.budgetUsd) };
     if (patch && 'budgetMinutes' in patch) patch = { ...patch, budgetMinutes: Budget.cleanMinutes(patch.budgetMinutes) };
     if (patch && 'branchNamingRule' in patch) patch = { ...patch, branchNamingRule: String(patch.branchNamingRule || '').trim() };
@@ -1726,6 +1727,7 @@ app.whenReady().then(async () => {
     if (patch && 'ciAutoFix' in patch) patch = { ...patch, ciAutoFix: !!patch.ciAutoFix };
     if (patch && 'reviewAutoFix' in patch) patch = { ...patch, reviewAutoFix: !!patch.reviewAutoFix };
     if (patch && 'visualCompare' in patch) patch = { ...patch, visualCompare: !!patch.visualCompare };
+    if (patch && 'visualCompareDesignMax' in patch) patch = { ...patch, visualCompareDesignMax: require('./src/design-ref').cleanMaxPercent(patch.visualCompareDesignMax) };
     if (patch && 'agentVerify' in patch) patch = { ...patch, agentVerify: !!patch.agentVerify };
     for (const [k, max] of [['visualComparePages', 2000], ['visualCompareLoginPath', 500], ['visualCompareUsername', 500]]) if (patch && k in patch) patch = { ...patch, [k]: require('./src/store').cleanVisualText(patch[k], max) };
     if (patch && 'sprintBranch' in patch) patch = { ...patch, sprintBranch: !!patch.sprintBranch };
@@ -2070,6 +2072,11 @@ app.whenReady().then(async () => {
   // 動作確認の録画（GIF は data URL）
   handle('card:agentVerifyResult', (id) => agentVerify.images(id));
   handle('visualCompare:setPassword', ({ password } = {}) => visualCompare.setPassword(store.settings.repoPath, String(password || '').slice(0, 1000)));
+  // デザインとの比較: カードのデザインの一覧・比べるか／比べるページ・Figma のアクセストークン（画面には有無だけを返す）
+  handle('card:designs', (id) => visualCompare.designs(id));
+  handle('card:designSettings', ({ id, patch } = {}) => visualCompare.setDesignSettings(id, patch));
+  handle('visualCompare:figma', () => visualCompare.figmaState());
+  handle('visualCompare:setFigmaToken', ({ token } = {}) => visualCompare.setFigmaToken(String(token || '').slice(0, 500)));
   handle('card:runScript', ({ id, kind }) => agents.startScriptNow(id, kind));
   handle('card:stopScript', (id) => agents.stopScriptNow(id));
   handle('card:merge', async ({ id, target, createNew, keep, push }) => {

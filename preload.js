@@ -157,6 +157,10 @@ contextBridge.exposeInMainWorld('api', {
   agentVerifyResult: (id) => call('card:agentVerifyResult', id),
   visualCompareLogin: () => call('visualCompare:login'),
   visualCompareSetPassword: (password) => call('visualCompare:setPassword', { password }),
+  designs: (id) => call('card:designs', id),
+  setDesignSettings: (id, patch) => call('card:designSettings', { id, patch }),
+  figmaState: () => call('visualCompare:figma'),
+  setFigmaToken: (token) => call('visualCompare:setFigmaToken', { token }),
   // タスクの振り返り（GIF・スライド）
   recap: (id, opts) => call('card:recap', { ...(opts || {}), id }),
   recapResult: (id) => call('card:recapResult', id),
