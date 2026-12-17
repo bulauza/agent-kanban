@@ -1574,6 +1574,89 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 /* 「学んだこと」の提案 */
 .d-learn .ln-item { margin: 6px 0 8px; }
 .d-learn .ln-text { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: inherit; }
+
+/* 承認と質問をまとめて片付ける画面（renderer/inbox-view.js） */
+.inbox-count { margin-left: 6px; font-size: 11px; padding: 0 6px; border-radius: 999px; background: var(--warn); color: #000; font-weight: 700; }
+.inbox-btn.active { background: var(--panel-2); }
+.inbox-view { flex: 1; min-width: 0; padding: 14px; overflow: auto; }
+.inbox { max-width: 920px; margin: 0 auto; }
+.ib-head { display: flex; align-items: center; gap: 10px; }
+.ib-head h2 { margin: 0; font-size: 18px; display: flex; align-items: center; gap: 6px; }
+.ib-keys { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 8px 0 12px; }
+.inbox kbd { font-family: var(--mono); font-size: 10.5px; padding: 0 5px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; background: var(--panel-2); color: var(--text); }
+.ib-list { display: flex; flex-direction: column; gap: 10px; }
+.ib-entry { padding: 10px 12px; border-radius: var(--radius); border: 1px solid var(--line); background: var(--panel); border-left: 4px solid var(--line); }
+.ib-entry.ib-permission, .ib-entry.ib-group { border-left-color: var(--warn); }
+.ib-entry.ib-question { border-left-color: #b57bff; }
+.ib-entry.ib-spec { border-left-color: #3fb6c9; }
+.ib-entry.sel { box-shadow: 0 0 0 2px var(--accent); }
+.ib-entry details { margin-bottom: 6px; }
+.ib-entry summary { cursor: pointer; color: var(--muted); font-size: 12px; }
+.ib-entry pre { font-family: var(--mono); font-size: 11.5px; background: var(--bg); padding: 8px; border-radius: 6px; max-height: 240px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+.ib-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; margin-bottom: 6px; }
+.ib-repo { display: inline-flex; align-items: center; gap: 3px; padding: 0 6px; border-radius: 999px; background: var(--panel-2); color: var(--muted); }
+.ib-task { font-weight: 600; cursor: pointer; color: var(--text); text-decoration: none; }
+.ib-task:hover { text-decoration: underline; }
+.ib-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+/* 押しやすく、見た目もそろえたボタン（主なボタンは高さ 40px、まとまりの中の1行のボタンは 32px）
+   許可: 緑のグラデーション / 拒否: 赤の淡い色 / 常に許可: 青の淡い色 / 回答: 青のグラデーション / 答えずに続ける: 灰色 */
+.ib-btn, .ib-btn-one {
+  --b: var(--line); --t: var(--text);
+  position: relative; display: inline-flex; align-items: center; gap: 7px;
+  border: 1px solid color-mix(in srgb, var(--b) 55%, transparent); color: var(--t);
+  background: color-mix(in srgb, var(--b) 12%, var(--panel));
+  font-weight: 600; letter-spacing: 0.01em; cursor: pointer;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  transition: transform 0.12s ease, box-shadow 0.12s ease, background 0.12s ease, border-color 0.12s ease, filter 0.12s ease;
+}
+.ib-btn { min-height: 40px; padding: 7px 16px 7px 14px; font-size: 13.5px; border-radius: 12px; }
+.ib-btn-one { min-height: 32px; min-width: 72px; padding: 4px 12px 4px 10px; font-size: 12.5px; border-radius: 999px; justify-content: center; }
+.ib-btn .ic, .ib-btn-one .ic { margin: 0; width: 1.1em; height: 1.1em; stroke-width: 2.4; }
+.ib-btn:hover, .ib-btn-one:hover {
+  transform: translateY(-1px); border-color: var(--b);
+  background: color-mix(in srgb, var(--b) 20%, var(--panel));
+  box-shadow: 0 6px 16px -6px color-mix(in srgb, var(--b) 70%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+.ib-btn:active, .ib-btn-one:active { transform: translateY(0); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18); filter: brightness(0.96); }
+.ib-btn:focus-visible, .ib-btn-one:focus-visible { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--b) 45%, transparent); }
+/* 色の付いたボタン（許可・回答）は、塗りつぶしのグラデーション */
+.ib-btn.allow, .ib-btn-one.allow, .ib-btn.primary {
+  color: #fff; border-color: transparent;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--b) 88%, #fff), var(--b) 55%, color-mix(in srgb, var(--b) 85%, #000));
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.18);
+}
+.ib-btn.allow:hover, .ib-btn-one.allow:hover, .ib-btn.primary:hover {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--b) 80%, #fff), color-mix(in srgb, var(--b) 92%, #fff) 55%, var(--b));
+}
+.ib-btn.allow, .ib-btn-one.allow { --b: var(--ok); color: #05301a; text-shadow: 0 1px 0 rgba(255, 255, 255, 0.25); }
+.ib-btn.primary { --b: var(--accent); }
+.ib-btn.deny, .ib-btn-one.deny { --b: var(--err); --t: var(--err); }
+.ib-btn.always { --b: var(--accent); --t: var(--accent); }
+.ib-btn.skip { --b: var(--muted); --t: var(--text); }
+/* ボタンの中のキーの印は、ボタンの色になじむ半透明のチップ */
+.inbox .ib-btn kbd {
+  margin-left: 2px; padding: 0 6px; min-width: 18px; text-align: center; font-size: 10.5px; line-height: 18px;
+  border: 1px solid color-mix(in srgb, currentColor 30%, transparent); border-radius: 6px;
+  background: color-mix(in srgb, currentColor 12%, transparent); color: inherit; text-shadow: none;
+}
+.ib-btn.allow kbd, .ib-btn.primary kbd { background: rgba(255, 255, 255, 0.28); border-color: rgba(255, 255, 255, 0.4); }
+.ib-btn.primary kbd { color: #fff; }
+@media (prefers-reduced-motion: reduce) {
+  .ib-btn, .ib-btn-one { transition: none; }
+  .ib-btn:hover, .ib-btn-one:hover { transform: none; }
+}
+.ib-actions .deny-reason { flex: 1; min-width: 180px; min-height: 40px; box-sizing: border-box; padding: 7px 12px; font-size: 13px; border-radius: 12px; }
+.ib-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ib-row { padding: 8px 10px; border-radius: 6px; background: var(--panel-2); display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; align-items: center; }
+.ib-row .ib-meta { margin-bottom: 0; grid-column: 1; }
+.ib-row .perm-summary { margin-bottom: 0; grid-column: 1; }
+.ib-row-actions { display: flex; gap: 8px; grid-column: 2; grid-row: 1 / span 2; }
+.ib-qform { margin-top: 0; }
+.ib-entry .q-opts { counter-reset: ib-opt; }
+.ib-entry .q-opt:not(.other) { counter-increment: ib-opt; }
+.ib-entry.sel .q-item.ib-cur .q-opt:not(.other)::before { content: counter(ib-opt); font-family: var(--mono); font-size: 10.5px; padding: 0 5px; border: 1px solid var(--line); border-radius: 4px; background: var(--panel); align-self: center; }
+.ib-entry.sel .q-item.ib-cur > .q-head { color: var(--accent); }
+.inbox .ib-empty { margin: 48px auto 0; }
 /* 計画の確認（実装の前に計画を見る） */
 .plan-box .plan-text { width: 100%; box-sizing: border-box; font-family: var(--mono, ui-monospace, monospace); font-size: 12px; line-height: 1.5; min-height: 180px; resize: vertical; }
 .plan-box .plan-feedback { width: 100%; box-sizing: border-box; margin-top: 6px; resize: vertical; }
