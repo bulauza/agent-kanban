@@ -198,6 +198,8 @@ const PROXY_CHANNELS = new Set([
   'card:runScript',
   'card:stopScript',
   'card:merge',
+  'card:queueMerge',
+  'card:unqueueMerge',
   'card:pr',
   'card:prDraft',
   'card:discard',

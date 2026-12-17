@@ -50,6 +50,8 @@ const API_CHANNELS = new Set([
   'card:logs',
   'card:diff',
   'card:merge',
+  'card:queueMerge',
+  'card:unqueueMerge',
   'card:pr',
   'card:prDraft',
   'card:discard',

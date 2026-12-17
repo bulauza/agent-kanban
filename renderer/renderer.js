@@ -597,6 +597,7 @@ function cardHtml(c) {
       ${c.readOnly ? tr('<div class="card-skill-row"><span class="readonly-chip" title="ソースを変更しないタスク: worktree を作らず、ファイルを書き換えるツールを止めて動かします。確かめたら「完了にする」で完了にします">{v}ソース変更なし</span></div>', { v: (icon('lock')) }) : ''}
       ${c.skill ? tr('<div class="card-skill-row"><span class="skill-chip small" title="最初の指示で使うスキル">{v}/{skill}</span></div>', { v: (icon('zap')), skill: (esc(c.skill)) }) : ''}
       ${c.error && c.status === 'failed' ? `<div class="card-err">${icon('alert')}<span>${esc(c.error)}</span></div>` : ''}
+      ${c.mergeQueueError && !c.mergeQueue && (c.status === 'review' || c.status === 'failed') ? `<div class="card-err" title="${esc(c.mergeQueueError)}">${icon('alert')}<span>${esc(tr('マージキューから外れました: {reason}', { reason: c.mergeQueueError.split('\n')[0] }))}</span></div>` : ''}
       ${showCardSprite(c) ? spriteCanvasHtml(c, 'mini') : ''}
       ${cardEtaHtml(c)}
       ${cardBgHtml(c)}
@@ -677,6 +678,26 @@ function spriteCanvasHtml(c, kind) {
   return `<canvas class="agent-sprite ${kind}" data-sprite="${kind}" data-id="${esc(c.id)}" aria-hidden="true"></canvas>`;
 }
 
+// マージキュー（マージの順番待ち）: 同じリポジトリのキューで何番目か（1から）
+function mergeQueuePos(c) {
+  if (!c || !c.mergeQueue) return 0;
+  const list = state.board.cards.filter((x) => x.mergeQueue && x.repoPath === c.repoPath).sort((a, b) => a.mergeQueue.at - b.mergeQueue.at);
+  return list.indexOf(c) + 1;
+}
+function mergeQueueText(c) {
+  const q = c.mergeQueue;
+  if (!q) return '';
+  if (q.state !== 'running') return tr('マージキュー {n} 番目', { n: mergeQueuePos(c) });
+  if (q.step === 'setup') return tr('マージキュー: テスト中（セットアップ）');
+  if (q.step === 'run') return tr('マージキュー: テスト中（実行スクリプト）');
+  if (q.step === 'merge') return tr('マージキュー: マージ中');
+  return tr('マージキュー: {target} に追いついています', { target: q.target });
+}
+function mergeQueueChipHtml(c) {
+  if (!c.mergeQueue) return '';
+  return `<span class="orch-chip mqueue${c.mergeQueue.state === 'running' ? ' active' : ''}" title="${esc(tr('順番が来たら {target} に追いついて、テスト（セットアップ・実行のスクリプト）が通ったらマージします', { target: c.mergeQueue.target }))}">${icon('merge')}${esc(mergeQueueText(c))}</span>`;
+}
+
 // カードに出すエージェント・Pipeline・競争の印
 function orchChipsHtml(c) {
   const chips = [];
@@ -697,6 +718,7 @@ function orchChipsHtml(c) {
   }
   const sub = subtaskChipHtml(c);
   if (sub) chips.push(sub);
+  if (c.mergeQueue) chips.push(mergeQueueChipHtml(c));
   return (chips.length ? `<div class="card-skill-row">${chips.join('')}</div>` : '') + (c.relay && !isChat(c) ? relayBarHtml(c) : '') + (c.subtasks && !isChat(c) ? subtaskBarHtml(c) : '');
 }
 function competitors(c) {
@@ -2573,7 +2595,7 @@ function startTitleEdit(id) {
 function renderDetailHead() {
   const c = card(state.selected);
   if (!c) return closeDetailOrBack();
-  const sig = JSON.stringify([c.conflict, c.conflictResolved, c.status, c.title, c.error, c.branch, c.worktreePath, c.costUsd, c.permissions, c.alwaysAllow, c.mergedInto, c.pushedTo, c.prUrl, c.prBase, c.prState, c.prMergeable, c.prChecks, c.ciFix, c.prReview, c.reviewFix, state.board.settings.integration, c.sessionId, c.forkNext, c.sessions, c.questions, c.awaitingReply, c.specState, c.specQuestions, c.interrupted, c.agent, c.relay, c.compete, competitors(c).map((x) => [x.id, x.status, x.branch]), relayKidsSig(c), c.subtasks, c.subtaskProposal, c.subtaskOf, subKidsSig(c), c.cycleIds, state.board.cycles]);
+  const sig = JSON.stringify([c.conflict, c.conflictResolved, c.status, c.title, c.error, c.branch, c.worktreePath, c.costUsd, c.permissions, c.alwaysAllow, c.mergedInto, c.pushedTo, c.prUrl, c.prBase, c.prState, c.prMergeable, c.prChecks, c.ciFix, c.prReview, c.reviewFix, state.board.settings.integration, c.sessionId, c.forkNext, c.sessions, c.questions, c.awaitingReply, c.specState, c.specQuestions, c.interrupted, c.agent, c.relay, c.compete, competitors(c).map((x) => [x.id, x.status, x.branch]), relayKidsSig(c), c.subtasks, c.subtaskProposal, c.subtaskOf, subKidsSig(c), c.cycleIds, state.board.cycles, c.mergeQueue, c.mergeQueueError, mergeQueuePos(c)]);
   if (sig === state.headSig) return;
   state.headSig = sig;
   const s = c.status;
@@ -2590,7 +2612,9 @@ function renderDetailHead() {
     (s === 'running' || s === 'queued') && tr('<button class="btn" data-act="stop">{v}停止</button>', { v: (icon('stop')) }),
     (s === 'review' || s === 'failed') && isNoGit(c) &&
       tr('<button class="btn primary" data-act="complete" title="{COMPLETE_TITLE}">{v}完了にする</button>', { COMPLETE_TITLE, v: (icon('check')) }),
-    (s === 'review' || s === 'failed') && c.worktreePath && !isSubtaskChild(c) && !subtasksBlockMerge(c) &&
+    c.mergeQueue && `<span class="orch-chip mqueue${c.mergeQueue.state === 'running' ? ' active' : ''}">${icon('merge')}${esc(mergeQueueText(c))}</span>`,
+    c.mergeQueue && !(c.mergeQueue.state === 'running' && c.mergeQueue.step === 'merge') && tr('<button class="btn" data-act="unqueueMerge">キューから外す</button>'),
+    (s === 'review' || s === 'failed') && c.worktreePath && !c.mergeQueue && !isSubtaskChild(c) && !subtasksBlockMerge(c) &&
       (state.board.settings.integration === 'pr'
         ? `<button class="btn primary" data-act="pr">${icon('pr')}${c.prUrl ? prTr(c, tr('PR を更新…')) : prTr(c, tr('PR を作成…'))}</button>`
         : tr('<button class="btn primary" data-act="merge">{v}マージ…</button>', { v: (icon('merge')) })),
@@ -2786,6 +2810,12 @@ async function detailAction(e) {
   if (act === 'stop') runBusy(tr('停止しています…'), () => api.stop(c.id));
   if (act === 'open') run(() => api.open(c.id));
   if (act === 'merge') openMerge(c);
+  if (act === 'unqueueMerge') {
+    const running = c.mergeQueue && c.mergeQueue.state === 'running';
+    if (running && !confirm(tr('マージキューで処理しているところです。動いているテストを止めて、キューから外しますか？'))) return;
+    run(() => api.unqueueMerge(c.id));
+    return;
+  }
   if (act === 'complete') {
     await completeNoGit(c);
     return;
@@ -5014,7 +5044,7 @@ async function openMerge(c) {
      ${info.hasOrigin ? '' : `<p class="muted small">${tr('このリポジトリには origin がないので、ローカルのブランチにだけマージします。')}</p>`}
      <label class="check"><input type="checkbox" id="mKeep" />${tr(' マージ後もタスクを続ける（worktree とブランチを残す）')}</label>
      <p class="muted small" id="mHint"></p>
-     <div class="modal-actions"><button class="btn ghost" id="mCancel">${tr('キャンセル')}</button><button class="btn primary" id="mOk">${tr('マージ')}</button></div>`,
+     <div class="modal-actions"><button class="btn ghost" id="mCancel">${tr('キャンセル')}</button><button class="btn" id="mQueue" title="${esc(tr('順番が来たら、マージ先に追いつく → テスト（セットアップ・実行のスクリプト）→ マージ を自動で進めます'))}">${tr('マージキューに入れる')}</button><button class="btn primary" id="mOk">${tr('マージ')}</button></div>`,
     () => {
       const update = () => {
         const isNew = $('mTarget').value === '__new__';
@@ -5025,6 +5055,8 @@ async function openMerge(c) {
         $('mHint').textContent = pushText + ($('mKeep').checked
           ? tr('マージしたあとも、このタスクはレビュー列に残ります。')
           : tr('マージしたあと、worktree とブランチ {branch} を削除して「完了」にします。', { branch: c.branch }));
+        $('mQueue').disabled = isNew;
+        $('mQueue').title = isNew ? tr('新しいブランチへのマージは、キューに入れられません') : tr('順番が来たら、マージ先に追いつく → テスト（セットアップ・実行のスクリプト）→ マージ を自動で進めます');
         if (isNew) $('mNew').focus();
       };
       $('mTarget').onchange = update;
@@ -5033,6 +5065,18 @@ async function openMerge(c) {
       $('mNew').oninput = update;
       update();
       $('mCancel').onclick = closeModal;
+      $('mQueue').onclick = async () => {
+        if ($('mTarget').value === '__new__') return;
+        const target = $('mTarget').value;
+        $('mQueue').disabled = true;
+        const res = await run(() => api.queueMerge(c.id, { target, keep: $('mKeep').checked, push: $('mPush').checked }));
+        if (!res) {
+          $('mQueue').disabled = false;
+          return;
+        }
+        closeModal();
+        toast(tr('マージキューに入れました（{n} 番目）', { n: res.position }), 'ok');
+      };
       $('mOk').onclick = async () => {
         const isNew = $('mTarget').value === '__new__';
         const target = isNew ? $('mNew').value.trim() : $('mTarget').value;

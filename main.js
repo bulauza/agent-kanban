@@ -1826,6 +1826,14 @@ app.whenReady().then(async () => {
     store.save();
     return agents.merge(id, { target, createNew, keep, push });
   });
+  // マージの順番待ち: base に追いつく → テスト（セットアップ・実行のスクリプト）→ マージ を1つずつ進める
+  handle('card:queueMerge', async ({ id, target, keep, push }) => {
+    const card = store.card(id);
+    store.setRepoSettingsByUser((card && card.repoPath) || store.settings.repoPath, { pushAfterMerge: !!push });
+    store.save();
+    return agents.queueMerge(id, { target, keep, push });
+  });
+  handle('card:unqueueMerge', (id) => agents.unqueueMerge(id));
   handle('card:pr', ({ id, base, title, body, keep }) => agents.createPullRequest(id, { base, title, body, keep }));
   // PR のタイトルと本文の下書き（PR テンプレートとドキュメントのルールに従う）
   handle('card:prDraft', ({ id, base } = {}) => agents.prDraft(id, { base }));

@@ -874,6 +874,10 @@ body.resizing-row { cursor: row-resize; user-select: none; }
 .orch-chip.agent { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); }
 .orch-chip.relay { background: color-mix(in srgb, var(--run) 16%, transparent); color: var(--run); }
 .orch-chip.compete { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+.orch-chip.mqueue { background: color-mix(in srgb, var(--ok, #22c55e) 14%, transparent); color: var(--ok, #16a34a); }
+.orch-chip.mqueue.active { animation: mq-pulse 1.6s ease-in-out infinite; }
+@keyframes mq-pulse { 50% { opacity: 0.55; } }
+.d-actions > .orch-chip.mqueue { align-self: center; }
 .orch-chip.slack { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
 .orch-chip.schedule { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); }
 .relay-bar { display: flex; gap: 3px; margin: 2px 0 4px; }
