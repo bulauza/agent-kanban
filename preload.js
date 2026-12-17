@@ -78,6 +78,8 @@ contextBridge.exposeInMainWorld('api', {
   resume: (id) => call('card:resume', id),
   resumeAll: () => call('card:resumeAll'),
   dismissInterrupted: (id) => call('card:dismissInterrupted', id),
+  setPriority: (id, priority) => call('card:setPriority', { id, priority }),
+  startNow: (id) => call('card:startNow', id),
   setBudget: (id, budget) => call('card:setBudget', { id, ...(budget || {}) }),
   continueBudget: (id, budget) => call('card:continueBudget', { id, ...(budget || {}) }),
   dismissBudget: (id) => call('card:dismissBudget', id),

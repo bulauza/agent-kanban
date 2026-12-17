@@ -507,6 +507,10 @@ body.resizing-row { cursor: row-resize; user-select: none; }
 .chat-btn.has-unread { border-color: var(--ok); color: var(--ok); background: color-mix(in srgb, var(--ok) 16%, transparent); animation: none; }
 @keyframes chat-replying { 50% { background: color-mix(in srgb, var(--run) 4%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .chat-btn.has-replying { animation: none; } }
+.prio-chip { font-size: 10px; padding: 0 6px; border-radius: 999px; font-weight: 700; white-space: nowrap; }
+.prio-chip.prio-high { background: color-mix(in srgb, var(--err, #e5484d) 22%, transparent); color: var(--err, #e5484d); }
+.prio-chip.prio-low { background: color-mix(in srgb, var(--muted, #888) 18%, transparent); color: var(--muted, #888); }
+.prio-select { margin-right: 6px; }
 .unread-chip { margin-right: auto; font-size: 10px; padding: 0 6px; border-radius: 999px; background: var(--ok); color: #06210f; font-weight: 600; }
 .chat-list { display: flex; flex-direction: column; gap: 8px; max-height: 60vh; overflow-y: auto; margin-bottom: 12px; }
 

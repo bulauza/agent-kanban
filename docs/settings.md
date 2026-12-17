@@ -29,7 +29,8 @@ Projects that were in use before this version keep their existing settings (incl
 
 | Item | Description |
 | --- | --- |
-| How many run at once | 1 to 10 |
+| How many run at once | 1 to 10. When the limit is reached, waiting tasks start in priority order (see [Priority and run order](usage.md#priority-and-run-order)) |
+| Give way to high-priority tasks | When a High task is waiting at the limit, a running lower-priority task is paused and resumes automatically later (off by default) |
 | Point out what’s missing while writing instructions | While you write a new task’s instructions, the box below the field points out a missing completion condition, target files, and so on, and suggests lines to add from similar past tasks (on by default) |
 | Offer to make a skill when similar work keeps coming up | When a task finishes, if similar work keeps appearing among earlier finished tasks, a notification asks you (the bell at the top right) |
 | Delete conversations after a merge | Deletes the Claude Code conversations used for work by a task finished with a merge (also when its PR is merged). The original conversation it continued from is kept (on by default) |

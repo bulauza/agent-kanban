@@ -3,6 +3,7 @@
 // ここではリポジトリを指定して、画面のタブを切り替えずに読む・作るものを用意する
 const { tr } = require('../renderer/i18n');
 const { cleanRepoTabs, repoTabSummary } = require('./store');
+const Priority = require('./priority');
 
 const pipelinesOf = (rs) => (rs && Array.isArray(rs.relayFlows) ? rs.relayFlows : []);
 
@@ -21,6 +22,7 @@ function taskSummary(c) {
     repoPath: c.repoPath || '',
     branch: c.branch || '',
     subtaskOf: c.subtaskOf || null,
+    priority: c.priority || 'normal',
     pendingPermissions: (c.permissions || []).length,
     pendingQuestions: (c.questions || []).length,
     awaitingReply: !!c.awaitingReply,
@@ -95,10 +97,12 @@ function createApiOps({ store, agents, addRepo }) {
       return taskDetail(c);
     },
 
-    // { repo, title, prompt, agent, model, skill, pipeline, readOnly, permissionMode, start, attachments }
+    // { repo, title, prompt, agent, model, skill, pipeline, readOnly, permissionMode, start, attachments, priority }
     // permissionMode: このタスクだけの権限モード（default / acceptEdits / plan / bypassPermissions）。省くとプロジェクトの設定
-    async create({ repo, title, prompt, agent, model, skill, pipeline, readOnly, permissionMode, start, attachments } = {}) {
+    // priority: 優先度（high / normal / low）。省くと normal
+    async create({ repo, title, prompt, agent, model, skill, pipeline, readOnly, permissionMode, start, attachments, priority } = {}) {
       if (!String(prompt || '').trim()) throw new Error(tr('指示を入力してください'));
+      if (priority && !Priority.LEVELS.includes(String(priority).toLowerCase())) throw new Error(tr('知らない優先度です: {priority}（high / normal / low のどれか）', { priority }));
       let repoPath = resolveRepo(repo);
       // まだ開いていないリポジトリなら、タブに足す（画面で見られるように）
       if (repo && addRepo && !repoList().some((t) => t.path === repoPath)) repoPath = await addRepo(repoPath);
@@ -107,7 +111,7 @@ function createApiOps({ store, agents, addRepo }) {
         const p = findPipeline(repoPath, pipeline);
         mode = `relay:${p.id}`;
       }
-      const cards = agents.createTask({ title, prompt, agent: mode, model, skill, readOnly: !!readOnly, permissionMode, attachments, repoPath });
+      const cards = agents.createTask({ title, prompt, agent: mode, model, skill, readOnly: !!readOnly, permissionMode, attachments, repoPath, priority });
       if (start) for (const c of cards) agents.start(c.id);
       return { ids: cards.map((c) => c.id), tasks: cards.map((c) => taskSummary(store.card(c.id) || c)) };
     },

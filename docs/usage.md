@@ -31,6 +31,16 @@ You can also create tasks that end without changing source code, such as only wr
 - The SQL or other output appears in the reply on the "Chat" tab. Once you have checked it, press "Mark done" (the same as tasks in a folder not managed by git). Diff, merge, and PR do not appear
 - Competition and Pipelines with parallel paths cannot be used. The task cannot be split into subtasks either
 
+## Priority and run order
+
+Each task has a priority: **High**, **Normal** (the default), or **Low**. Choose it in "+ New task", or change it later on the task's "Info" tab. Cards show "↑High" or "↓Low" (Normal shows nothing).
+
+- When the "Max parallel tasks" limit is reached, waiting tasks start in priority order, and tasks with the same priority start in the order they began waiting. Subtasks and parallel Pipeline branches use their parent's priority unless they have their own
+- **Give way to urgent tasks**: turn on Settings → "General" → "When a high-priority task is waiting at the limit, pause a running lower-priority task" (off by default). Then a High task waiting for a slot pauses the lowest-priority running task (the most recently started one if there are several). The paused task's work so far is committed to its branch, and it goes back to waiting; when a slot frees up, it resumes automatically in the same conversation, where it stopped
+- Even with that setting off, a waiting task's "Info" tab has "Pause a lower-priority task and start now" while a running task with a lower priority exists
+- Stopping a paused task yourself sends it to Review instead of resuming it. Conversations (💬), tasks resolving a conflict, and tasks still running their setup script are never paused
+- From the CLI / MCP: `kanban create --priority high …` / `create_task` with `priority`
+
 ## Drag cards between columns
 You can change a card's column (state) by drag and drop on the board. This changes only the state, without waiting for a merge or PR.
 
