@@ -1545,7 +1545,7 @@ app.whenReady().then(async () => {
     return { branches, current, hasOrigin };
   });
   handle('settings:update', (patch) => {
-    const allowed = ['portStart', 'portCount', 'baseBranch', 'permissionMode', 'allowedTools', 'model', 'claudePath', 'maxParallel', 'defaultSkill', 'integration', 'issueProvider', 'issueComments', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'suggestSkillsOnDone', 'promptLint', 'deleteSessionsOnMerge', 'specCheck', 'learnNotes', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'setupScript', 'teardownScript', 'runScript', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'defaultAgent', 'codexPath', 'codexModel', 'antigravityPath', 'antigravityModel', 'geminiPath', 'geminiModel', 'cursorPath', 'cursorModel', 'opencodePath', 'opencodeModel', 'copilotPath', 'copilotModel', 'ampPath', 'ampModel', 'piPath', 'piModel', 'droidPath', 'droidModel', 'relaySteps', 'relayFlow', 'relayFlows', 'relayFlowId', 'competeAgents', 'competeCustomAgents', 'competes', 'customAgents', 'orchestration', 'enabledAgents', 'skillsOffAgents', 'budgetUsd', 'budgetMinutes', 'weeklyResetDay', 'weeklyResetTime', 'cycleView', 'progressScene'];
+    const allowed = ['portStart', 'portCount', 'baseBranch', 'permissionMode', 'allowedTools', 'model', 'claudePath', 'maxParallel', 'defaultSkill', 'integration', 'issueProvider', 'issueComments', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'suggestSkillsOnDone', 'promptLint', 'deleteSessionsOnMerge', 'specCheck', 'planGate', 'learnNotes', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'setupScript', 'teardownScript', 'runScript', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'defaultAgent', 'codexPath', 'codexModel', 'antigravityPath', 'antigravityModel', 'geminiPath', 'geminiModel', 'cursorPath', 'cursorModel', 'opencodePath', 'opencodeModel', 'copilotPath', 'copilotModel', 'ampPath', 'ampModel', 'piPath', 'piModel', 'droidPath', 'droidModel', 'relaySteps', 'relayFlow', 'relayFlows', 'relayFlowId', 'competeAgents', 'competeCustomAgents', 'competes', 'customAgents', 'orchestration', 'enabledAgents', 'skillsOffAgents', 'budgetUsd', 'budgetMinutes', 'weeklyResetDay', 'weeklyResetTime', 'cycleView', 'progressScene'];
     if (patch && 'budgetUsd' in patch) patch = { ...patch, budgetUsd: Budget.cleanUsd(patch.budgetUsd) };
     if (patch && 'budgetMinutes' in patch) patch = { ...patch, budgetMinutes: Budget.cleanMinutes(patch.budgetMinutes) };
     if (patch && 'branchNamingRule' in patch) patch = { ...patch, branchNamingRule: String(patch.branchNamingRule || '').trim() };
@@ -1559,6 +1559,7 @@ app.whenReady().then(async () => {
     if (patch && 'promptLint' in patch) patch = { ...patch, promptLint: !!patch.promptLint };
     if (patch && 'deleteSessionsOnMerge' in patch) patch = { ...patch, deleteSessionsOnMerge: !!patch.deleteSessionsOnMerge };
     if (patch && 'specCheck' in patch) patch = { ...patch, specCheck: !!patch.specCheck };
+    if (patch && 'planGate' in patch) patch = { ...patch, planGate: require('./src/plan-gate').cleanMode(patch.planGate) };
     if (patch && 'learnNotes' in patch) patch = { ...patch, learnNotes: !!patch.learnNotes };
     if (patch && 'requireTodos' in patch) patch = { ...patch, requireTodos: !!patch.requireTodos };
     if (patch && 'ciAutoFix' in patch) patch = { ...patch, ciAutoFix: !!patch.ciAutoFix };
@@ -1659,9 +1660,10 @@ app.whenReady().then(async () => {
   // model: このタスク・会話で使うモデル（空なら設定のエージェントごとの既定）
   // readOnly: ソースを変更しないタスク（SQL を作るだけなど。worktree を作らず、ファイルを書き換えるツールを止める）
   // cycleIds: 入れるサイクル（サイクルを選んでいるときに作ったタスクは、そのサイクルに入る）
+  // planReview: 実装の前に計画を見る（プロジェクトの設定「計画を挟む条件」が「カードで印を付けたものだけ」のとき）
   const cycleApi = require('./src/cycles').createCycleApi({ store, onChange: notifyBoard });
-  handle('card:create', ({ title, prompt, autoStart, session, skill, agent, model, fromChat, attachments, readOnly, cycleIds }) => {
-    const cards = agents.createTask({ title, prompt, session, skill, agent, model, fromChat, attachments, readOnly: !!readOnly });
+  handle('card:create', ({ title, prompt, autoStart, session, skill, agent, model, fromChat, attachments, readOnly, cycleIds, planReview }) => {
+    const cards = agents.createTask({ title, prompt, session, skill, agent, model, fromChat, attachments, readOnly: !!readOnly, planReview: !!planReview });
     cycleApi.assignNew(cards.map((c) => c.id), cycleIds);
     if (autoStart) for (const c of cards) agents.start(c.id);
     return cards[0].id;
@@ -1777,6 +1779,10 @@ app.whenReady().then(async () => {
   handle('subtasks:set', ({ id, items, merge }) => agents.setSubtasks(id, { items, merge }));
   handle('subtasks:accept', ({ id, items, merge, createIssues }) => agents.acceptSubtasks(id, { items, merge, createIssues: !!createIssues }));
   handle('subtasks:decline', (id) => agents.declineSubtasks(id));
+  // 計画を見てから実装させる: OK（text: 書き換えた計画）・直す（指摘）・やめる
+  handle('plan:approve', ({ id, text }) => agents.approvePlan(id, { text: typeof text === 'string' ? text : undefined }));
+  handle('plan:revise', ({ id, feedback }) => agents.revisePlan(id, feedback));
+  handle('plan:cancel', (id) => agents.cancelPlan(id));
   // 「学んだこと」の提案を承認して .worktree-kanban/notes.md に足す（approve: false なら見送る）
   handle('learnings:settle', ({ id, ids, approve, texts }) => agents.settleLearnings(id, ids, { approve: approve !== false, texts: texts && typeof texts === 'object' ? texts : {} }));
   handle('subtasks:approve', (id) => agents.approveSubtask(id));

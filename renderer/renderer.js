@@ -329,6 +329,7 @@ function badgeFor(c) {
   if (waitingBackground(c)) return ['running', tr('バックグラウンド待ち')];
   if (c.conflict && !c.conflict.resolving && c.status !== 'running' && c.status !== 'queued') return ['conflict', tr('コンフリクト')];
   if (isSpecPending(c)) return ['spec', tr('仕様の確認')];
+  if (hasPlanPending(c)) return ['spec', tr('計画の確認')];
   if (c.prState === 'OPEN' && c.prChecks?.state === 'FAILURE' && (c.status === 'review' || c.status === 'failed')) return ['conflict', tr('CI 失敗')];
   if (c.prState === 'OPEN' && c.prReview?.items?.length && (c.status === 'review' || c.status === 'failed')) return ['awaiting', tr('レビューコメント')];
   if (hasSubtaskProposal(c)) return ['spec', tr('サブタスクの提案')];
@@ -421,7 +422,7 @@ function reviewBadgeHtml(c, s) {
 }
 function needsYou(c) {
   if (subtasksRunning(c) && subNeedsYou(c)) return true;
-  if (hasSubtaskProposal(c)) return true;
+  if (hasSubtaskProposal(c) || hasPlanPending(c)) return true;
   return isInterrupted(c) || (c.questions || []).length || (c.permissions || []).length || (c.awaitingReply && c.status === 'review') || (c.conflict && !c.conflict.resolving && c.status === 'review');
 }
 
@@ -705,6 +706,7 @@ function cardHtml(c) {
       ${cardBgHtml(c)}
       ${isChat(c) && c.lastMessage && !waiting ? `<div class="card-msg">${esc(plainText(c.lastMessage))}</div>` : ''}
       ${isSpecPending(c) ? tr('<div class="card-msg card-spec">{v}内容が詰まっていないので、開発を開始できません。開いて質問に答えてください</div>', { v: (icon('note')) }) : ''}
+      ${hasPlanPending(c) ? tr('<div class="card-msg card-spec">{v}実装の前の計画が出ています。開いて、OK・直す・やめるを選んでください</div>', { v: (icon('flag')) }) : ''}
       ${hasSubtaskProposal(c) ? tr('<div class="card-msg card-spec">{v}サブタスクに分けて進めることを提案しています。開いて、サブタスクでやるかを選んでください</div>', { v: (icon('branch')) }) : ''}
       ${baseSyncCardHtml(c)}
       ${subtasksRunning(c) ? `<div class="card-msg card-sub${subNeedsYou(c) ? ' card-act' : ''}">${icon('branch')}<span>${esc(subPhaseText(c))}</span></div>` : ''}
@@ -1827,6 +1829,42 @@ const subtasksRunning = (c) => !!(c && c.subtasks && c.subtasks.phase === 'run')
 // 親のマージ・PR を止めているか（サブタスクが終わって、仕上げが済むまで）
 const subtasksBlockMerge = (c) => !!(c && c.subtasks && (c.subtasks.phase === 'run' || (c.subtasks.phase === 'plan' && c.status !== 'todo')));
 const hasSubtaskProposal = (c) => !!(c && c.subtaskProposal && (c.status === 'review' || c.status === 'failed'));
+// 実装の前の計画が出て、人の OK・直す・やめるを待っているか
+const hasPlanPending = (c) => !!(c && c.planGate && c.planGate.state === 'pending' && (c.status === 'review' || c.status === 'failed'));
+// 計画を挟んだ理由（設定: 毎回 / リスクが高そう / カードで印を付けた）
+function planReasonText(g) {
+  if (!g) return '';
+  if (g.reason === 'always') return tr('このプロジェクトでは、毎回計画を挟みます');
+  if (g.reason === 'flagged') return tr('このタスクに「計画を見てから実装する」の印が付いています');
+  const kinds = ((g.risk && g.risk.kinds) || []).map((k) => PLAN_RISK_LABEL[k] ? PLAN_RISK_LABEL[k]() : k);
+  return tr('指示の文から、リスクが高そうなタスクと判定しました（{v}）', { v: kinds.join(tr('・')) });
+}
+const PLAN_RISK_LABEL = { migration: () => tr('マイグレーション'), delete: () => tr('データの削除'), auth: () => tr('認証'), money: () => tr('お金'), secret: () => tr('秘密情報'), config: () => tr('設定ファイル'), api: () => tr('公開 API') };
+// 計画の確認の箱: 計画の文はその場で書き換えられる。指摘を書いて作り直してもらうこともできる
+function planBoxHtml(c) {
+  const g = c.planGate;
+  const who = esc(agentShort(agentOf(c)));
+  return tr('<div class="sub-box plan-box" id="planBox"><b>{v}{who} が、実装の前の計画を出しました（{n} 回目）</b>\n    <small>{reason}。計画を確かめて、OK なら実装に進みます。計画の文はここで直接書き換えられます（書き換えて OK すると、書き換えた計画で実装します）。</small>\n    <textarea id="planText" class="plan-text" rows="14" spellcheck="false">{text}</textarea>\n    <textarea id="planFeedback" class="plan-feedback" rows="2" placeholder="直してほしい点（「直してもらう」で、{who} に計画を作り直してもらいます）"></textarea>\n    <div class="d-actions"><button class="btn primary" data-sact="planOk">{v2}OK・この計画で実装する</button><button class="btn" data-sact="planRevise">直してもらう</button><button class="btn ghost" data-sact="planCancel">やめる</button></div></div>', { v: (icon('flag')), who, n: (g.round || 1), reason: (esc(planReasonText(g))), text: (esc(g.text || '')), v2: (icon('play')) });
+}
+async function planAction(c, act) {
+  if (act === 'planOk') {
+    const text = $('planText') ? $('planText').value : undefined;
+    if (typeof text === 'string' && !text.trim()) return toast(tr('計画が空です'));
+    return runBusy(tr('実装を始めています…'), () => api.approvePlan(c.id, text), tr('計画を OK しました。実装を始めます'));
+  }
+  if (act === 'planRevise') {
+    const fb = $('planFeedback') ? $('planFeedback').value.trim() : '';
+    if (!fb) {
+      $('planFeedback')?.focus();
+      return toast(tr('直してほしい点を書いてください'));
+    }
+    return runBusy(tr('計画を作り直してもらっています…'), () => api.revisePlan(c.id, fb), tr('計画を作り直してもらいます'));
+  }
+  if (act === 'planCancel') {
+    if (!confirm(tr('実装をせずに、このタスクをやめます。よろしいですか？'))) return;
+    return runBusy(tr('やめています…'), () => api.cancelPlan(c.id), tr('計画の段階でやめました'));
+  }
+}
 // 親のブランチに取り込める状態のサブタスクか
 function subtaskReady(k) {
   return !!k && !!k.worktreePath && (k.status === 'review' || k.status === 'failed') && !k.awaitingReply && !isSpecPending(k) && !k.conflict && !isInterrupted(k) && !(k.questions || []).length && !(k.permissions || []).length;
@@ -2292,6 +2330,7 @@ function subKidsSig(c) {
 // 詳細の上のサブタスクの操作（提案に答える・取り込む・編集の行を足す/外す）
 async function subtaskAction(c, el) {
   const act = el.dataset.sact;
+  if (act === 'planOk' || act === 'planRevise' || act === 'planCancel') return planAction(c, act);
   if (act === 'openTab') return openSubtasksTab();
   if (act === 'openSub') {
     const x = (c.subtasks?.items || []).find((y) => y.key === el.dataset.key);
@@ -2708,7 +2747,7 @@ function startTitleEdit(id) {
 function renderDetailHead() {
   const c = card(state.selected);
   if (!c) return closeDetailOrBack();
-  const sig = JSON.stringify([c.conflict, c.conflictResolved, c.baseSync, c.status, c.title, c.error, c.branch, c.worktreePath, c.costUsd, c.permissions, c.alwaysAllow, c.mergedInto, c.pushedTo, c.prUrl, c.prBase, c.prState, c.prMergeable, c.prChecks, c.ciFix, c.testReport && [c.testReport.script, c.testReport.ci].map((r) => r && [r.at, r.passed, r.failed, r.failedTests, r.newFailed]), c.testFix, c.prReview, c.reviewFix, state.board.settings.integration, c.sessionId, c.forkNext, c.sessions, c.questions, c.awaitingReply, c.specState, c.specQuestions, c.interrupted, c.agent, c.relay, c.compete, competitors(c).map((x) => [x.id, x.status, x.branch]), relayKidsSig(c), c.subtasks, c.subtaskProposal, c.subtaskOf, subKidsSig(c), c.cycleIds, state.board.cycles, c.mergeQueue, c.mergeQueueError, mergeQueuePos(c)]);
+  const sig = JSON.stringify([c.conflict, c.conflictResolved, c.baseSync, c.status, c.title, c.error, c.branch, c.worktreePath, c.costUsd, c.permissions, c.alwaysAllow, c.mergedInto, c.pushedTo, c.prUrl, c.prBase, c.prState, c.prMergeable, c.prChecks, c.ciFix, c.testReport && [c.testReport.script, c.testReport.ci].map((r) => r && [r.at, r.passed, r.failed, r.failedTests, r.newFailed]), c.testFix, c.prReview, c.reviewFix, state.board.settings.integration, c.sessionId, c.forkNext, c.sessions, c.questions, c.awaitingReply, c.specState, c.specQuestions, c.planGate, c.interrupted, c.agent, c.relay, c.compete, competitors(c).map((x) => [x.id, x.status, x.branch]), relayKidsSig(c), c.subtasks, c.subtaskProposal, c.subtaskOf, subKidsSig(c), c.cycleIds, state.board.cycles, c.mergeQueue, c.mergeQueueError, mergeQueuePos(c)]);
   if (sig === state.headSig) return;
   state.headSig = sig;
   const s = c.status;
@@ -3106,6 +3145,8 @@ function chatActionsHtml(c) {
     questionFormHtml(c),
     spec
       ? tr('<div class="d-awaiting d-spec"><b>{v}内容が詰まっていないので、開発を開始できません</b><small>{where}</small></div>{form}', { v: (icon('note')), where: (specQuestions(c) ? tr('このすぐ下のフォーム（または下の欄）で、上の {who} の質問に答えて仕様を詰めてください。仕様が詰まると、決まった仕様をまとめてから開発を始めます。', { who }) : tr('下の欄で、上の {who} の質問に答えて仕様を詰めてください。仕様が詰まると、決まった仕様をまとめてから開発を始めます。', { who })), form: (specFormHtml(c)) })
+      : hasPlanPending(c)
+        ? planBoxHtml(c)
       : hasSubtaskProposal(c)
         ? subtaskProposalHtml(c)
       : c.awaitingReply && (s === 'review' || s === 'failed')
@@ -3230,7 +3271,7 @@ function hasLogActions(c) {
 }
 // エージェントからの質問・提案（答えを待っている）
 function chatPending(c) {
-  return !!(c && ((c.questions || []).length || isSpecPending(c) || hasSubtaskProposal(c) || (c.awaitingReply && (c.status === 'review' || c.status === 'failed'))));
+  return !!(c && ((c.questions || []).length || isSpecPending(c) || hasPlanPending(c) || hasSubtaskProposal(c) || (c.awaitingReply && (c.status === 'review' || c.status === 'failed'))));
 }
 function hasChatActions(c) {
   return !!(c && (chatPending(c) || isInterrupted(c) || budgetBoxHtml(c) || conflictBoxHtml(c) || subtaskConflictHtml(c) || subtaskNeedsCheck(c) || pendingLearnings(c).length));
@@ -4547,6 +4588,7 @@ function newTask(opts = {}) {
        ${CycleView.fieldHtml('n', fromDone ? CycleModel.cardCycleIds(from, state.board.cards) : CycleView.newTaskIds())}
        <label class="check" title="${esc(tr('SQL を作るだけ・調べるだけなど、ソースコードを変えないタスクにします。worktree とブランチは作らず、リポジトリのフォルダでファイルを書き換えるツールを止めて動かします。作ったものはチャットの返事に出るので、確かめてから「完了にする」を押します'))}"><input type="checkbox" id="nReadOnly" /> ${tr('ソースを変更しない（調べもの・SQL などの生成だけ）')}</label>
      </details>
+     ${(state.board.settings || {}).planGate === 'flagged' ? `<label class="check" title="${esc(tr('コードを書き始める前に、エージェントが「変えるファイル・やり方・確かめ方」の計画を出します。OK すると実装に進みます'))}"><input type="checkbox" id="nPlanReview" /> ${tr('計画を見てから実装する')}</label>` : ''}
      <label class="check"><input type="checkbox" id="nStart" checked /> ${tr('作成したらすぐに開始する')}</label>
      <div class="modal-actions"><button class="btn ghost" id="nCancel">${tr('キャンセル')}</button><button class="btn primary" id="nOk">${tr('作成（Ctrl/⌘ + Enter）')}</button></div>`,
     () => {
@@ -4576,7 +4618,7 @@ function newTask(opts = {}) {
       bindPromptLint({ box: $('nLint'), input: $('nPrompt'), titleInput: $('nTitle'), exclude: from ? from.id : null });
       const submit = async () => {
         const files = att.list();
-        const id = await runBusy(tr('タスクを作成しています…'), () => api.createCard({ title: $('nTitle').value, prompt: $('nPrompt').value, autoStart: $('nStart').checked, session: readSessionField('n'), skill: skillsOnFor(skillAgentOf($('nAgent').value)) ? skill : null, agent: $('nAgent').value, model: readModelField('n', $('nAgent').value), fromChat: from ? from.id : undefined, attachments: files.length ? files : undefined, readOnly: $('nReadOnly').checked || undefined, cycleIds: CycleView.readField('n') }));
+        const id = await runBusy(tr('タスクを作成しています…'), () => api.createCard({ title: $('nTitle').value, prompt: $('nPrompt').value, autoStart: $('nStart').checked, session: readSessionField('n'), skill: skillsOnFor(skillAgentOf($('nAgent').value)) ? skill : null, agent: $('nAgent').value, model: readModelField('n', $('nAgent').value), fromChat: from ? from.id : undefined, attachments: files.length ? files : undefined, readOnly: $('nReadOnly').checked || undefined, planReview: ($('nPlanReview') && $('nPlanReview').checked) || undefined, cycleIds: CycleView.readField('n') }));
         if (id) {
           closeModal();
           opts.onCreated?.(id);
@@ -6022,6 +6064,8 @@ function renderSettingsView() {
       <label class="check"><input type="checkbox" id="sReviewAutoFix" ${s.reviewAutoFix === true ? 'checked' : ''} /> ${I18n.forHost(tr('PR にレビューコメントが付いたら、エージェントに直してもらって push し、コメントに返信して解決する（続けて 3 回まで）'), s.codeHost)}</label>
       <small class="muted s-note">${I18n.forHost(tr('切っていても、カードの「直してもらう」から頼めます。取り込むのは、解決していない行コメント・レビューの本文・会話欄のコメント（bot のものも含む）です。'), s.codeHost)}</small>
       <label class="check"><input type="checkbox" id="sSpecCheck" ${s.specCheck !== false ? 'checked' : ''} /> ${tr('新しいタスクの内容が詰まっていなければ、開発を始める前にエージェントと対話して仕様を詰める')}</label>
+      <label class="field">${tr('<span>実装の前に計画を見る（計画を挟む条件）</span>')}<select id="sPlanGate">${[['off', tr('挟まない')], ['always', tr('毎回挟む')], ['risky', tr('リスクが高そうなタスクだけ')], ['flagged', tr('カードで印を付けたタスクだけ')]].map(([v, l]) => `<option value="${v}"${(s.planGate || 'off') === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
+        <small>${tr('挟むタスクでは、コードを書き始める前にエージェントが「変えるファイル・やり方・確かめ方・完了の条件」の計画を出して止まります。OK・直す（指摘を書いて作り直してもらう、または計画を直接書き換える）・やめるを選ぶと進みます。「リスクが高そう」は、指示の文に認証・お金・データの削除・マイグレーション・秘密情報にかかわる言葉があるものです。「カードで印を付けた」は、新しいタスクの「計画を見てから実装する」に印を付けたものです。予約で自動で始めるタスク・ソースを変えないタスク・Pipeline・競争には挟みません。')}</small></label>
       <small class="muted s-note">${tr('仕様を詰めるときに、分けたほうがよい大きなタスクなら、エージェントがサブタスクに分けることを提案します（「サブタスクでやる」と答えたら分けます）。開始前のタスクには、進捗タブから手動でサブタスクを足せます（足したあとは「サブタスク」タブで見られます）。')}</small>
       <label class="check"><input type="checkbox" id="sLearnNotes" ${s.learnNotes !== false ? 'checked' : ''} /> ${tr('タスクが完了・差し戻されたときに、このリポジトリでのはまりどころをエージェントに書き残してもらう')}</label>
       <small class="muted s-note">${tr('提案はタスクのチャットの最後に出ます。承認したものだけを .worktree-kanban/notes.md に足し、次からのタスクの最初の指示に添えて渡します（コミットすると、チームで同じメモを使えます）。提案を書いてもらう分だけ、少しトークンを使います。')}</small>
@@ -6726,6 +6770,8 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         deleteSessionsOnMerge: $('sDeleteSessions').checked,
         specCheck: $('sSpecCheck').checked,
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
+        ...($('sPlanGate').value !== (s.planGate || 'off') ? { planGate: $('sPlanGate').value } : {}),
+        // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
         ...($('sLearnNotes').checked !== (s.learnNotes !== false) ? { learnNotes: $('sLearnNotes').checked } : {}),
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
         ...($('sRequireTodos').checked !== (s.requireTodos === true) ? { requireTodos: $('sRequireTodos').checked } : {}),
@@ -6774,6 +6820,7 @@ function sharedKeyLabel(k) {
     allowedTools: tr('許可しておくツール'),
     defaultSkill: tr('最初から選んでおくスキル'),
     specCheck: tr('仕様の確認'),
+    planGate: tr('計画を挟む条件'),
     learnNotes: tr('学んだことのメモ'),
     requireTodos: tr('TODO リストを必ず作る'),
     ciAutoFix: tr('CI の失敗の自動修正'),
@@ -6832,6 +6879,7 @@ const SHARED_FIELD_IDS = {
   allowedTools: 'sAllowed',
   defaultSkill: 'sSkill',
   specCheck: 'sSpecCheck',
+  planGate: 'sPlanGate',
   learnNotes: 'sLearnNotes',
   requireTodos: 'sRequireTodos',
   ciAutoFix: 'sCiAutoFix',

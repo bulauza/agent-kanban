@@ -136,6 +136,19 @@ When you start a new task (written by hand or created from an Issue), the agent 
 - During the spec check, the Issue's Status in Projects does not move to review (it stays In progress)
 - You can turn this off with "If a new task is not specific enough, talk with the agent to pin down the spec before development starts" in Settings
 
+## Review a plan before implementing
+For big or risky work, stop before time and money go into an implementation that heads the wrong way. The per-project setting "Review a plan before implementing (when to ask for a plan)" decides which tasks get a plan step (default: "Never").
+
+- For those tasks, before writing any code the agent proposes a plan — files to change, approach, how to verify, done-when, and concerns — and stops. If the spec check has questions, those come first
+- The card shows "**Plan review**" (🔔 and desktop notifications also appear), and the end of the "Chat" tab shows the plan with three buttons
+  - **OK, implement this plan**: implementation starts with that plan. You can edit the plan text right in the box; if you edit it and press OK, the edited plan is implemented
+  - **Ask to revise**: write what to change and the agent redoes the plan, returning to "Plan review" (sending text from the box below does the same)
+  - **Cancel**: stops without implementing. The card stays in review; delete it if you don't need it
+- "Only tasks that look high-risk" checks locally (no agent) whether the instructions (title, body, Issue) mention authentication, money, data deletion, migrations, or secrets
+- With "Only tasks marked on the card", "+ New task" shows "Review the plan before implementing"
+- Scheduled tasks that start automatically, tasks that don't change source code, Pipelines, and competitions never get a plan step
+- If the repository has `.worktree-kanban/map.md` (a map of the repository), it is given to the agent as material for the plan
+
 ## The repository's "what was learned" notes
 When a task is completed or sent back (you send a follow-up asking for fixes to a task in review), the agent writes down short "pitfalls in this repository" (for example, "Run tests with npm run test:unit; e2e is slow, so do not use it"). This keeps the same send-backs from happening again.
 

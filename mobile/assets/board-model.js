@@ -47,6 +47,8 @@
   const specQuestions = (c) => (isSpecPending(c) && Array.isArray(c.specQuestions) && c.specQuestions.length ? c.specQuestions : null);
   const hasSubtasks = (c) => !!(c && c.subtasks && Array.isArray(c.subtasks.items) && c.subtasks.items.length);
   const subtasksRunning = (c) => !!(c && c.subtasks && c.subtasks.phase === 'run');
+  // 実装の前の計画が出て、人の OK・直す・やめるを待っているか
+  const hasPlanPending = (c) => !!(c && c.planGate && c.planGate.state === 'pending' && (c.status === 'review' || c.status === 'failed'));
   const hasSubtaskProposal = (c) => !!(c && c.subtaskProposal && Array.isArray(c.subtaskProposal.items) && (c.status === 'review' || c.status === 'failed'));
 
   // cards: ボードのカードの一覧（サブタスクの親を探すのに使う）
@@ -89,7 +91,7 @@
     function needsYou(c) {
       if (!c) return false;
       if (subtasksRunning(c) && subNeedsYou(c)) return true;
-      if (hasSubtaskProposal(c)) return true;
+      if (hasSubtaskProposal(c) || hasPlanPending(c)) return true;
       return !!(isInterrupted(c) || (c.questions || []).length || (c.permissions || []).length || (c.awaitingReply && c.status === 'review') || (c.conflict && !c.conflict.resolving && c.status === 'review'));
     }
 
@@ -102,6 +104,7 @@
       if (c.conflict && !c.conflict.resolving && !isActive(c)) return ['conflict', tr('コンフリクト')];
       if (isSpecPending(c)) return ['spec', tr('仕様の確認')];
       if (c.prState === 'OPEN' && c.prChecks && c.prChecks.state === 'FAILURE' && (c.status === 'review' || c.status === 'failed')) return ['conflict', tr('CI 失敗')];
+      if (hasPlanPending(c)) return ['spec', tr('計画の確認')];
       if (hasSubtaskProposal(c)) return ['spec', tr('サブタスクの提案')];
       if (subtasksRunning(c) && (c.status === 'review' || c.status === 'failed')) return subNeedsYou(c) ? ['awaiting', tr('サブタスクが対応待ち')] : ['running', tr('サブタスク実行中')];
       if (c.subtaskOf && subtaskNeedsCheck(c)) return ['awaiting', tr('確認待ち')];
@@ -266,6 +269,7 @@
     hasSubtasks,
     subtasksRunning,
     hasSubtaskProposal,
+    hasPlanPending,
     canSendFollow,
     waitingBackground,
     composerMode,
