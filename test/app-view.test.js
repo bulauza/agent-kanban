@@ -247,7 +247,7 @@ test('メニュー: 閉じているときの Esc とほかのキーには触ら�
 
 // ---- 設定画面の左の一覧 ----
 
-const APP_IDS = ['general', 'update', 'integrations', 'cli', 'agents', 'about'];
+const APP_IDS = ['general', 'update', 'integrations', 'cli', 'hooks', 'agents', 'about'];
 const REPO_IDS = ['branch', 'issue', 'permission', 'task', 'columns', 'custom', 'orchestration', 'share'];
 const SECTION_IDS = [...APP_IDS, ...REPO_IDS];
 

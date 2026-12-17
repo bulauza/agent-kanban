@@ -4,8 +4,10 @@ const crypto = require('crypto');
 
 class PermissionServer {
   // onRequest(payload, signal) => Promise<{behavior, updatedInput?, message?}>
-  constructor(onRequest) {
+  // onVerify(payload) => Promise<{ text, image? }>（画面での動作確認の操作。src/agent-verify.js）。失敗は { error } で返す
+  constructor(onRequest, onVerify = null) {
     this.onRequest = onRequest;
+    this.onVerify = onVerify;
     this.token = crypto.randomBytes(24).toString('hex');
     this.port = 0;
   }
@@ -32,7 +34,8 @@ class PermissionServer {
   }
 
   handle(req, res) {
-    if (req.method !== 'POST' || req.url !== '/permission' || !this.validToken(req.headers['x-kanban-token'])) {
+    const verify = req.url === '/verify' && !!this.onVerify;
+    if (req.method !== 'POST' || (req.url !== '/permission' && !verify) || !this.validToken(req.headers['x-kanban-token'])) {
       res.writeHead(403).end();
       return;
     }
@@ -48,6 +51,19 @@ class PermissionServer {
         payload = JSON.parse(body);
       } catch {
         res.writeHead(400).end();
+        return;
+      }
+      if (verify) {
+        let out;
+        try {
+          out = await this.onVerify(payload);
+        } catch (err) {
+          out = { error: (err && err.message) || String(err) };
+        }
+        if (!res.destroyed) {
+          res.writeHead(200, { 'content-type': 'application/json' });
+          res.end(JSON.stringify(out || {}));
+        }
         return;
       }
       // claude が止められて MCP プロセスが死んだら、接続が切れるので保留中の承認を取り消す

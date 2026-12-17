@@ -206,6 +206,7 @@ function install(AgentManager, deps) {
   // base（マージ先）をタスクのブランチに取り込む。コンフリクトしたら取り込みを戻し、カードにコンフリクトとして出して false
   proto.mqCatchUp = async function mqCatchUp(c, top, target, wt) {
     const q = c.mergeQueue;
+    await this.holdHumanEdits(c);
     await git.commitAll(wt, this.commitMessageFor(c));
     this.mqCheck(c);
     if (q.push) await this.syncWithOrigin(c, top, target);
@@ -224,6 +225,7 @@ function install(AgentManager, deps) {
       return false;
     }
     await git.finishMerge(wt);
+    await this.markWorktree(c);
     this.log(c, 'system', tr('{target} の新しいコミット {n} 件をタスクのブランチに取り込みました', { target, n: behind }));
     this.changed(c);
     return true;
