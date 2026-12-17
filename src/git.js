@@ -194,6 +194,47 @@ async function abortMerge(dir) {
   await git(dir, ['merge', '--abort']);
 }
 
+/**
+ * ours に theirs を取り込んだらコンフリクトするかを、作業ツリーに触らずに確かめる（git merge-tree --write-tree。git 2.38 以降）。
+ * @returns {Promise<{conflict: boolean, files: string[]} | null>} 確かめられなかったときは null
+ */
+async function predictMerge(dir, ours, theirs) {
+  let out;
+  try {
+    out = await git(dir, ['merge-tree', '--write-tree', '--name-only', '--no-messages', ours, theirs], { allowExitCodes: [1] });
+  } catch {
+    return null;
+  }
+  const lines = out.split('\n').map((s) => s.trim());
+  if (!/^[0-9a-f]{40,64}$/.test(lines[0] || '')) return null;
+  const files = [];
+  for (const l of lines.slice(1)) {
+    if (!l) break;
+    if (!files.includes(l)) files.push(l);
+  }
+  return { conflict: files.length > 0, files };
+}
+
+async function rebaseInProgress(dir) {
+  return (await operationInProgress(dir)) === 'rebase';
+}
+
+// dir（タスクの worktree）を ref の上に rebase する。コンフリクトで止まったら、途中の状態のまま、そのファイルを返す（終わったら []）
+async function startRebase(dir, ref) {
+  try {
+    await git(dir, [...(await identityArgs(dir)), '-c', 'core.editor=true', 'rebase', ref]);
+    return [];
+  } catch (err) {
+    if (!(await rebaseInProgress(dir))) throw err;
+    const files = await conflictFiles(dir).catch(() => []);
+    return files.length ? files : ['(rebase)'];
+  }
+}
+
+async function abortRebase(dir) {
+  await git(dir, ['rebase', '--abort']);
+}
+
 async function branchExists(repo, name) {
   try {
     await git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${name}`]);
@@ -457,6 +498,10 @@ module.exports = {
   filesWithMarkers,
   finishMerge,
   abortMerge,
+  predictMerge,
+  rebaseInProgress,
+  startRebase,
+  abortRebase,
   hasRemote,
   isGitHubRemote,
   isGitHubUrl,
