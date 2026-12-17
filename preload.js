@@ -118,6 +118,9 @@ contextBridge.exposeInMainWorld('api', {
   logs: (id) => call('card:logs', id),
   diff: (id) => call('card:diff', id),
   worktree: (id) => call('card:worktree', id),
+  // 古い worktree の片付け: 一覧と大きさ（node_modules を含む）／選んだものをまとめて消す
+  worktreeUsage: (opts) => call('worktrees:usage', opts || {}),
+  cleanupWorktrees: (paths, opts) => call('worktrees:cleanup', { ...(opts || {}), paths }),
   scripts: (id) => call('card:scripts', id),
   runScript: (id, kind) => call('card:runScript', { id, kind }),
   stopScript: (id) => call('card:stopScript', id),

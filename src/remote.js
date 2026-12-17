@@ -189,6 +189,8 @@ const PROXY_CHANNELS = new Set([
   'card:logs',
   'card:diff',
   'card:worktree',
+  'worktrees:usage',
+  'worktrees:cleanup',
   'card:scripts',
   'card:runScript',
   'card:stopScript',
