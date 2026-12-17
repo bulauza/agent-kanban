@@ -709,7 +709,7 @@ class Store {
     this.file = file;
     // 言語は main.js が setLanguage したあとに new Store する。ここでは setLanguage しない
     // 読めないときの初期 language は、その時点の表示言語（欠けたファイルは en、壊れたファイルは ja）
-    this.data = { settings: { ...DEFAULT_SETTINGS, language: I18n.getLanguage(), relaySteps: defaultRelaySteps(), relayFlow: cloneFlow(defaultRelayFlow()), agentsUnset: true }, cards: [], removedCost: {}, costLog: [], weeklyResetAt: 0, notifications: [], schedules: [], cycles: [], ciRuns: [], flakyDismissed: {} };
+    this.data = { settings: { ...DEFAULT_SETTINGS, language: I18n.getLanguage(), relaySteps: defaultRelaySteps(), relayFlow: cloneFlow(defaultRelayFlow()), agentsUnset: true }, cards: [], removedCost: {}, costLog: [], weeklyResetAt: 0, notifications: [], schedules: [], cycles: [], ciRuns: [], flakyDismissed: {}, hooks: [] };
     this.timer = null;
     this.load();
   }
@@ -728,6 +728,8 @@ class Store {
       this.data.cycles = cleanCycles(raw.cycles);
       this.data.ciRuns = Flaky.cleanRuns(raw.ciRuns);
       this.data.flakyDismissed = Flaky.cleanDismissed(raw.flakyDismissed);
+      // フック（src/hooks.js）。この PC の中だけの設定なので、settings（遠隔操作・スマホにも渡る）には入れない
+      this.data.hooks = require('./hooks').cleanHooks(raw.hooks);
       migrateSettings(this.data.settings, raw.settings || {}, this.data.cards);
       this.data.settings.cycleView = cleanCycleView(this.data.settings.cycleView);
       this.data.settings.sharedRepos = cleanSharedRepos(this.data.settings.sharedRepos);

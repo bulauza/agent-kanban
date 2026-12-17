@@ -8,7 +8,7 @@
 
 | グループ | 項目 |
 | --- | --- |
-| （見出しなし） | [全般](#全般)、[アプリの更新](#アプリの更新)、[連携](#連携)、[CLI と MCP](#cli-と-mcp) |
+| （見出しなし） | [全般](#全般)、[アプリの更新](#アプリの更新)、[連携](#連携)、[CLI と MCP](#cli-と-mcp)、[フック](#フック) |
 | このプロジェクト | [ブランチと取り込み](#ブランチと取り込み)、[Issue 連携](#issue-連携)、[権限](#権限)、[タスクの既定](#タスクの既定)、[チームで共有](#チームで共有) |
 | エージェント | [使うエージェント](#使うエージェント)、[カスタムエージェント](#カスタムエージェント)、[オーケストレーション](#オーケストレーション) |
 | このアプリ | [このアプリについて](#このアプリについて) |
@@ -45,6 +45,61 @@ GitLab・Linear・Jira・Slack の接続先とトークンを入れます。ど�
 ## CLI と MCP
 
 `wtk` コマンドと MCP サーバーが使う API を動かす（最初からオン）、`wtk` を入れる、エージェントにコピーする MCP の設定を出す、ほかの PC のためにペアリングコードを出す、ペアリングした PC の一覧と無効にする、ができます。どのプロジェクトでも同じで、その場で保存します。詳しくは [cli.ja.md](cli.ja.md) にあります。
+
+## フック
+
+決まったとき（タスクの完了・マージ・承認待ちなど）に、自分で書いたコマンドや Webhook を呼びます。社内のチャットに投稿する・デプロイを始める・ランプを光らせる、のように、アプリが用意していない連携を自分で作れます。
+
+- **「フックを足す」** で1つ足し、名前・動かすもの（コマンドか Webhook）・呼ぶ場面・対象のプロジェクトを決めて、**「フックを保存」** で保存します（この節だけで保存します。下の「保存」とは別です）
+- **「試す」** で、保存する前でもテストの中身（`event` が `test`）で1回動かせます
+- 下の **「最近の実行」** に、動いた結果（成功・失敗・出力）が出ます。失敗したときは、そのタスクのログにも残します
+- どのプロジェクトでも同じで、この PC の中だけの設定です。リポジトリの共有の設定（`.worktree-kanban/settings.json`）には書き出さず、遠隔操作・スマホ・CLI からは見ることも変えることもできません。常駐モードでも動きます
+
+| 呼ぶ場面 | いつ |
+| --- | --- |
+| タスクが完了したとき | 「完了」の列に入ったとき（マージ・PR を作って片付けた・「完了にする」） |
+| マージしたとき（PR のマージも） | アプリで直接マージしたとき（続けるときも）と、作った PR がマージされたのを見つけたとき |
+| 承認・回答・確認を待っているとき | ツールの承認待ち・質問・仕様の確認・サブタスクの提案・コンフリクト・予算の上限で止めたとき |
+| レビュー待ちになったとき | 作業が終わってレビュー待ちになったとき、CI が通った・PR にレビューコメントが付いたときなど |
+| 失敗したとき | タスクが失敗した・CI が落ちた・スケジュールの実行に失敗したとき |
+
+**コマンド** は、プロジェクトのフォルダでシェル（Windows は cmd.exe、WSL のプロジェクトは WSL の bash）で動かし、60 秒で止めます。中身は次の環境変数で渡します。
+
+| 環境変数 | 中身 |
+| --- | --- |
+| `WORKTREE_KANBAN_EVENT` | `done`・`merged`・`awaiting`・`review`・`failed`（試したときは `test`） |
+| `WORKTREE_KANBAN_TITLE`・`WORKTREE_KANBAN_MESSAGE` | 通知の題と本文 |
+| `WORKTREE_KANBAN_TASK_ID`・`WORKTREE_KANBAN_TASK_TITLE`・`WORKTREE_KANBAN_TASK_STATUS` | タスクの ID・題名・状態 |
+| `WORKTREE_KANBAN_BRANCH`・`WORKTREE_KANBAN_BASE_BRANCH`・`WORKTREE_KANBAN_WORKTREE` | ブランチ・ベースブランチ・worktree のフォルダ |
+| `WORKTREE_KANBAN_PR_URL`・`WORKTREE_KANBAN_ISSUE_URL` | PR と Issue の URL |
+| `WORKTREE_KANBAN_TARGET` | マージ先のブランチ（マージしたとき） |
+| `WORKTREE_KANBAN_ROOT`・`WORKTREE_KANBAN_PROJECT` | プロジェクトのフォルダと名前 |
+| `WORKTREE_KANBAN_PAYLOAD`・`WORKTREE_KANBAN_PAYLOAD_FILE` | 下の JSON と、それを書いた一時ファイル（終わったら消します） |
+
+タスクの題名は Issue などから外の人が書けることもあるので、`"$WORKTREE_KANBAN_TASK_TITLE"` のように必ず引用符で囲んで使ってください。
+
+```sh
+# 例: 完了したら macOS の通知センターに出す
+osascript -e "display notification \"$WORKTREE_KANBAN_TASK_TITLE\" with title \"完了\""
+# 例: main にマージされたらデプロイを始める
+[ "$WORKTREE_KANBAN_TARGET" = main ] && ./scripts/deploy.sh
+```
+
+**Webhook** は、次の JSON を POST します（`Content-Type: application/json`、`X-Worktree-Kanban-Event` に場面）。10 秒で止め、転送（3xx）は追いません。`text` と `content` にも本文を入れるので、Slack・Discord の Incoming Webhook にもそのまま送れます。URL にはトークンが入ることが多いので、エラーと「最近の実行」には URL を出しません。
+
+```json
+{
+  "event": "merged",
+  "at": "2026-12-17T09:00:00.000Z",
+  "title": "マージしました: ログイン画面を直す",
+  "message": "main にマージしました",
+  "text": "マージしました: ログイン画面を直す\nmain にマージしました",
+  "content": "（text と同じ）",
+  "project": { "path": "/Users/me/app", "name": "app" },
+  "task": { "id": "…", "title": "ログイン画面を直す", "status": "done", "branch": "agent/…", "baseBranch": "main", "worktreePath": "", "prUrl": "", "issueUrl": "", "mergedInto": ["main"], "agent": "claude" },
+  "target": "main"
+}
+```
 
 ## ブランチと取り込み
 

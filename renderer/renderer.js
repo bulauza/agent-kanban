@@ -5932,6 +5932,8 @@ function renderSettingsView() {
       <div id="sTrackers" class="tracker-list">${tr('連携先を確かめています…')}</div>`,
     cli: `<small class="muted s-note">${tr('エージェントや外のスクリプトから、タスクを作る・状態を見る・操作する（開始・承認・マージ・削除・Pipeline の起動など）ためのコマンド（wtk）と MCP サーバーです。')}</small>
       <div id="sCli" class="remote-box">${tr('状態を読み込み中…')}</div>`,
+    hooks: `<small class="muted s-note">${tr('タスクが完了したとき・マージしたとき・承認待ちになったときなどに、自分で書いたコマンドや Webhook を呼びます。社内のチャットへの投稿・デプロイの開始・ランプを光らせる、などに使えます。この PC だけの設定で、リポジトリの共有の設定・遠隔操作・スマホからは変えられません。')}</small>
+      <div id="sHooks">${tr('状態を読み込み中…')}</div>`,
     branch: `<label class="field">${tr('<span>ベースブランチ（worktree の作成元・マージ先）</span>')}
         <select id="sBase">${baseOptions({ branches: [], current: '' })}</select></label>
       <label class="field">${tr('<span>レビュー後の取り込み方</span>')}
@@ -6609,6 +6611,7 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
   };
   drawTrackers();
   drawCliSettings();
+  drawHooksSettings();
   refreshGh();
   bindUpdatePanel();
   // 言語は保存ボタンを待たず、選んだら手元の設定へ書いて画面を読み直す
@@ -7087,6 +7090,140 @@ async function drawCliSettings(st) {
   if ($('cliRevokeAll')) $('cliRevokeAll').onclick = () => {
     if (!confirm(tr('ペアリングした PC を、すべて無効にしますか？'))) return;
     busy(tr('無効にしています…'), () => api.cliRevokeAll());
+  };
+}
+
+// ---------------- フック ----------------
+// 決まったとき（完了・マージ・承認待ち・レビュー待ち・失敗）に動く自分用のスクリプト・Webhook（main.js の hooks:*。本体は src/hooks.js）
+const HOOK_EXAMPLES = {
+  command: 'curl -s -X POST -H "Content-Type: application/json" -d "$WORKTREE_KANBAN_PAYLOAD" https://example.com/hook',
+  webhook: 'https://hooks.slack.com/services/…',
+};
+
+function hookCardHtml(h, events, repos) {
+  const id = esc(h.id || '');
+  const type = h.type === 'webhook' ? 'webhook' : 'command';
+  const repoList = [...new Set([...(h.repoPath ? [h.repoPath] : []), ...repos])];
+  return `<div class="tracker-card hook-card" data-hook="${id}">
+      <div class="tracker-head">
+        <label class="check"><input type="checkbox" data-hf="enabled" ${h.enabled !== false ? 'checked' : ''} /> ${tr('使う')}</label>
+        <input data-hf="name" class="hook-name" placeholder="${esc(tr('名前（例: 社内チャットに投稿）'))}" value="${esc(h.name || '')}" />
+      </div>
+      <label class="field"><span>${tr('動かすもの')}</span>
+        <select data-hf="type">
+          <option value="command" ${type === 'command' ? 'selected' : ''}>${tr('コマンド（シェルで動かす）')}</option>
+          <option value="webhook" ${type === 'webhook' ? 'selected' : ''}>${tr('Webhook（JSON を POST する）')}</option>
+        </select></label>
+      <label class="field hook-command ${type === 'command' ? '' : 'hidden'}"><span>${tr('コマンド')}</span>
+        <textarea data-hf="command" rows="3" spellcheck="false" placeholder="${esc(HOOK_EXAMPLES.command)}">${esc(h.command || '')}</textarea>
+        <small>${tr('プロジェクトのフォルダで動かします（60 秒で止めます）。タスクの情報は環境変数（WORKTREE_KANBAN_EVENT・WORKTREE_KANBAN_TASK_TITLE・WORKTREE_KANBAN_PR_URL など）と、JSON（WORKTREE_KANBAN_PAYLOAD と、そのファイル WORKTREE_KANBAN_PAYLOAD_FILE）で渡します。題名は外の人が書けることもあるので、"$WORKTREE_KANBAN_TASK_TITLE" のように引用符で囲んで使ってください。')}</small></label>
+      <label class="field hook-webhook ${type === 'webhook' ? '' : 'hidden'}"><span>${tr('Webhook の URL')}</span>
+        <input data-hf="url" spellcheck="false" autocomplete="off" placeholder="${esc(HOOK_EXAMPLES.webhook)}" value="${esc(h.url || '')}" />
+        <small>${tr('タスクの情報を JSON で POST します（10 秒で止めます）。text と content にも本文を入れるので、Slack・Discord の Incoming Webhook にもそのまま送れます。')}</small></label>
+      <div class="field"><span>${tr('呼ぶ場面')}</span>
+        <div class="hook-events">${events.map((e) => `<label class="check"><input type="checkbox" data-hev="${esc(e.id)}" ${(h.events || []).includes(e.id) ? 'checked' : ''} /> ${esc(e.label)}</label>`).join('')}</div></div>
+      <label class="field"><span>${tr('対象のプロジェクト')}</span>
+        <select data-hf="repoPath">
+          <option value="">${tr('すべてのプロジェクト')}</option>
+          ${repoList.map((r) => `<option value="${esc(r)}" ${r === h.repoPath ? 'selected' : ''}>${esc(r)}</option>`).join('')}
+        </select></label>
+      <div class="tracker-actions">
+        <button class="btn small" type="button" data-hact="test">${tr('試す')}</button>
+        <button class="btn small danger" type="button" data-hact="remove">${tr('削除')}</button>
+      </div>
+    </div>`;
+}
+
+// 画面の欄から、フック1つを読む
+function readHookCard(card) {
+  const v = (k) => card.querySelector(`[data-hf="${k}"]`);
+  const type = v('type').value;
+  return {
+    id: card.dataset.hook || undefined,
+    name: v('name').value.trim(),
+    enabled: v('enabled').checked,
+    type,
+    command: type === 'command' ? v('command').value : '',
+    url: type === 'webhook' ? v('url').value.trim() : '',
+    events: [...card.querySelectorAll('[data-hev]')].filter((el) => el.checked).map((el) => el.dataset.hev),
+    repoPath: v('repoPath').value,
+  };
+}
+
+function drawHooksHistory(st) {
+  const box = $('sHooksHistory');
+  if (!box) return;
+  const list = (st && st.history) || [];
+  const evLabel = (id) => ((st.events || []).find((e) => e.id === id) || {}).label || (id === 'test' ? tr('テスト') : id);
+  box.innerHTML = list.length
+    ? list
+        .slice(0, 20)
+        .map(
+          (r) => `<div class="hook-run ${r.ok ? 'ok' : 'ng'}">
+        <div>${r.ok ? icon('checkCircle') : icon('alert')}<b>${esc(r.name || r.hookId)}</b> <span class="muted small">${esc(new Date(r.at).toLocaleString(I18n.locale()))} ・ ${esc(evLabel(r.event))}${r.taskTitle ? ` ・ ${esc(r.taskTitle)}` : ''}</span></div>
+        <small>${esc(r.message || '')}</small>
+        ${r.output ? `<details><summary class="small">${tr('出力')}</summary><pre class="hook-output">${esc(r.output)}</pre></details>` : ''}
+      </div>`,
+        )
+        .join('')
+    : `<div class="muted small">${tr('まだありません')}</div>`;
+}
+
+async function drawHooksSettings(st) {
+  const box = $('sHooks');
+  if (!box) return;
+  if (!st) {
+    try {
+      st = await api.hooksStatus();
+    } catch (err) {
+      if ($('sHooks') === box) box.textContent = err.message || String(err);
+      return;
+    }
+  }
+  if ($('sHooks') !== box) return;
+  const s = state.board.settings || {};
+  const repos = [...new Set([...(s.repoTabs || []), ...(s.repoPath ? [s.repoPath] : [])])];
+  const events = st.events || [];
+  box.innerHTML = `
+    <div id="sHooksList">${st.hooks.map((h) => hookCardHtml(h, events, repos)).join('') || `<div class="muted small" id="sHooksEmpty">${tr('まだありません')}</div>`}</div>
+    <div class="row"><button class="btn small" type="button" id="sHooksAdd">${icon('plus')}${tr('フックを足す')}</button>
+      <button class="btn small primary" type="button" id="sHooksSave">${tr('フックを保存')}</button></div>
+    <div><b>${tr('最近の実行')}</b> <small class="muted">${tr('アプリを閉じると消えます。失敗したときは、タスクのログにも残します')}</small></div>
+    <div id="sHooksHistory"></div>`;
+  drawHooksHistory(st);
+  const bind = (card) => {
+    card.querySelector('[data-hf="type"]').onchange = (e) => {
+      card.querySelector('.hook-command').classList.toggle('hidden', e.target.value !== 'command');
+      card.querySelector('.hook-webhook').classList.toggle('hidden', e.target.value !== 'webhook');
+    };
+    card.querySelectorAll('[data-hact]').forEach((b) => {
+      b.onclick = async () => {
+        if (b.dataset.hact === 'remove') {
+          card.remove();
+          toast(tr('「フックを保存」を押すと消えます'), 'ok');
+          return;
+        }
+        const r = await runBusy(tr('フックを試しています…'), () => api.hooksTest(readHookCard(card)));
+        if (r) toast(`${r.ok ? tr('うまく動きました') : tr('失敗しました')}: ${r.message}`, r.ok ? 'ok' : undefined);
+      };
+    });
+  };
+  box.querySelectorAll('.hook-card').forEach(bind);
+  $('sHooksAdd').onclick = () => {
+    $('sHooksEmpty')?.remove();
+    const wrap = document.createElement('div');
+    wrap.innerHTML = hookCardHtml({ enabled: true, type: 'command', events: ['done'] }, events, repos);
+    const card = wrap.firstElementChild;
+    $('sHooksList').appendChild(card);
+    bind(card);
+    card.querySelector('[data-hf="name"]').focus();
+  };
+  $('sHooksSave').onclick = async () => {
+    const list = [...box.querySelectorAll('.hook-card')].map(readHookCard);
+    const r = await runBusy(tr('保存しています…'), () => api.hooksSave(list));
+    if (!r) return;
+    toast(tr('フックを保存しました'), 'ok');
+    drawHooksSettings(r);
   };
 }
 
@@ -7679,6 +7816,11 @@ api.onRemote((rs) => {
     if (remoteDialogRedraw && $('rcBox') && !isBusy()) remoteDialogRedraw();
     else if (!$('rcBox')) remoteDialogRedraw = null;
   }
+});
+
+// フックが動いた。設定画面を開いていれば「最近の実行」だけ描き直す（書きかけの欄は消さない）
+api.onHooks((st) => {
+  if ($('sHooksHistory')) drawHooksHistory(st);
 });
 
 // CLI・MCP の状態が変わった（ペアリングした・コードの期限が切れた など）。設定画面を開いていれば描き直す

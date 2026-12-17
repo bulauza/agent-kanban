@@ -1359,7 +1359,9 @@ class AgentManager extends EventEmitter {
   // 前に完了したタスクに似た作業があれば（同じような作業が続いていれば）、スキルにしませんか？の通知も出す
   completed(c) {
     const body = (c.mergedInto || []).length ? tr('{targets} に取り込みました', { targets: c.mergedInto.join(', ') }) : c.prUrl ? this.prText(c, tr('PR を作って片付けました: {url}'), { url: c.prUrl }) : tr('タスクを完了にしました');
-    this.notify(c, 'done', tr('完了: {title}', { title: c.title }), body);
+    const n = this.notify(c, 'done', tr('完了: {title}', { title: c.title }), body);
+    // 利用者のフック（src/hooks.js）。完了は通知の種類だけでは見分けにくいので、ここから直接知らせる
+    this.emit('hook', 'done', c, { title: n.title, message: n.body });
     this.proposeLearnings(c, 'done');
     if (this.store.settings.suggestSkillsOnDone === false || !c.sessionId || c.skillSuggestNotified) return;
     const similar = this.similarDoneTasks(c);
@@ -5657,6 +5659,7 @@ class AgentManager extends EventEmitter {
       }
       c.mergedInto = [...new Set([...(c.mergedInto || []), target])];
       c.lastMergeTarget = target;
+      this.emit('hook', 'merged', c, { title: tr('マージしました: {title}', { title: c.title }), message: tr('{target} にマージしました', { target }), target });
       setImmediate(() => this.checkBaseSync().catch(() => {})); // ほかのレビュー待ちのタスクの「◯ コミット遅れ」を出し直す
       c.conflict = null;
       c.conflictResolved = null;
@@ -5952,6 +5955,7 @@ class AgentManager extends EventEmitter {
       c.lastMergeTarget = base;
     }
     this.log(c, 'system', base ? this.prText(c, tr('PR がマージされました（{base}）: {url}'), { base, url }) : this.prText(c, tr('PR がマージされました: {url}'), { url }));
+    this.emit('hook', 'merged', c, { title: this.prText(c, tr('PR がマージされました: {title}'), { title: c.title }), message: url || '', target: base || '' });
 
     if (c.status !== 'done' && c.worktreePath) {
       if (this.merging?.has(c.id)) {

@@ -194,6 +194,11 @@ contextBridge.exposeInMainWorld('api', {
   cliRevokeAll: () => call('cli:revokeAll'),
   cliInstall: () => call('cli:install'),
   onCli: (cb) => ipcRenderer.on('cli:changed', (_e, d) => cb(d)),
+  // フック（決まったときに動く自分用のスクリプト・Webhook。src/hooks.js）
+  hooksStatus: () => call('hooks:status'),
+  hooksSave: (list) => call('hooks:save', list || []),
+  hooksTest: (hook) => call('hooks:test', hook || {}),
+  onHooks: (cb) => ipcRenderer.on('hooks:changed', (_e, d) => cb(d)),
   mobileSetTerminal: (on) => call('mobile:setTerminal', !!on),
   // アプリの中のターミナル（src/terminal.js）。遠隔操作中にホストのタブを見ているときは、ホストで開く
   terminalAvailable: () => call('terminal:available'),

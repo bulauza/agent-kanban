@@ -103,6 +103,7 @@ const { Scheduler } = require('./src/scheduler');
 const trackersRegistry = require('./src/trackers');
 const { SecretStore } = require('./src/secrets');
 const { SlackBridge } = require('./src/slack');
+const { HookRunner } = require('./src/hooks');
 const { MobileServer } = require('./src/mobile-server');
 const { ApiServer, API_READ_CHANNELS, writeDiscovery: writeApiDiscovery, clearDiscovery: clearApiDiscovery } = require('./src/api-server');
 const { createApiOps } = require('./src/api-ops');
@@ -144,6 +145,7 @@ let store;
 let agents;
 let trackers; // 課題管理・チャットサービスとの連携（src/trackers）
 let slack; // Slack への通知と、Slack からの開始（src/slack.js）
+let hooks; // 決まったときに動く自分用のスクリプト・Webhook（src/hooks.js）
 let permServer;
 let remoteHost = null;
 let mobileServer = null; // スマホ用のサーバー（src/mobile-server.js）
@@ -991,6 +993,16 @@ app.whenReady().then(async () => {
     if (win && !win.isFocused()) win.flashFrame(true);
   });
 
+  // フック: 完了・マージ・承認待ちなどで、利用者のスクリプトや Webhook を呼ぶ（常駐モードでも動く）
+  hooks = new HookRunner({
+    store,
+    agents,
+    onResult: (r) => {
+      if (HEADLESS) console.log(`[hook] ${r.ok ? 'ok' : 'NG'} ${r.name || r.hookId} (${r.event}) ${r.message}`);
+      send('hooks:changed', hooks.status());
+    },
+  });
+
   slack = new SlackBridge({ trackers, agents, store });
   trackers.setStatusSource('slack', () => slack.status());
   slack.on('status', notifyBoard);
@@ -1125,6 +1137,13 @@ app.whenReady().then(async () => {
     notifyApi();
     return apiStatus();
   });
+  // フック（設定の「フック」）。この PC の中だけの設定なので、遠隔操作・API・スマホからは使えない（remote.js の isLocalChannel）
+  handle('hooks:status', () => hooks.status());
+  handle('hooks:save', (list) => {
+    hooks.setHooks(list);
+    return hooks.status();
+  });
+  handle('hooks:test', (hook) => hooks.test(hook || {}));
   handle('cli:install', () => {
     cliShim.installShim(cliShimPlan());
     return apiStatus();
