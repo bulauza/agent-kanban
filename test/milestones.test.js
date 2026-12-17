@@ -150,7 +150,9 @@ test('つなぎ: index.html で読み込み、ボードの変化を渡し、ト�
   assert.ok(html.indexOf('milestones.js') > html.indexOf('fx.js'));
   assert.ok(html.indexOf('milestones.js') < html.indexOf('renderer.js'));
   const r = read('renderer/renderer.js');
-  assert.match(r, /const before = state\.board;\s*state\.board = board;[\s\S]{0,40}milestoneFx\.push\(before, board\)/);
+  // 前のボードを覚えてから差し替え、描き直したあとでくらべる（あいだに地図のお知らせなどが入ってもよい）
+  const onBoard = r.slice(r.indexOf('api.onBoard((board) => {'), r.indexOf('milestoneFx.push(before, board)'));
+  assert.match(onBoard, /^api\.onBoard\(\(board\) => \{\s*const before = state\.board;[\s\S]*\n  state\.board = board;[\s\S]*renderBoard\(\);\s*$/);
   assert.match(r, /Fx\.sound\('error'\)/);
   assert.match(r, /AgentSprite\.cheer\(id\)/);
   for (const key of ['マージしました！', '{n} 件をマージしました！', 'レビューを通過しました！', '{n} 件のレビューを通過しました！']) {
