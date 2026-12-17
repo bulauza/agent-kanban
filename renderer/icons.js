@@ -46,6 +46,7 @@
     image: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/>',
     clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
     menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+    timeline: '<path d="M3 4v16"/><path d="M7 7h8"/><path d="M10 12h10"/><path d="M6 17h6"/>',
     calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',
     play: '<path d="M7 4.5v15a.5.5 0 0 0 .77.42l11.5-7.5a.5.5 0 0 0 0-.84L7.77 4.08A.5.5 0 0 0 7 4.5z" fill="currentColor"/>',
     pause: '<rect x="6" y="4" width="4" height="16" rx="1" fill="currentColor"/><rect x="14" y="4" width="4" height="16" rx="1" fill="currentColor"/>',
@@ -97,7 +98,7 @@
   const AGENT_ICON = { claude: 'claude', codex: 'codex', antigravity: 'antigravity', gemini: 'gemini', cursor: 'cursor', opencode: 'opencode', copilot: 'copilot', amp: 'amp', pi: 'pi', droid: 'droid' };
 
   // 通知の種類ごとのアイコン
-  const NOTIF = { permission: 'lock', question: 'question', awaiting: 'chat', review: 'eye', failed: 'alert', done: 'checkCircle', skill: 'bulb', similar: 'compare', learn: 'bulb', conflict: 'conflict', schedule: 'calendar', budget: 'pause', budgetTime: 'clock', overlap: 'conflict' };
+  const NOTIF = { permission: 'lock', question: 'question', awaiting: 'chat', review: 'eye', failed: 'alert', done: 'checkCircle', skill: 'bulb', similar: 'compare', learn: 'bulb', conflict: 'conflict', schedule: 'calendar', budget: 'pause', budgetTime: 'clock', overlap: 'conflict', later: 'clock' };
 
   function icon(name, cls) {
     const p = PATHS[name];

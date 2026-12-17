@@ -31,6 +31,16 @@ You can also create tasks that end without changing source code, such as only wr
 - The SQL or other output appears in the reply on the "Chat" tab. Once you have checked it, press "Mark done" (the same as tasks in a folder not managed by git). Diff, merge, and PR do not appear
 - Competition and Pipelines with parallel paths cannot be used. The task cannot be split into subtasks either
 
+## Priority and run order
+
+Each task has a priority: **High**, **Normal** (the default), or **Low**. Choose it in "+ New task", or change it later on the task's "Info" tab. Cards show "↑High" or "↓Low" (Normal shows nothing).
+
+- When the "Max parallel tasks" limit is reached, waiting tasks start in priority order, and tasks with the same priority start in the order they began waiting. Subtasks and parallel Pipeline branches use their parent's priority unless they have their own
+- **Give way to urgent tasks**: turn on Settings → "General" → "When a high-priority task is waiting at the limit, pause a running lower-priority task" (off by default). Then a High task waiting for a slot pauses the lowest-priority running task (the most recently started one if there are several). The paused task's work so far is committed to its branch, and it goes back to waiting; when a slot frees up, it resumes automatically in the same conversation, where it stopped
+- Even with that setting off, a waiting task's "Info" tab has "Pause a lower-priority task and start now" while a running task with a lower priority exists
+- Stopping a paused task yourself sends it to Review instead of resuming it. Conversations (💬), tasks resolving a conflict, and tasks still running their setup script are never paused
+- From the CLI / MCP: `kanban create --priority high …` / `create_task` with `priority`
+
 ## Drag cards between columns
 You can change a card's column (state) by drag and drop on the board. This changes only the state, without waiting for a merge or PR.
 
@@ -179,6 +189,19 @@ When you start a new task (written by hand or created from an Issue), the agent 
 - During the spec check, the Issue's Status in Projects does not move to review (it stays In progress)
 - You can turn this off with "If a new task is not specific enough, talk with the agent to pin down the spec before development starts" in Settings
 
+## Review a plan before implementing
+For big or risky work, stop before time and money go into an implementation that heads the wrong way. The per-project setting "Review a plan before implementing (when to ask for a plan)" decides which tasks get a plan step (default: "Never").
+
+- For those tasks, before writing any code the agent proposes a plan — files to change, approach, how to verify, done-when, and concerns — and stops. If the spec check has questions, those come first
+- The card shows "**Plan review**" (🔔 and desktop notifications also appear), and the end of the "Chat" tab shows the plan with three buttons
+  - **OK, implement this plan**: implementation starts with that plan. You can edit the plan text right in the box; if you edit it and press OK, the edited plan is implemented
+  - **Ask to revise**: write what to change and the agent redoes the plan, returning to "Plan review" (sending text from the box below does the same)
+  - **Cancel**: stops without implementing. The card stays in review; delete it if you don't need it
+- "Only tasks that look high-risk" checks locally (no agent) whether the instructions (title, body, Issue) mention authentication, money, data deletion, migrations, or secrets
+- With "Only tasks marked on the card", "+ New task" shows "Review the plan before implementing"
+- Scheduled tasks that start automatically, tasks that don't change source code, Pipelines, and competitions never get a plan step
+- If the repository has `.worktree-kanban/map.md` (a map of the repository), it is given to the agent as material for the plan
+
 ## Repository map
 When you open a repository for the first time, the agent reads it and writes a "map": an overview, the layout, the main modules, how to run it, how to test it, and things to watch out for. It is passed to the agent as background for every new task, and people can read it as an introduction to the repository. The "what was learned" notes below collect lessons from mistakes; the map prepares what is known from the start.
 
@@ -254,6 +277,16 @@ Choose "Issue watch" under "Type" in a schedule, and at each repeat it checks th
 - **Check now**: "Check now" in the detail view checks without waiting. Cards are handled according to the schedule's setting
 
 > The Issue body and comments become instructions to the agent as they are. Anyone can write them in a public repository, so narrow the target by label or author when you choose "Start automatically". Only people with write access can add labels. Also, even when the project's permission mode is "Allow everything automatically", tasks created from Issues run with file edits automatic and commands needing approval (`acceptEdits`). A malicious Issue can never run commands without approval.
+
+## Set a task aside for later (pause it and bring it back at a set time)
+
+Tasks you won't work on right away, or ideas you don't want to run yet, can be taken off the board and kept aside. This is separate from "Stop" (which stops a running agent): the task keeps its state (Todo, Review, or Error) and is just hidden from the columns.
+
+- **Setting aside**: press "Later" in a task's details and choose when to bring it back (in 1 hour, tonight 8:00 PM, tomorrow 9:00 AM, next Monday 9:00 AM, a date and time you pick, or no time). In "New task", "Save for later" creates the task without starting it, sets it aside, and then lets you choose the time (closing that dialog keeps it aside with no time).
+- **The Later list**: the "Later" button at the top shows how many tasks are set aside. It lists them with the soonest first, and you can "Change time" or "Bring back now"; click a title to open its details.
+- **Coming back**: at the chosen time the task goes back to its column and you get a bell and desktop notification. If the app was closed at that time, it comes back the next time the app starts. Tasks with no time stay aside until you bring them back. Starting a task that is set aside, or sending it a follow-up, also puts it back on the board.
+- **Which tasks**: Todo, Review and Error tasks. Running or queued tasks (stop them first), completed tasks, conversations, subtasks, tasks running subtasks or Pipeline parallel branches, and tasks in the merge queue can't be set aside.
+- Unlike the Task scheduler (which creates and runs a new task at a set time), this is for putting an existing task aside and being reminded of it later. It is not started automatically when it comes back.
 
 ## Write a daily or weekly digest
 
@@ -362,6 +395,20 @@ The "Progress" tab in the detail panel shows how far a task has come.
 - For a task that has not started, you can edit the title and first instruction here (after it starts, the instruction can be seen at the top of "Chat")
 
 For a competition task, the list of candidates, "Adopt", and "Compare" also appear here. For a subtask, the parent task and how it merges appear. For a task split into subtasks, overall progress appears, and each subtask's state and actions are on the "Subtasks" tab.
+
+## Timeline (see work over time)
+
+Choose "Timeline" in the menu (three lines) to see tasks along a time axis: time runs left to right, one row per task.
+
+- Blue: the agent was running
+- Gray: queued, waiting for a free slot
+- Orange: stopped waiting for a person — a tool approval, an answer to a question, or the spec check
+- Purple: the agent finished and the task waited for review or merge
+- Green line: when the task was merged (or marked done)
+
+The summary shows the running time, the time spent waiting on people and its share, and the tasks that waited longest. Pick 24 hours, 3 days or 7 days, and switch to "By agent" to group rows per agent. Hover a bar for its times and length; click a task name to open its card. Use it to see where work sat waiting on you, and to rethink when you clear reviews in batches or how you set priorities.
+
+State changes are recorded from this version on. Older tasks are drawn as approximate (striped) bars from their start, finish and merge times.
 
 ## Restore an earlier point
 This is separate from moving a card between columns ("Move back", from Done to Review). Here, the work itself returns to a recorded point.
