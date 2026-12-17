@@ -4,6 +4,12 @@
 
 This is the detailed guide to each feature. How to choose agents, and Pipeline and competition, are in [agents.md](agents.md). Settings items are in [settings.md](settings.md).
 
+## Getting started (first launch)
+The first time you start the app (before any repository has been opened), a "Welcome" dialog appears. You can open it again any time from **"⋯" → "Getting started"** at the top right.
+- It checks that git, gh, and each agent CLI are installed and signed in (Claude Code: `claude auth status`, Codex CLI: `codex login status`, Cursor CLI: `cursor-agent status`, Gemini CLI: its sign-in file or API key, Amp: `AMP_API_KEY`). For anything missing, it shows the command to run in a terminal. gh is not needed for the practice
+- **"Start the practice"** creates a small repository, `worktree-kanban-practice` (`-2`, `-3`, … if the name is taken), in the folder you last used for cloning or creating (your home folder at first) and opens it in a new tab
+- Speech bubbles then walk you through **create a task → approve → review the diff → merge**. The task's instructions are filled in for you. If no approval is requested (for example, with a permission mode that allows everything), that step is skipped. "✕" on the bubble stops the practice. You can delete the practice folder any time
+
 ## Move between repositories with tabs
 The repository area at the top left is a set of tabs, and you can keep **up to 3** repositories open.
 

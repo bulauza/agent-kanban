@@ -24,6 +24,8 @@ contextBridge.exposeInMainWorld('api', {
   openUpdateLog: () => call('update:openLog'),
   onUpdate: (cb) => ipcRenderer.on('update:changed', (_e, d) => cb(d)),
   checkEnv: () => call('env:check'),
+  onboardingCheck: () => call('onboarding:check'),
+  createPracticeRepo: (p) => call('onboarding:createPractice', p || {}),
   chooseRepo: (opts) => call('repo:choose', opts || {}),
   openRepo: (dir, opts) => call('repo:open', { ...(opts || {}), path: dir }),
   // opts.remote: 遠隔操作中に、ホストのタブ（true）か、このマシンのタブ（false）か

@@ -258,8 +258,9 @@ function terminalSide(channel, arg, localPrefix) {
 
 // 遠隔に接続中でも、操作側のマシンで動かすチャンネル（それ以外の非転送チャンネルは接続中は使えない）
 // mobile: はこのマシンのスマホ用の設定（スマホが見るのも、いつもこのマシンのボード）
+// onboarding: は初めて使う人の案内（このマシンの CLI を確かめ、このマシンに練習用リポジトリを作る）
 function isLocalChannel(channel) {
-  return channel === 'app:info' || channel === 'app:language' || channel === 'app:setLanguage' || channel === 'open:external' || String(channel).startsWith('file:') || String(channel).startsWith('remote:') || String(channel).startsWith('mobile:') || String(channel).startsWith('cli:') || String(channel).startsWith('api:') || String(channel).startsWith('update:') || String(channel).startsWith('browser:');
+  return String(channel).startsWith('onboarding:') || channel === 'app:info' || channel === 'app:language' || channel === 'app:setLanguage' || channel === 'open:external' || String(channel).startsWith('file:') || String(channel).startsWith('remote:') || String(channel).startsWith('mobile:') || String(channel).startsWith('cli:') || String(channel).startsWith('api:') || String(channel).startsWith('update:') || String(channel).startsWith('browser:');
 }
 
 function isProxyChannel(channel) {
