@@ -130,6 +130,8 @@ const PROXY_CHANNELS = new Set([
   'shared:approveScripts',
   'flaky:list',
   'flaky:dismiss',
+  'models:routing',
+  'models:detect',
   'flow:generate',
   'columns:convert',
   'columns:save',

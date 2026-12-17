@@ -6573,6 +6573,9 @@ function renderSettingsView() {
       <small class="muted s-note">${I18n.forHost(tr('切っていても、カードの「直してもらう」から頼めます。取り込むのは、解決していない行コメント・レビューの本文・会話欄のコメント（bot のものも含む）です。'), s.codeHost)}</small>
       <label class="check"><input type="checkbox" id="sSpecCheck" ${s.specCheck !== false ? 'checked' : ''} /> ${tr('新しいタスクの内容が詰まっていなければ、開発を始める前にエージェントと対話して仕様を詰める')}</label>
       <small class="muted s-note">${tr('仕様を詰めるときに、分けたほうがよい大きなタスクなら、エージェントがサブタスクに分けることを提案します（「サブタスクでやる」と答えたら分けます）。開始前のタスクには、進捗タブから手動でサブタスクを足せます（足したあとは「サブタスク」タブで見られます）。')}</small>
+      <label class="check"><input type="checkbox" id="sAutoModel" ${s.autoModel === true ? 'checked' : ''} /> ${tr('タスクに合わせてモデルを選ぶ（小さな直しは安いモデル、設計を伴うものは強いモデル）')}</label>
+      <small class="muted s-note">${tr('タスクを作るときにモデルを選ばなかったら、仕様の確認のときにエージェントに作業の種類（小さな直し・ふつう・設計を伴う）を答えてもらい、その種類に合うモデルに替えてから開発を始めます（仕様の確認がオンのときだけ）。完了したタスクの種類・モデル・差し戻しの数を .worktree-kanban/model-stats.json に記録し、安いほうのモデルで差し戻しが続いた種類は、1段上のモデルにします。モデルの段階は「エージェント」の設定で確かめられます。')}</small>
+      <div class="field model-stats-field"><span>${tr('このリポジトリでのモデルの振り分けの記録')}</span><div id="sModelStats" class="model-stats"><small class="muted">${tr('読み込んでいます…')}</small></div></div>
       <label class="check"><input type="checkbox" id="sLearnNotes" ${s.learnNotes !== false ? 'checked' : ''} /> ${tr('タスクが完了・差し戻されたときに、このリポジトリでのはまりどころをエージェントに書き残してもらう')}</label>
       <small class="muted s-note">${tr('提案はタスクのチャットの最後に出ます。承認したものだけを .worktree-kanban/notes.md に足し、次からのタスクの最初の指示に添えて渡します（コミットすると、チームで同じメモを使えます）。提案を書いてもらう分だけ、少しトークンを使います。')}</small>
       <label class="check"><input type="checkbox" id="sRequireTodos" ${s.requireTodos === true ? 'checked' : ''} /> ${tr('エージェントに、作業を始めるときに必ず TODO リストを作ってもらう')}</label>
@@ -6620,6 +6623,10 @@ function renderSettingsView() {
           <label class="field">${tr('<span>モデル（空なら既定）</span>')}<input id="s_${a}Model" placeholder="${esc(tr('例: {model}', { model: example }))}" value="${esc(s[`${a}Model`] || '')}" /></label>
         </div>`)).join('')}
       <small class="muted s-note">${tr('Claude Code・Codex・Cursor は、自動で許可されない操作をカードで承認できます（「毎回確認する」でも、Cursor のファイル編集は承認なしで書かれます。Codex の「ファイル編集は自動」は、worktree の sandbox の中のコマンドも承認なしで動きます）。Antigravity / Gemini はカードでの承認に対応していないため、権限モードに合わせて CLI 側で許可します（計画だけ → 読み取りのみ、すべて自動で許可 → 確認なし、それ以外 → ファイル編集だけ自動で許可）。')}</small>
+      <div class="field model-tiers-field"><span>${tr('モデルの段階（タスクに合わせてモデルを選ぶときに使う）')}</span><div id="sModelTiers" class="model-tiers"><small class="muted">${tr('読み込んでいます…')}</small></div>
+        <small>${tr('エージェントごとに「安い / ふつう / 強い」のモデルを自動で判定して覚えます（Claude Code は haiku / sonnet / opus。ほかのエージェントは、エージェント自身に使えるモデルを聞いて決めます）。')}</small></div>
+      <label class="check"><input type="checkbox" id="sModelTierCheck" ${s.modelTierCheck === true ? 'checked' : ''} /> ${tr('モデルの段階を定期的に判定し直す（新しいモデルが出たら入れ替える）')}</label>
+      <label class="field"><span>${esc(tr('定期チェックの間隔（日）'))}</span><input id="sModelTierDays" type="number" min="1" max="365" step="1" value="${esc(String(s.modelTierCheckDays || 7))}" /></label>
       <small class="muted s-note">${tr('OpenCode・Copilot CLI・Amp・Pi・Droid もカードでの承認に対応していないため、権限モードに合わせて CLI 側で許可します（確認が要る操作は、その場で断られます）。「すべて自動で許可」以外では、コマンドは動きません（「計画だけ」と、Droid の「毎回確認する」は読み取りのみ）。テストなどのコマンドも動かしたいときは「すべて自動で許可」を選んでください。Amp を動かすには、環境変数 AMP_API_KEY が要ります。')}</small>`,
     custom: `<div class="field" id="sCustomField">
         <div id="sCustomList" class="ca-list"></div>
@@ -7151,6 +7158,7 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
   drawIssueProvider();
   drawShared();
   drawFlaky();
+  drawModelRouting();
   $('sSharedSave').onclick = async () => {
     const st = await run(() => api.saveShared());
     if (!st) return;
@@ -7280,6 +7288,10 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
         ...($('sLearnNotes').checked !== (s.learnNotes !== false) ? { learnNotes: $('sLearnNotes').checked } : {}),
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
+        ...($('sAutoModel').checked !== (s.autoModel === true) ? { autoModel: $('sAutoModel').checked } : {}),
+        ...($('sModelTierCheck').checked !== (s.modelTierCheck === true) ? { modelTierCheck: $('sModelTierCheck').checked } : {}),
+        ...(Number($('sModelTierDays').value) !== Number(s.modelTierCheckDays || 7) ? { modelTierCheckDays: Number($('sModelTierDays').value) || 7 } : {}),
+        // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
         ...($('sRequireTodos').checked !== (s.requireTodos === true) ? { requireTodos: $('sRequireTodos').checked } : {}),
         ciAutoFix: $('sCiAutoFix').checked,
         reviewAutoFix: $('sReviewAutoFix').checked,
@@ -7327,6 +7339,7 @@ function sharedKeyLabel(k) {
     defaultSkill: tr('最初から選んでおくスキル'),
     specCheck: tr('仕様の確認'),
     learnNotes: tr('学んだことのメモ'),
+    autoModel: tr('タスクに合わせてモデルを選ぶ'),
     requireTodos: tr('TODO リストを必ず作る'),
     ciAutoFix: tr('CI の失敗の自動修正'),
     reviewAutoFix: tr('レビューコメントの自動修正'),
@@ -7386,6 +7399,7 @@ const SHARED_FIELD_IDS = {
   defaultSkill: 'sSkill',
   specCheck: 'sSpecCheck',
   learnNotes: 'sLearnNotes',
+  autoModel: 'sAutoModel',
   requireTodos: 'sRequireTodos',
   ciAutoFix: 'sCiAutoFix',
   reviewAutoFix: 'sReviewAutoFix',
@@ -7469,6 +7483,50 @@ async function drawFlaky(list) {
     const next = await run(() => api.dismissFlakyCheck(b.dataset.flakyDismiss));
     if (next) drawFlaky(next);
   }));
+}
+
+// 設定の「モデルの段階」（エージェント）と「モデルの振り分けの記録」（このリポジトリ）の欄を描く（info を省くと読み直す）
+async function drawModelRouting(info) {
+  const tiersBox = $('sModelTiers');
+  const statsBox = $('sModelStats');
+  if (!tiersBox && !statsBox) return;
+  if (!info) {
+    try {
+      info = await api.modelRouting();
+    } catch (err) {
+      // 古い版のホストには無い
+      for (const b of [tiersBox, statsBox]) if (b) b.innerHTML = `<small class="muted">${esc(err.message || String(err))}</small>`;
+      return;
+    }
+  }
+  const tierLabels = [['small', tr('安い')], ['normal', tr('ふつう')], ['design', tr('強い')]];
+  const kindLabels = { small: tr('小さな直し'), normal: tr('ふつうの作業'), design: tr('設計を伴う作業') };
+  const tierName = Object.fromEntries(tierLabels);
+  if ($('sModelTiers')) {
+    const rows = Object.entries(info.tiers || {}).map(([a, t]) => {
+      const name = esc(agentLabel(a));
+      const cells = tierLabels.map(([k]) => `<td>${t && t[k] ? `<code>${esc(t[k])}</code>` : '<span class="muted">—</span>'}</td>`).join('');
+      const when = t && t.at ? esc(new Date(t.at).toLocaleDateString(I18n.locale())) : tr('まだ判定していません');
+      return `<tr><th>${name}</th>${cells}<td><small class="muted">${when}</small></td><td><button class="btn small ghost" type="button" data-tier-detect="${esc(a)}">${tr('判定し直す')}</button></td></tr>`;
+    });
+    $('sModelTiers').innerHTML = `<table class="model-tier-table"><thead><tr><th></th>${tierLabels.map(([, l]) => `<th>${esc(l)}</th>`).join('')}<th>${tr('判定した日')}</th><th></th></tr></thead><tbody>${rows.join('')}</tbody></table>`;
+    $('sModelTiers').querySelectorAll('[data-tier-detect]').forEach((b) => (b.onclick = async () => {
+      b.disabled = true;
+      b.textContent = tr('判定しています…');
+      const r = await run(() => api.detectModelTiers(b.dataset.tierDetect));
+      if (!r) return drawModelRouting();
+      const bad = (r.results || []).filter((x) => !x.ok);
+      if (bad.length) toast(bad.map((x) => x.error).join('\n'), 'error');
+      else toast(tr('モデルの段階を判定し直しました'), 'ok');
+      drawModelRouting(r.info);
+    }));
+  }
+  if ($('sModelStats')) {
+    const stats = info.stats || [];
+    $('sModelStats').innerHTML = stats.length
+      ? `<ul class="model-stats-list">${stats.map((x) => `<li>${esc(kindLabels[x.kind] || x.kind)} × ${esc(tierName[x.tier] || x.tier)}: ${esc(tr('{clean} / {total} 件が差し戻しなく完了', { clean: x.clean, total: x.total }))}${x.switched ? ` <small class="muted">${esc(tr('（差し戻しでモデルを替えた: {n} 件）', { n: x.switched }))}</small>` : ''}</li>`).join('')}</ul>`
+      : `<small class="muted">${tr('まだ記録がありません（モデルを自動で選んだタスクが完了すると記録します）')}</small>`;
+  }
 }
 
 // 設定の「チームで共有」の欄を描く（st を省くと読み直す）
