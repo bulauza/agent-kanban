@@ -59,6 +59,7 @@ Turns on the API that the `wtk` command and its MCP server use (on by default), 
 | PR rules | Rules for PR titles and descriptions. Take priority over the rules in the repository's docs |
 | Setup, teardown, and run scripts | Scripts run right after a worktree is created, just before it is removed, and from the button in the detail panel ([Usage](usage.md)) |
 | First port to search for tasks, Ports assigned to each task | The development server ports given to each task. By default, 10 at a time from 20000 |
+| Compare screens before and after the change | Off by default. When on, each time a task becomes ready for review, the app runs the run script for both the base branch (in a dedicated worktree inside the app's data folder) and the task's worktree on separate ports, captures the "Pages to capture" (one path per line), and shows Before, After and Differences (in red) side by side in the **Screens** tab of the detail panel. A summary is also written to the task's log. The run script must start the dev server on `PORT` (`WORKTREE_KANBAN_PORT`). With a login page, account and password, the app logs in before capturing, and the built-in browser logs in automatically on this project's dev servers. The password is encrypted with the OS secure storage key, kept only on this PC, and never written to the shared file |
 
 "After merging, push to origin", chosen in the merge dialog, is also remembered per project.
 
@@ -85,7 +86,10 @@ See [usage.md](usage.md#update-issue-status-automatically) and [integrations.md]
 | --- | --- |
 | Skill selected by default on a new task | The skill already selected when you open "+ New task" (for both plain language and Issues) |
 | Pin down the spec | If a new task is not specific enough, the agent asks questions to pin down the spec before development starts (on by default) |
+| Notes on what was learned | When a task is completed or sent back, the agent suggests pitfalls of this repository. Approved ones are added to `.worktree-kanban/notes.md` and passed to the next tasks (on by default) |
 | When a subtask finishes | The default for whether to merge into the parent branch automatically or after you check it. Each task can change this before it starts |
+| Task cost limit (USD) | When a task's cost reaches this, the agent is stopped for you to confirm (the next Pipeline step and CI auto-fix do not start either). Raise the limit to continue from where it stopped. Blank means no limit. Each task can change it from "Budget" in the Progress tab |
+| Task time guide (minutes) | When a task's total running time exceeds this, you get a notification (it does not stop). Blank means no notification. Each task can change it |
 
 ## Share with team
 

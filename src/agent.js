@@ -28,17 +28,22 @@ const Subtasks = require('./subtasks');
 const FixTask = require('./fix-task');
 const PrMessage = require('./pr-message');
 const CommitMessage = require('./commit-message');
+const Learnings = require('./learnings');
 const Checkpoints = require('./checkpoints');
 const { SCRIPT_KINDS, SCRIPT_SETTINGS, PORT_START, PORT_END, PORT_COUNT, portsFree, cleanScript, appendOutput, startScript } = require('./worktree-scripts');
 const { SHARED_REL } = require('./shared-settings');
+const MergeQueue = require('./merge-queue');
 const WorktreeCleanup = require('./worktree-cleanup');
 const I18n = require('../renderer/i18n');
 const BoardColumns = require('../renderer/board-columns');
 const AgentSprite = require('../renderer/agent-sprite');
 const ProgressEta = require('../renderer/progress-eta');
+const Budget = require('../renderer/budget');
 const APP_VERSION = require('../package.json').version;
 const RPC_PROBE_TIMEOUT_MS = 20000; // 承認のやりとりができるかを確かめるときに、CLI の返事を待つ長さ
 const RPC_RECHECK_MS = 10 * 60 * 1000; // 使えなかった CLI を、もう一度確かめるまでの長さ
+const BUDGET_CHECK_MS = 30000; // 動いているタスクの時間の目安を確かめる間隔
+const BUDGET_CONTINUE_PROMPT = '予算の上限で止めた作業を、上限を上げたので続けます。worktree の今の状態を確かめて、止まったところから作業を続けてください。';
 // GitHub の Issue は、これまでどおり番号だけを渡す（fetchIssue などはテストで差し替えるので、形を変えない）
 const issueArg = (ref) => (IssueRef.providerOf(ref) === IssueRef.DEFAULT_PROVIDER ? ref.number : ref);
 const issueRef = (arg) => (arg && typeof arg === 'object' ? arg : IssueRef.cleanIssue({ number: arg }));
@@ -185,19 +190,22 @@ const AFTER_DONE_NOTE = [
 // 完了したタスクで最初に話すときの指示。worktree はもうないので新しい会話で始め、元のタスクの中身を渡す
 // CI の失敗を続けて自動で直す回数の上限（通ったら数え直す）
 const CI_FIX_MAX_ATTEMPTS = 3;
+// 不安定なテストをやり直したあと、CI が動き出す（実行中になる）のをこれだけ待つ。過ぎたら、前の失敗のままとして扱う
+const FLAKY_RETRY_WAIT_MS = 10 * 60 * 1000;
 // レビューコメントを続けて自動で直す回数の上限（「直してもらう」で頼むと数え直す）。bot が push のたびにコメントするときに、繰り返し続けないように
 const REVIEW_FIX_MAX_ATTEMPTS = 3;
 // 最後のコメントからこれだけ待ってから自動で直す（続けて付くコメントをまとめて渡すため）
 const REVIEW_SETTLE_MS = 90000;
 
-function buildCiFixPrompt(c, ch) {
+function buildCiFixPrompt(c, ch, flaky) {
   const gitlab = IssueRef.reviewHostOf(c.prUrl) === 'gitlab';
   return [
     `この ${prNoun(c.prUrl)}（${c.prUrl}）の CI が失敗しました（コミット ${String(ch.sha).slice(0, 7)}）。`,
     '',
     '失敗したチェック:',
-    ...ch.failed.map((x) => `- ${x.name}${x.url ? `: ${x.url}` : ''}`),
+    ...ch.failed.map((x) => `- ${x.name}${x.url ? `: ${x.url}` : ''}${(flaky || []).includes(x.name) ? '（不安定なテスト: このタスクと関係なく落ちたり通ったりしています）' : ''}`),
     '',
+    ...((flaky || []).length ? ['「不安定なテスト」と書いたチェックは、このタスクの変更と関係なく落ちることがあります。ほかのチェックの失敗を先に直してください。不安定なテストそのものは、原因がこのタスクの変更にあると分かったときだけ直してください。', ''] : []),
     gitlab
       ? '原因を確かめてから直してください。GitLab CI のジョブのログは、上の URL のページにあります。読めないときは、.gitlab-ci.yml のジョブと同じコマンドを手元で動かして確かめてください。'
       : '原因をログで確かめてから直してください。GitHub Actions のチェックは `gh run view <run id> --log-failed` でログを読めます（run id は URL の /runs/ のあとの数字です）。',
@@ -946,9 +954,14 @@ class AgentManager extends EventEmitter {
       this.log(c, 'shell_end', '', { interrupted: true });
     }
     this.recoverInterrupted();
+    // タスクの時間の目安（動いた時間の合計）を超えたら知らせる
+    this.budgetTimer = setInterval(() => this.checkBudgetTimes(), BUDGET_CHECK_MS);
+    if (this.budgetTimer.unref) this.budgetTimer.unref();
     // 前回の終了で止まっていたサブタスクの続き（終わっていたサブタスクのマージなど）
     setImmediate(() => {
       for (const c of this.store.cards) if (c.subtasks && c.subtasks.phase === 'run') this.advanceSubtasks(c.id);
+      // 前回の終了で止まっていたマージキューの続き
+      if (!(opts && opts.noMergeQueueResume)) this.resumeMergeQueues().catch(() => {});
     });
   }
 
@@ -1002,6 +1015,7 @@ class AgentManager extends EventEmitter {
     const c = this.must(id);
     const it = c.interrupted;
     if (!it) throw new Error(tr('このタスクは中断されていません'));
+    this.assertNotMergeQueueBusy(c);
     if (c.status === 'running' || c.status === 'queued') throw new Error(tr('このタスクはもう動いています'));
     if (it.kind === 'running') this.log(c, 'user', [RESUME_PROMPT, CHAT_RESUME_PROMPT, FOLDER_RESUME_PROMPT].includes(it.prompt) ? tr('（中断したところから再開）') : it.prompt);
     else this.log(c, 'system',tr('中断されていた指示で再開します'));
@@ -1046,6 +1060,8 @@ class AgentManager extends EventEmitter {
   async shutdown(timeoutMs = 10000) {
     this.shuttingDown = true;
     this.unwatchPullRequests();
+    this.unwatchBaseSync();
+    clearInterval(this.budgetTimer);
     const runs = [...(this.runs || new Map()).values()];
     // スクリプトは別のプロセスグループで動くので、止めないとアプリの終了後も残る
     const scripts = [...this.scriptRuns.values()].filter((r) => r.running).map((r) => r.handle.stop());
@@ -1343,6 +1359,7 @@ class AgentManager extends EventEmitter {
   completed(c) {
     const body = (c.mergedInto || []).length ? tr('{targets} に取り込みました', { targets: c.mergedInto.join(', ') }) : c.prUrl ? this.prText(c, tr('PR を作って片付けました: {url}'), { url: c.prUrl }) : tr('タスクを完了にしました');
     this.notify(c, 'done', tr('完了: {title}', { title: c.title }), body);
+    this.proposeLearnings(c, 'done');
     if (this.store.settings.suggestSkillsOnDone === false || !c.sessionId || c.skillSuggestNotified) return;
     const similar = this.similarDoneTasks(c);
     if (!similar.length) return;
@@ -1375,6 +1392,97 @@ class AgentManager extends EventEmitter {
     return findSimilarTasks(c, pool)
       .map((r) => r.card)
       .filter((x) => !related(x));
+  }
+
+  // ---------- 「学んだこと」メモ（.worktree-kanban/notes.md） ----------
+
+  // 提案してもらえるか（プロジェクトの設定でオン・git のタスク・会話のカードでない・作業をした）
+  canLearn(c) {
+    if (!c || isChat(c) || isNoGit(c) || c.readOnly || !c.repoPath) return false;
+    if (this.store.repoSettings(c.repoPath).learnNotes === false) return false;
+    return (c.logs || []).some((l) => l.kind === 'text');
+  }
+
+  /**
+   * タスクが完了したり差し戻されたりしたときに、補助のエージェントに「このリポジトリでのはまりどころ」を短く書いてもらう。
+   * 書いてもらったものはカードに「承認待ち」として残し、人が承認したら notes.md に足す（裏で動かし、失敗しても何もしない）
+   * @param {'done'|'sendback'} reason
+   * @param {string} [message] 差し戻しの指示
+   * @returns {Promise<string[]>} 新しく出た提案
+   */
+  proposeLearnings(c, reason, message) {
+    if (!this.canLearn(c)) return Promise.resolve([]);
+    if (!this.learnRuns) this.learnRuns = new Map();
+    // 同じカードで動いているあいだに来たら、終わってから1回だけ続けて頼む（差し戻しの指示が続いたときなど）
+    const prev = this.learnRuns.get(c.id);
+    const job = (prev || Promise.resolve()).then(() => this.runLearnings(c, reason, message)).catch(() => []);
+    this.learnRuns.set(c.id, job);
+    job.then(() => {
+      if (this.learnRuns.get(c.id) === job) this.learnRuns.delete(c.id);
+    });
+    return job;
+  }
+
+  async runLearnings(c, reason, message) {
+    const notes = Learnings.readNotes(c.repoPath);
+    const pending = (c.learnings || []).filter((x) => x.state === 'pending').map((x) => `- ${x.text}`);
+    const prompt = Learnings.buildLearnPrompt({
+      title: agentTitle(c),
+      prompt: c.prompt,
+      talk: talkExcerpt(c, { size: 5000 }),
+      reason,
+      message,
+      notes: [notes, ...pending].join('\n'),
+    });
+    const agent = this.helperAgent(c);
+    const cwd = c.worktreePath && fs.existsSync(c.worktreePath) ? c.worktreePath : c.repoPath;
+    let text;
+    try {
+      text = await this.askOnce(agent, cwd, prompt, agent === agentOf(c) ? c.model : '', 180000);
+    } catch {
+      return [];
+    }
+    if (!this.store.card(c.id)) return [];
+    const have = new Set([...Learnings.noteItems(notes), ...(c.learnings || []).map((x) => x.text)].map(Learnings.normalize));
+    const fresh = Learnings.parseLearnings(text).filter((t) => !have.has(Learnings.normalize(t)));
+    if (!fresh.length) return [];
+    const now = Date.now();
+    c.learnings = [...(c.learnings || []), ...fresh.map((t) => ({ id: crypto.randomBytes(4).toString('hex'), text: t, reason, at: now, state: 'pending' }))];
+    this.log(c, 'system', tr('{agentShort} が、このリポジトリで学んだことを {n} 件提案しました。チャットの最後で確かめて、承認すると {file} に足します', { agentShort: agentShort(agent), n: fresh.length, file: Learnings.NOTES_REL }));
+    this.notify(c, 'learn', tr('学んだことの提案: {title}', { title: c.title }), fresh.map((t) => `・${t}`).join('\n'));
+    this.store.save();
+    this.changed(c);
+    return fresh;
+  }
+
+  /**
+   * 提案を承認して notes.md に足す（text で直した文にできる）。承認しない（reject）こともできる
+   * @param {string} id カード
+   * @param {string[]|string} ids 提案の ID（省くと承認待ちのものすべて）
+   * @param {{ approve?: boolean, texts?: object }} opts texts: { [提案の ID]: 直した文 }
+   */
+  settleLearnings(id, ids, { approve = true, texts = {} } = {}) {
+    const c = this.must(id);
+    const want = ids == null ? null : new Set([].concat(ids));
+    const items = (c.learnings || []).filter((x) => x.state === 'pending' && (!want || want.has(x.id)));
+    if (!items.length) throw new Error(tr('承認待ちの提案がありません'));
+    let added = [];
+    if (approve) {
+      for (const x of items) {
+        const t = Learnings.cleanItem(texts && typeof texts[x.id] === 'string' ? texts[x.id] : x.text);
+        if (t) x.text = t;
+      }
+      added = Learnings.appendNotes(c.repoPath, items.map((x) => x.text).filter(Boolean));
+      this.log(c, 'system', added.length ? tr('学んだことを {n} 件、{file} に足しました。次からのタスクに渡します', { n: added.length, file: Learnings.NOTES_REL }) : tr('同じことがもう {file} にあったので、足しませんでした', { file: Learnings.NOTES_REL }));
+    }
+    const now = Date.now();
+    for (const x of items) {
+      x.state = approve ? 'added' : 'dismissed';
+      x.settledAt = now;
+    }
+    this.store.save();
+    this.changed(c);
+    return { added };
   }
 
   // ---------- カード操作 ----------
@@ -1621,6 +1729,8 @@ class AgentManager extends EventEmitter {
     if (this.canHaveSubtasks(c) && !c.readOnly && (!c.subtasks || c.subtasks.phase === 'done')) body = this.withDelegate(c, c.prompt, body);
     if (c.readOnly) body = withReadOnlyNote(body);
     if (!isChat(c)) body = withProgressNote(body, this.requireTodos(c));
+    // このリポジトリで学んだこと（.worktree-kanban/notes.md）を添える
+    if (!isChat(c) && !isNoGit(c) && this.store.repoSettings(c.repoPath).learnNotes !== false) body = Learnings.withNotes(body, Learnings.readNotes(c.repoPath));
     const p = this.skillPrompt(c, c.skill, providers.withPersona(c.persona, inSpecCheck(c) ? withSpecCheck(body) : body));
     return c.relay && !isChat(c) ? buildRelayFirstPrompt(c, p) : p;
   }
@@ -2470,6 +2580,7 @@ class AgentManager extends EventEmitter {
   async placeCard(id, col, lane) {
     const c = this.must(id);
     this.assertNotRewinding(c);
+    this.assertNotMergeQueueBusy(c);
     if (isChat(c)) throw new Error(tr('会話は列を動かせません'));
     if (this.subtaskParentOf(c)) throw new Error(tr('サブタスクの状態は、親のタスクの「サブタスク」タブで変えてください'));
     const cfg = this.boardColumnsOf(c.repoPath);
@@ -2890,10 +3001,17 @@ class AgentManager extends EventEmitter {
   send(id, message, skill, files, { noPropose = false, agent: nextAgent, model: nextModel } = {}) {
     const c = this.must(id);
     this.assertNotRewinding(c);
+    this.assertNotMergeQueueBusy(c);
     if (!message || !message.trim()) throw new Error(tr('追加指示を入力してください'));
     // 「! コマンド」は、エージェントには送らずにその場で動かす（エージェントの実行中でも動かせる）
     const command = shellCommandOf(message);
     if (command !== null) return this.runShell(c, command);
+    // 追加の作業をするので、マージキューで待っていたら外す（終わったら、もう一度入れてもらう）
+    if (c.mergeQueue) {
+      c.mergeQueue = null;
+      this.log(c, 'system', tr('追加指示を送ったので、マージキューから外しました'));
+    }
+    c.mergeQueueError = null;
     if (this.shellRuns.has(c.id)) throw new Error(tr('「!」で動かしたコマンドがまだ動いています。終わるのを待つか、止めてから送ってください'));
     // 質問の返事を待って止まっているときは、追加指示を質問への返事として渡す（実行中でも送れる）
     if (this.waitingAnswer(c)) {
@@ -2943,6 +3061,8 @@ class AgentManager extends EventEmitter {
     // 追加指示で続けるときも、もう一度レビュー待ちになるまでの進み具合を報告してもらう（カード・進捗タブの「あと約○分」）
     // 追加の指示でエージェントを指定されたら（「ここは codex-astra でやって」）、その作業を委託してもらう
     const delegate = !noPropose && !isChat(c) && this.canFollowWithSubtasks(c) && Subtasks.mentionedAgents(message, this.delegateChoices(c.repoPath)).length > 0;
+    // レビューで差し戻した（質問への答えや仕様の確認ではない追加の指示）: このリポジトリでのはまりどころを書き残してもらう
+    if (c.status === 'review' && !answering && !inSpecCheck(c) && !noPropose) this.proposeLearnings(c, 'sendback', message.trim());
     this.enqueue(c, this.skillPrompt(c, skill, body), atts, { progressFollow: !isChat(c), subtaskFollow: propose, delegateFollow: delegate });
   }
 
@@ -3185,6 +3305,8 @@ class AgentManager extends EventEmitter {
     let running = this.store.cards.filter((c) => c.status === 'running' && !isChat(c)).length;
     const queued = this.store.cards.filter((c) => c.status === 'queued').sort((a, b) => a.queuedAt - b.queuedAt);
     for (const c of queued) {
+      // 予算（金額）の上限に届いたタスクは起動しない（Pipeline の次の工程・CI の自動修正なども、確認してから）
+      if (this.holdForBudget(c)) continue;
       if (!isChat(c)) {
         if (running >= max) continue;
         running++;
@@ -3199,9 +3321,149 @@ class AgentManager extends EventEmitter {
     }
   }
 
+  // ---------- 予算（金額・時間）の上限 ----------
+
+  budgetLimits(c) {
+    return Budget.limitsOf(c, this.store.repoSettings(c.repoPath));
+  }
+
+  // 実行が終わったとき、動いた時間をタスクの合計に足す
+  addRunTime(c) {
+    if (c.startedAt && c.runCountedFrom !== c.startedAt) {
+      c.runMs = (Number(c.runMs) || 0) + Math.max(0, Date.now() - c.startedAt);
+      c.runCountedFrom = c.startedAt; // 同じ実行を二重に足さない
+    }
+  }
+
+  // 金額の上限に届いたら止めて確認する（会話は対象外）
+  // turnOver: エージェントがターンを終えたところ（プロセスはこのあと自分で終わるので止めない）
+  checkBudget(c, { turnOver = false } = {}) {
+    if (isChat(c) || c.budgetHold) return false;
+    const limits = this.budgetLimits(c);
+    if (!Budget.overUsd(c, limits)) return false;
+    this.raiseBudgetHold(c, limits);
+    // 動いているエージェントは止める（止まったあとは「レビュー」で、上限を上げると続きから動かせる）
+    if (!turnOver && this.procs.has(c.id)) {
+      c.budgetHold.stopped = true;
+      try {
+        this.stop(c.id);
+      } catch {
+        /* もう止まっている */
+      }
+    }
+    return true;
+  }
+
+  raiseBudgetHold(c, limits, pending) {
+    const spent = Number(c.costUsd) || 0;
+    c.budgetHold = { usd: limits.usd, spent, at: Date.now(), ...(pending ? { pending } : {}) };
+    const body = tr('このタスクの金額が ${spent} になり、上限の ${limit} に届いたので止めました。続けるときは、上限を上げてください。', { spent: spent.toFixed(2), limit: limits.usd.toFixed(2) });
+    this.log(c, 'system', body);
+    this.notify(c, 'budget', tr('予算の上限: {title}', { title: c.title }), body);
+    this.changed(c);
+  }
+
+  // 起動する前に、金額の上限に届いていないかを確かめる。届いていれば起動せずに止めておく（true）
+  holdForBudget(c) {
+    if (isChat(c)) return false;
+    const limits = this.budgetLimits(c);
+    if (!Budget.overUsd(c, limits)) {
+      // 上限を上げてから追加指示などで動かした: 止めた表示は消す
+      if (c.budgetHold) c.budgetHold = null;
+      return false;
+    }
+    // 動かそうとしていた指示は、上限を上げて続けるときに使う
+    const pending = { prompt: c.pendingPrompt || '', attachments: c.pendingAttachments || null, afterDone: !!c.afterDone, progressFollow: !!c.progressFollow, subtaskFollow: !!c.subtaskFollow, delegateFollow: !!c.delegateFollow };
+    c.pendingPrompt = null;
+    c.pendingAttachments = null;
+    if (c.afterDone) {
+      c.afterDone = false;
+      c.status = 'done';
+    } else c.status = hasWorkplace(c) ? 'review' : 'todo';
+    if (c.budgetHold) {
+      c.budgetHold.pending = pending;
+      this.log(c, 'system', tr('予算の上限に届いているので、起動しませんでした。続けるときは、上限を上げてください。'));
+      this.changed(c);
+    } else this.raiseBudgetHold(c, limits, pending);
+    return true;
+  }
+
+  // 動いているタスクの時間の目安を確かめて、超えたら1回だけ知らせる
+  checkBudgetTimes(now = Date.now()) {
+    for (const c of this.store.cards) {
+      if (c.status !== 'running' || isChat(c)) continue;
+      const limits = this.budgetLimits(c);
+      if (!limits.minutes || c.budgetTimeNotified === limits.minutes) continue;
+      if (!Budget.overMinutes(c, limits, now)) continue;
+      c.budgetTimeNotified = limits.minutes;
+      const body = tr('このタスクが動いた時間が、目安の {minutes} 分を超えました（止めずに続けています）。', { minutes: limits.minutes });
+      this.log(c, 'system', body);
+      this.notify(c, 'budgetTime', tr('時間の目安を超えました: {title}', { title: c.title }), body);
+      this.changed(c);
+    }
+  }
+
+  /**
+   * タスクの上限を変える
+   * @param {{ usd?: number|null|'', minutes?: number|null|'' }} budget 省いたものは変えない。null / '' はプロジェクトの設定に従う、0 は上限なし
+   */
+  setBudget(id, { usd, minutes } = {}) {
+    const c = this.must(id);
+    if (usd !== undefined) {
+      const v = Budget.cleanCardValue(usd, Budget.cleanUsd);
+      if (v === null) delete c.budgetUsd;
+      else c.budgetUsd = v;
+    }
+    if (minutes !== undefined) {
+      const v = Budget.cleanCardValue(minutes, Budget.cleanMinutes);
+      if (v === null) delete c.budgetMinutes;
+      else c.budgetMinutes = v;
+    }
+    const limits = this.budgetLimits(c);
+    // 上限を上げて届かなくなった: 止めた表示は残し、続けるかどうかはユーザーが選ぶ（continueOverBudget）
+    if (c.budgetHold && !Budget.overUsd(c, limits)) c.budgetHold.usd = limits.usd;
+    if (c.budgetTimeNotified && c.budgetTimeNotified !== limits.minutes) delete c.budgetTimeNotified;
+    this.changed(c);
+    return this.publicBudget(c);
+  }
+
+  publicBudget(c) {
+    const limits = this.budgetLimits(c);
+    return { ...limits, spent: Number(c.costUsd) || 0, runMs: Budget.runMsOf(c), hold: c.budgetHold || null };
+  }
+
+  // 上限を上げて（usd を省けば今の上限のまま）、止めたところから続ける
+  continueOverBudget(id, { usd } = {}) {
+    const c = this.must(id);
+    if (usd !== undefined) this.setBudget(id, { usd });
+    const limits = this.budgetLimits(c);
+    if (Budget.overUsd(c, limits)) throw new Error(tr('金額の上限が、今の金額（${spent}）以下です。上限を上げるか、上限なしにしてください', { spent: (Number(c.costUsd) || 0).toFixed(2) }));
+    if (c.status === 'running' || c.status === 'queued') throw new Error(tr('このタスクはもう動いています'));
+    const hold = c.budgetHold;
+    c.budgetHold = null;
+    this.log(c, 'system', limits.usd ? tr('金額の上限を ${limit} にして続けます', { limit: limits.usd.toFixed(2) }) : tr('金額の上限をなくして続けます'));
+    const p = hold && hold.pending;
+    if (p && p.prompt) {
+      if (p.afterDone) c.afterDone = true;
+      this.enqueue(c, p.prompt, p.attachments, { progressFollow: p.progressFollow, subtaskFollow: p.subtaskFollow, delegateFollow: p.delegateFollow });
+    } else if (hold && hold.stopped && c.status !== 'done' && hasWorkplace(c)) {
+      // エージェントの途中で止めた: 続きから動かしてもらう
+      this.enqueue(c, BUDGET_CONTINUE_PROMPT, null, { progressFollow: true });
+    } else this.changed(c);
+    return this.publicBudget(c);
+  }
+
+  // 止めた表示だけ消す（続けない）。上限に届いたままなら、次に動かそうとしたときにまた止める
+  dismissBudgetHold(id) {
+    const c = this.must(id);
+    c.budgetHold = null;
+    this.changed(c);
+  }
+
   fail(c, msg) {
     this.procs.delete(c.id);
     if (!this.store.card(c.id)) return;
+    this.addRunTime(c);
     // 完了したタスクについての会話は、失敗しても「完了」のまま（レビューやエラーの列に戻さない）
     const afterDone = !!c.afterDone;
     c.afterDone = false;
@@ -3305,6 +3567,7 @@ class AgentManager extends EventEmitter {
       c.prMergeable = null;
       c.prChecks = null;
       c.ciFix = null;
+      c.flakyRetry = null;
       c.prReview = null;
       c.prReviewError = null;
       c.reviewFix = null;
@@ -3618,6 +3881,7 @@ class AgentManager extends EventEmitter {
     if (!(await this.allowScript(c, kind, script))) throw new Error(tr('リポジトリで共有しているスクリプト（{file}）を動かすのを許可しませんでした', { file: SHARED_REL }));
     await this.ensureDevPort(c); // この機能より前に作った worktree には、まだ割り当てがない
     if (this.merging?.has(id)) throw new Error(tr('処理中です'));
+    this.assertNotMergeQueueBusy(c);
     if (this.scriptRuns.get(id)?.running) throw new Error(tr('ほかのスクリプトが動いています'));
     this.execScript(c, kind, script).then((run) => {
       if (kind !== 'setup' || !scriptPassed(run) || !this.store.card(id)) return;
@@ -4356,6 +4620,7 @@ class AgentManager extends EventEmitter {
       // 会話の返事（またはエラー）が来たら、開いて読むまで「未読」にする（自分で止めたときは除く）
       if (isChat(c) && !c.stopRequested) c.unread = true;
       c.stopRequested = false;
+      this.addRunTime(c);
       c.finishedAt = Date.now();
       this.changed(c);
       // Claude 以外で予約した btw は、終わったあとに追加指示として送る
@@ -4426,6 +4691,7 @@ class AgentManager extends EventEmitter {
     }
     const keepFollow = !c.stopRequested && !c.error;
     c.stopRequested = false;
+    this.addRunTime(c);
     c.finishedAt = Date.now();
     this.changed(c);
     if (keepFollow ? this.flushFollowBtw(c) : this.dropFollowBtw(c)) return;
@@ -4500,6 +4766,8 @@ class AgentManager extends EventEmitter {
         const cost = Number(ev.total_cost_usd) || 0;
         c.costUsd = (c.costUsd || 0) + cost;
         this.store.addCost(c.repoPath, cost);
+        // ターンが終わったところなので止めずに終わらせ、次の起動（Pipeline の次の工程など）を止める
+        this.checkBudget(c, { turnOver: true });
         const secs = Math.round((Number(ev.duration_ms) || 0) / 1000);
         if (ev.is_error || (ev.subtype && ev.subtype !== 'success')) {
           run.resultError = (typeof ev.result === 'string' && ev.result) || tr('エラー（{subtype}）', { subtype: ev.subtype });
@@ -4596,6 +4864,7 @@ class AgentManager extends EventEmitter {
     run.costUsd += add;
     c.costUsd = (c.costUsd || 0) + add;
     this.store.addCost(c.repoPath, add);
+    this.checkBudget(c);
     this.changed(c);
   }
 
@@ -5178,6 +5447,7 @@ class AgentManager extends EventEmitter {
   async merge(id, opts = {}) {
     const c = this.must(id);
     this.assertNotRewinding(c);
+    if (!opts.fromQueue) this.assertNotMergeQueueBusy(c);
     if (isChat(c)) throw new Error(tr('会話はマージできません（タスクにすると、worktree で作業してマージできます）'));
     if (isNoGit(c)) throw new Error(tr('git で管理していないフォルダのタスクはマージできません。「完了にする」で完了にしてください'));
     this.assertNotInRelayJoin(c);
@@ -5253,6 +5523,7 @@ class AgentManager extends EventEmitter {
       }
       c.mergedInto = [...new Set([...(c.mergedInto || []), target])];
       c.lastMergeTarget = target;
+      setImmediate(() => this.checkBaseSync().catch(() => {})); // ほかのレビュー待ちのタスクの「◯ コミット遅れ」を出し直す
       c.conflict = null;
       c.conflictResolved = null;
 
@@ -5362,6 +5633,7 @@ class AgentManager extends EventEmitter {
   async createPullRequest(id, opts = {}) {
     const c = this.must(id);
     this.assertNotRewinding(c);
+    this.assertNotMergeQueueBusy(c);
     if (isChat(c)) throw new Error(this.prText(c, tr('会話からは PR を作れません（タスクにすると、worktree で作業して PR を作れます）')));
     if (isNoGit(c)) throw new Error(this.prText(c, tr('git で管理していないフォルダのタスクからは PR を作れません。「完了にする」で完了にしてください')));
     this.assertNotInRelayJoin(c);
@@ -5447,6 +5719,13 @@ class AgentManager extends EventEmitter {
     const host = IssueRef.reviewHostOf(c.prUrl);
     if (host) return this.trackers.call(host, 'mergeRequestState', { repoPath: c.repoPath }, { url: c.prUrl });
     return ghCli.pullRequestState({ url: c.prUrl, cwd: c.worktreePath || c.repoPath, gh: this.opts.ghPath });
+  }
+
+  // 落ちたチェックをやり直す（不安定なテスト）。テストで差し替えられるようにメソッドにしておく
+  rerunChecks(c, checks) {
+    const host = IssueRef.reviewHostOf(c.prUrl);
+    if (host) return this.trackers.call(host, 'retryChecks', { repoPath: c.repoPath }, { url: c.prUrl, checks });
+    return ghCli.rerunChecks({ checks, cwd: c.worktreePath || c.repoPath, gh: this.opts.ghPath });
   }
 
   // origin を gh の代わりに扱うコードのホスト（gitlab）。GitHub なら ''
@@ -5619,6 +5898,13 @@ class AgentManager extends EventEmitter {
     const now = pr.state === 'OPEN' ? pr.checks || null : null;
     if (JSON.stringify(c.prChecks || null) === JSON.stringify(now)) return false;
     c.prChecks = now;
+    this.recordCiResults(c, now);
+    const fr = c.flakyRetry;
+    if (fr && now && now.sha === fr.sha && (now.pending > 0 || now.state === 'PENDING')) fr.seen = true;
+    if (fr && now && now.state === 'SUCCESS') {
+      if (now.sha === fr.sha) this.log(c, 'system', tr('やり直したら CI が通りました（不安定なテスト: {names}）', { names: fr.names.join(', ') }));
+      c.flakyRetry = null;
+    }
     if (now && now.state === 'SUCCESS' && c.ciFix) {
       if (c.ciFix.attempts > 0) {
         this.log(c, 'system', tr('CI が通りました: {url}', { url: c.prUrl }));
@@ -5634,9 +5920,19 @@ class AgentManager extends EventEmitter {
     const ch = c.prChecks;
     if (!ch || ch.state !== 'FAILURE' || ch.pending > 0 || !ch.sha) return;
     if (c.ciFix && c.ciFix.sha === ch.sha) return;
+    const fr = c.flakyRetry && c.flakyRetry.sha === ch.sha ? c.flakyRetry : null;
+    // やり直しを頼んだが、まだ CI が動き出していない（前の失敗が見えている）
+    if (fr && !fr.seen && !fr.error && Date.now() - fr.at < FLAKY_RETRY_WAIT_MS) return;
+    const flaky = this.flakyOf(c, ch);
+    // 落ちたのが不安定なテストだけなら、エージェントに直させる前に、そのコミットで1回だけやり直す
+    if (!fr && flaky.length && flaky.length === ch.failed.length && this.store.repoSettings(c.repoPath).ciAutoFix !== false) {
+      if (await this.retryFlakyChecks(c, ch, flaky)) return;
+    }
     const blocked = await this.ciAutoFixBlock(c, ch);
     if (!this.store.card(c.id) || c.prChecks !== ch || (c.ciFix && c.ciFix.sha === ch.sha)) return;
     const names = ch.failed.map((x) => x.name).join(', ');
+    if (fr && !fr.error) this.log(c, 'error', tr('やり直しても CI が落ちました（{names}）', { names }));
+    if (flaky.length) this.log(c, 'system', tr('落ちたうち、{names} は不安定なテストです（このタスクと関係なく落ちたり通ったりしています）', { names: flaky.join(', ') }));
     c.ciFix = { sha: ch.sha, attempts: c.ciFix?.attempts || 0, running: false };
     if (!blocked) {
       this.log(c, 'error', tr('CI が失敗したので、自動で直します（{n}/{max} 回目）: {names}', { n: c.ciFix.attempts + 1, max: CI_FIX_MAX_ATTEMPTS, names }));
@@ -5646,8 +5942,72 @@ class AgentManager extends EventEmitter {
     this.log(c, 'error', blocked === 'limit'
       ? tr('CI の自動修正を {max} 回試しましたが、まだ失敗しています（{names}）: {url}', { max: CI_FIX_MAX_ATTEMPTS, names, url: c.prUrl })
       : tr('CI が失敗しました（{names}）: {url}', { names, url: c.prUrl }));
-    this.notify(c, 'failed', tr('CI が失敗しました: {title}', { title: c.title }), names);
+    this.notify(c, 'failed', tr('CI が失敗しました: {title}', { title: c.title }), flaky.length ? tr('{names}（不安定なテスト: {flaky}）', { names, flaky: flaky.join(', ') }) : names);
     this.changed(c);
+  }
+
+  // 落ちたチェックのうち、不安定なものの名前
+  flakyOf(c, ch) {
+    return (ch?.failed || []).map((x) => x.name).filter((n) => this.store.isFlakyCheck(c.repoPath, n));
+  }
+
+  /**
+   * CI の結果を、不安定なテストを見分けるために記録する（チェックがすべて終わったときだけ）。
+   * 通ったほうは、このタスクで前に落ちたことのあるチェックだけを記録する（見分けるのに使うのはそれだけなので）
+   */
+  recordCiResults(c, ch) {
+    if (!ch || !ch.sha || ch.pending > 0 || !['FAILURE', 'SUCCESS'].includes(ch.state) || !c.repoPath) return;
+    const failed = ch.failed.map((x) => x.name);
+    const before = this.store.checksFailedBefore(c.repoPath, c.id);
+    // 通ったチェックの名前が分からない（GitLab）・すべて通ったときは、前に落ちて今は落ちていないものを通ったとみなす
+    const ok = Array.isArray(ch.ok) && ch.state !== 'SUCCESS' ? before.filter((n) => ch.ok.includes(n)) : before.filter((n) => !failed.includes(n));
+    const at = Date.now();
+    for (const name of ok) this.store.recordCheck({ repo: c.repoPath, name, card: c.id, sha: ch.sha, ok: true, at, workAt: c.startedAt || 0, src: 'ci' });
+    for (const name of failed) this.store.recordCheck({ repo: c.repoPath, name, card: c.id, sha: ch.sha, ok: false, at, src: 'ci' });
+  }
+
+  /**
+   * マージキューなど、PR の CI 以外で動かしたテストの結果を記録する（不安定なテストを見分けるため）
+   * @param {object} c カード
+   * @param {{ name: string, ok: boolean, sha?: string, src?: 'queue'|'ci' }} r
+   * @returns {{ flaky: boolean }} 記録したあと、そのテストが不安定か
+   */
+  recordTestResult(c, { name, ok, sha, src = 'queue' }) {
+    if (c && c.repoPath && name) this.store.recordCheck({ repo: c.repoPath, name, card: c.id, sha: sha || '', ok: !!ok, at: Date.now(), workAt: c.startedAt || 0, src });
+    return { flaky: !!(c && c.repoPath && name && this.store.isFlakyCheck(c.repoPath, name)) };
+  }
+
+  /**
+   * マージキューなどで、落ちたテストが不安定なら、エージェントに直させる前に1回だけやり直す。
+   * runTest は ok（通ったか）を返す。落ちた結果も、やり直した結果も記録する
+   * @param {object} c カード
+   * @param {{ name: string, sha?: string, src?: string, runTest: () => Promise<boolean> }} p
+   * @returns {Promise<{ ok: boolean, retried: boolean, flaky: boolean }>}
+   */
+  async runTestWithFlakyRetry(c, { name, sha, src = 'queue', runTest }) {
+    let ok = !!(await runTest());
+    const first = this.recordTestResult(c, { name, ok, sha, src });
+    if (ok || !first.flaky) return { ok, retried: false, flaky: first.flaky };
+    this.log(c, 'system', tr('不安定なテスト（{names}）が落ちたので、エージェントに直させる前に、1回だけ自動でやり直します', { names: name }));
+    ok = !!(await runTest());
+    this.recordTestResult(c, { name, ok, sha, src });
+    this.log(c, ok ? 'system' : 'error', ok ? tr('やり直したら通りました（不安定なテスト: {names}）', { names: name }) : tr('やり直しても落ちました（{names}）', { names: name }));
+    return { ok, retried: true, flaky: true };
+  }
+
+  // 不安定なテストだけが落ちたときに、CI でやり直す。頼めたら true
+  async retryFlakyChecks(c, ch, flaky) {
+    c.flakyRetry = { sha: ch.sha, at: Date.now(), seen: false, names: flaky };
+    this.log(c, 'system', tr('不安定なテスト（{names}）が落ちたので、エージェントに直させる前に、1回だけ自動でやり直します', { names: flaky.join(', ') }));
+    this.changed(c);
+    try {
+      await this.rerunChecks(c, ch.failed);
+    } catch (err) {
+      if (c.flakyRetry) c.flakyRetry.error = err.message;
+      this.log(c, 'error', tr('CI をやり直せませんでした: {msg}', { msg: err.message }));
+      return false;
+    }
+    return true;
   }
 
   // 自動で直してはいけないときは、その理由（'limit' / 'off' / 'busy'）を返す
@@ -5673,7 +6033,7 @@ class AgentManager extends EventEmitter {
   startCiFix(c) {
     const ch = c.prChecks;
     c.ciFix = { sha: ch.sha, attempts: (c.ciFix?.attempts || 0) + 1, running: true };
-    const prompt = buildCiFixPrompt(c, ch);
+    const prompt = buildCiFixPrompt(c, ch, this.flakyOf(c, ch));
     this.log(c, 'user', prompt);
     this.enqueue(c, prompt);
   }
@@ -5934,6 +6294,149 @@ class AgentManager extends EventEmitter {
     return true;
   }
 
+  // ---------- ベースブランチへの追いつき ----------
+
+  // 一定の間隔で、レビュー待ちのタスクがベースブランチから何コミット遅れているか・取り込むとコンフリクトしそうかを確かめる
+  watchBaseSync(intervalMs = 60000) {
+    this.unwatchBaseSync();
+    this.checkBaseSync().catch(() => {});
+    this.baseSyncTimer = setInterval(() => this.checkBaseSync().catch(() => {}), intervalMs);
+    this.baseSyncTimer.unref?.();
+  }
+
+  unwatchBaseSync() {
+    if (this.baseSyncTimer) clearInterval(this.baseSyncTimer);
+    this.baseSyncTimer = null;
+  }
+
+  // 追いつきの見込みを出すタスク（レビュー待ちで worktree があるもの。サブタスク・合流待ちは親が取り込むので除く）
+  baseSyncTarget(c) {
+    return !!c && !isChat(c) && !isNoGit(c) && !c.readOnly && ['review', 'failed'].includes(c.status) && !!c.worktreePath && !!c.branch && !!c.baseBranch && !this.subtaskParentOf(c) && !(c.relay && c.relay.waiting);
+  }
+
+  /**
+   * レビュー待ちのタスクごとに、ベースブランチから何コミット遅れているかと、取り込むとコンフリクトしそうかを c.baseSync に入れる
+   * （ベースブランチとタスクのブランチの先頭が変わっていなければ、git merge-tree の見込みは前のものを使う）
+   */
+  async checkBaseSync() {
+    if (this.checkingBaseSync) return this.checkingBaseSync;
+    const run = (async () => {
+      for (const c of [...this.store.cards]) {
+        if (this.shuttingDown) break;
+        try {
+          await this.refreshBaseSync(c);
+        } catch {
+          /* git が動かないなど。次の回にまた確かめる */
+        }
+      }
+    })();
+    this.checkingBaseSync = run;
+    try {
+      await run;
+    } finally {
+      this.checkingBaseSync = null;
+    }
+  }
+
+  async refreshBaseSync(c) {
+    if (!this.store.card(c.id)) return;
+    if (!this.baseSyncTarget(c) || !fs.existsSync(c.worktreePath)) {
+      if (c.baseSync && c.status !== 'running' && c.status !== 'queued') {
+        c.baseSync = null;
+        this.changed(c);
+      }
+      return;
+    }
+    const base = c.baseBranch;
+    const repo = c.repoPath;
+    const [baseSha, headSha] = await Promise.all([git.revParse(repo, base).catch(() => null), git.revParse(repo, c.branch).catch(() => null)]);
+    if (!baseSha || !headSha) return;
+    const prev = c.baseSync;
+    const key = `${headSha}:${baseSha}`;
+    if (prev && prev.key === key && prev.base === base) return;
+    const behind = await git.countCommits(repo, `${headSha}..${baseSha}`);
+    let next;
+    if (!behind) next = null;
+    else {
+      const p = await git.predictMerge(repo, headSha, baseSha);
+      next = { base, behind, conflict: p ? p.conflict : null, files: p ? p.files.slice(0, 20) : [], key, at: Date.now() };
+    }
+    if (!this.store.card(c.id)) return;
+    if (JSON.stringify(prev ? { ...prev, at: 0 } : null) === JSON.stringify(next ? { ...next, at: 0 } : null)) return;
+    c.baseSync = next;
+    this.changed(c);
+  }
+
+  /**
+   * ベースブランチの新しいコミットを、タスクのブランチに取り込む（ボタン1つで）。
+   * merge: ベースブランチをマージする。コンフリクトしたら、今のコンフリクトの解消の仕組みでエージェントに直してもらう
+   * rebase: ベースブランチの上に積み直す。コンフリクトで止まったら、エージェントに解消して rebase を最後まで進めてもらう
+   * @param {'merge'|'rebase'} mode
+   */
+  async catchUpBase(id, mode = 'merge') {
+    const c = this.must(id);
+    this.assertNotRewinding(c);
+    if (isChat(c) || isNoGit(c)) throw new Error(tr('このタスクにはベースブランチがありません'));
+    if (!['review', 'failed'].includes(c.status)) throw new Error(tr('レビュー中のタスクだけ追いつけます'));
+    if (!c.worktreePath || !fs.existsSync(c.worktreePath)) throw new Error(tr('worktree がありません'));
+    if (c.conflict) throw new Error(tr('コンフリクトを解消してから追いついてください'));
+    if (c.mergeQueue && c.mergeQueue.state === 'running') throw new Error(tr('マージキューで処理しているところです。終わるのを待つか、キューから外してください'));
+    if (this.merging?.has(id)) throw new Error(tr('マージ中です'));
+    if (mode !== 'merge' && mode !== 'rebase') throw new Error(tr('追いつき方は merge か rebase を選んでください'));
+    const wt = c.worktreePath;
+    const base = c.baseBranch;
+    if (!base) throw new Error(tr('このタスクにはベースブランチがありません'));
+    git.assertSafeRef(base, tr('ベースブランチ名'));
+    const op = await git.operationInProgress(wt);
+    if (op) throw new Error(tr('worktree で {op} が途中です。終わらせるか中止してから、もう一度試してください', { op }));
+    if (mode === 'rebase' && c.prUrl && c.prState === 'OPEN') throw new Error(this.prText(c, tr('PR を出したブランチは rebase すると強制 push が必要になるので、merge で追いついてください')));
+    const behind = await git.countCommits(c.repoPath, `${c.branch}..${base}`);
+    if (!behind) {
+      await this.refreshBaseSync(c);
+      return { upToDate: true };
+    }
+    await git.commitAll(wt, this.commitMessageFor(c));
+    if (mode === 'merge') {
+      c.conflict = { target: base, files: [], catchUp: true, at: Date.now() };
+      c.conflictResolved = null;
+      this.log(c, 'system', tr('{base} の新しいコミット {n} 件を merge で取り込みます', { base, n: behind }));
+      return this.resolveConflict(id, 'agent');
+    }
+    this.log(c, 'system', tr('{base} の新しいコミット {n} 件の上に rebase します', { base, n: behind }));
+    const files = await git.startRebase(wt, base);
+    if (!files.length) {
+      this.log(c, 'system', tr('{base} の上に rebase しました', { base }));
+      await this.afterCatchUp(c);
+      return { resolved: true };
+    }
+    c.conflict = { target: base, files, catchUp: true, rebase: true, at: Date.now() };
+    c.conflictResolved = null;
+    this.log(c, 'error', tr('rebase の途中で {base} とコンフリクトしました: {v}', { base, v: files.join(', ') }));
+    return this.resolveConflict(id, 'agent');
+  }
+
+  // 追いつけたあと: 見込みを確かめ直す
+  async afterCatchUp(c) {
+    c.baseSync = null;
+    this.changed(c);
+    await this.refreshBaseSync(c).catch(() => {});
+    if (c.prUrl && c.prState === 'OPEN') this.log(c, 'system', this.prText(c, tr('PR を更新（push）すると、GitHub にも反映されます')));
+  }
+
+  rebasePrompt(c, files) {
+    const target = c.conflict.target;
+    return [
+      `このブランチを \`${target}\` の上に rebase しようとしたところ、コンフリクトで止まりました（git rebase は途中の状態です）。`,
+      '',
+      'いまコンフリクトしているファイル:',
+      ...files.map((f) => `- ${f}`),
+      '',
+      'それぞれのファイルの <<<<<<< / ======= / >>>>>>> を、両方の変更の意図を保つように解消し、`git add` してから `GIT_EDITOR=true git rebase --continue` で進めてください。',
+      '次のコミットでもコンフリクトしたら、同じように解消して、rebase が最後まで終わるまで続けてください（`git rebase --abort` はしないでください）。テストがあれば実行して確かめてください。',
+      '最後に、どう解消したかを短くまとめてください。',
+    ].join('\n');
+  }
+
   // ---------- コンフリクトの解消 ----------
 
   /**
@@ -5947,6 +6450,7 @@ class AgentManager extends EventEmitter {
     if (!['review', 'failed'].includes(c.status)) throw new Error(tr('実行中は解消を始められません'));
     const wt = c.worktreePath;
     const target = c.conflict.target;
+    if (c.conflict.rebase) return this.resolveRebaseConflict(c, mode);
     const files = await this.beginConflictMerge(c);
     if (!files) return { resolved: true };
     c.conflict = { ...c.conflict, files, manual: mode === 'manual', resolving: mode === 'agent', inChild: undefined, unresolved: undefined };
@@ -5965,6 +6469,33 @@ class AgentManager extends EventEmitter {
       `解消したら \`git add\` してから \`git commit --no-edit\` でマージを完了してください。テストがあれば実行して確かめてください。`,
       '最後に、どう解消したかを短くまとめてください。',
     ].join('\n');
+    this.log(c, 'user', prompt);
+    this.enqueue(c, prompt);
+    return { agent: true };
+  }
+
+  // rebase で追いつく途中のコンフリクト: rebase が止まっていなければ、もう一度始める
+  async resolveRebaseConflict(c, mode) {
+    const wt = c.worktreePath;
+    let files;
+    if (await git.rebaseInProgress(wt)) {
+      files = await git.conflictFiles(wt);
+      if (!files.length) files = c.conflict.files || [];
+    } else {
+      await git.commitAll(wt, this.commitMessageFor(c));
+      files = await git.startRebase(wt, c.conflict.target);
+      if (!files.length) {
+        this.markResolved(c, tr('コンフリクトなしで rebase できました'));
+        return { resolved: true };
+      }
+    }
+    c.conflict = { ...c.conflict, files, manual: mode === 'manual', resolving: mode === 'agent', inChild: undefined, unresolved: undefined };
+    if (mode === 'manual') {
+      this.log(c, 'system', tr('自分で解消するモード: {wt} で {v} を直して git rebase --continue で最後まで進めてから「解消した」を押してください', { wt, v: files.join(', ') }));
+      this.changed(c);
+      return { manual: true, path: wt };
+    }
+    const prompt = this.rebasePrompt(c, files);
     this.log(c, 'user', prompt);
     this.enqueue(c, prompt);
     return { agent: true };
@@ -6113,6 +6644,11 @@ class AgentManager extends EventEmitter {
     const c = this.must(id);
     if (!c.conflict) throw new Error(tr('コンフリクトはありません'));
     const wt = c.worktreePath;
+    if (c.conflict.rebase) {
+      if (await git.rebaseInProgress(wt)) throw new Error(tr('rebase がまだ途中です。コンフリクトを直して git add し、git rebase --continue で最後まで進めてから押してください'));
+      this.markResolved(c, tr('rebase のコンフリクトを解消しました'));
+      return;
+    }
     if (!(await git.mergeInProgress(wt))) {
       const marked = await git.filesWithMarkers(wt, c.conflict.files);
       if (marked.length) throw new Error(tr('まだコンフリクトの印（<<<<<<< など）が残っています: {v}', { v: marked.join(', ') }));
@@ -6129,6 +6665,7 @@ class AgentManager extends EventEmitter {
   async abortConflict(id) {
     const c = this.must(id);
     if (c.worktreePath && (await git.mergeInProgress(c.worktreePath))) await git.abortMerge(c.worktreePath);
+    if (c.worktreePath && (await git.rebaseInProgress(c.worktreePath))) await git.abortRebase(c.worktreePath);
     if (c.conflict) c.conflict = { ...c.conflict, manual: false, resolving: false, unresolved: undefined };
     this.log(c, 'system',tr('取り込みを中止しました'));
     this.changed(c);
@@ -6167,6 +6704,17 @@ class AgentManager extends EventEmitter {
       setImmediate(() => this.tryJoin(c.id)); // エージェントが解消したときは、動き終わってから（tryJoin は動いている間は何もしない）
       return;
     }
+    // ベースブランチへの追いつき: 取り込めたら、それで終わり（マージやり直しの案内は出さない）
+    if (c.conflict.catchUp) {
+      const target = c.conflict.target;
+      c.conflict = null;
+      c.conflictResolved = null;
+      c.error = null;
+      this.log(c, 'system', tr('{msg}。{target} に追いつきました', { msg, target }));
+      setImmediate(() => this.afterCatchUp(c).catch(() => {}));
+      this.changed(c);
+      return;
+    }
     const pr = !!c.conflict.pr;
     c.conflictResolved = { target: c.conflict.target, push: c.conflict.push, keep: c.conflict.keep, ...(pr ? { pr: true } : {}) };
     c.conflict = null;
@@ -6179,7 +6727,18 @@ class AgentManager extends EventEmitter {
     const wt = c.worktreePath;
     if (!c.conflict || !c.conflict.resolving) {
       // 取り込みの途中（自分で解消中）なら、印の残ったファイルをコミットしない
-      return !(await git.mergeInProgress(wt));
+      return !(await git.mergeInProgress(wt)) && !(await git.rebaseInProgress(wt));
+    }
+    if (c.conflict.rebase) {
+      if (await git.rebaseInProgress(wt)) {
+        const left = await git.conflictFiles(wt);
+        const files = left.length ? left : c.conflict.files || [];
+        c.conflict = { ...c.conflict, resolving: false, manual: true, files, unresolved: files };
+        this.log(c, 'error', tr('rebase がまだ終わっていません: {v}。もう一度 {agentShort} に頼むか、自分で直してください', { v: files.join(', '), agentShort: agentShort(agentOf(c)) }));
+        return false;
+      }
+      this.markResolved(c, tr('{who} が rebase のコンフリクトを解消しました', { who: agentShort(agentOf(c)) }));
+      return true;
     }
     const inProgress = await git.mergeInProgress(wt);
     const marked = await git.filesWithMarkers(wt, c.conflict.files);
@@ -6285,6 +6844,7 @@ class AgentManager extends EventEmitter {
   async discard(id) {
     const c = this.must(id);
     this.assertNotRewinding(c);
+    this.assertNotMergeQueueBusy(c);
     if (this.isUndeletable(c)) throw new Error(tr('完了したタスクは削除できません'));
     // 並列の枝を待っているカードを消すときは、枝のタスクも消す。枝のタスクを消したら、親は合流できなくなる
     const kids = c.relay && c.relay.waiting ? [...c.relay.waiting.children] : [];
@@ -6320,5 +6880,7 @@ class AgentManager extends EventEmitter {
     }
   }
 }
+
+MergeQueue.install(AgentManager, { scriptPassed, scriptFailReason, isChat, isNoGit, SHARED_REL });
 
 module.exports = { READ_ONLY_DISALLOWED_TOOLS, withReadOnlyNote, withProgressNote, PROGRESS_NOTE, withProgressFollowNote, PROGRESS_FOLLOW_NOTE, PROGRESS_TODO_NOTE, PROGRESS_TODO_FOLLOW_NOTE, relayStepsOf, whoLabel, AgentManager, isNoGit, toolResultText, toolResultImages, agentOf, promptWithSkill, buildRelayStepPrompt, buildComparePrompt, PERMISSION_TOOL, endsWithQuestion, SPEC_MARKER, withSpecCheck, stripSpecMarker, extractSpecQuestions, parseMarkdownQuestions, isOtherOption, withReplyLanguage, takeChromeCommand, isQuitInterrupt, SKILL_SUGGEST_PROMPT, SKILL_SUGGEST_REPEAT_NOTE, buildSkillSuggestPrompt, buildAfterDonePrompt, isChat, isSessionId, quoteForCmd, cleanBranchName, buildBranchNamePrompt, cleanModel, modelOf };
