@@ -343,6 +343,9 @@ const DEFAULT_SETTINGS = {
   // ---- サイクル（期間とゴールを持つ、タスクのまとまり） ----
   // ---- 進捗のアニメーション（renderer/agent-sprite.js の SCENES） ----
   progressScene: 'random', // 'random' = タスクごとにランダム / 'quest' / 'dance' / 'garden' / 'space'
+  // ---- 演出（renderer/fx.js） ----
+  fxLevel: 'subtle', // 演出の強さ: 'lively' = にぎやか（紙吹雪） / 'subtle' = 控えめ（小さな光や弾み） / 'off' = オフ。OS の reduced-motion が有効ならオフとして扱う
+  fxSound: false, // 効果音（WebAudio で合成する）を鳴らす
   cycleView: 'top', // 'top' = ボードの上のタブ / 'sidebar' = 左のサイドバー / 'lanes' = 列の中をサイクルごとの段に分ける
 };
 

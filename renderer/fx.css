@@ -1,0 +1,57 @@
+/* 演出（renderer/fx.js）の見た目。html[data-fx="lively|subtle|off"] で演出の強さを参照できる */
+
+/* にぎやか: 紙吹雪の canvas（画面いっぱい・クリックは下へ通す） */
+.fx-layer {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 10000;
+}
+
+/* 控えめ: 起点に広がって消える小さな光の輪 */
+.fx-glow {
+  position: fixed;
+  width: 16px;
+  height: 16px;
+  margin: -8px 0 0 -8px;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 10000;
+  background: radial-gradient(circle, var(--fx-color, #3fb950) 0%, transparent 70%);
+  box-shadow: 0 0 12px 4px var(--fx-color, #3fb950);
+  animation: fx-glow 0.7s ease-out forwards;
+}
+@keyframes fx-glow {
+  0% { transform: scale(0.4); opacity: 0.9; }
+  100% { transform: scale(4); opacity: 0; }
+}
+
+/* 控えめ: 起点の要素を少しだけ弾ませる */
+.fx-pop {
+  animation: fx-pop 0.45s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+@keyframes fx-pop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.06); }
+  100% { transform: scale(1); }
+}
+
+/* オフ（設定または OS の reduced-motion）では、残っていても動かさない */
+html[data-fx='off'] .fx-glow,
+html[data-fx='off'] .fx-pop {
+  animation: none;
+}
+html[data-fx='off'] .fx-glow {
+  display: none;
+}
+
+/* 設定画面の「試す」ボタンの並び */
+.fx-try {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 4px;
+}

@@ -1022,6 +1022,7 @@ function openScheduleEditor(c) {
 
 function renderBoard() {
   const { settings, cards } = state.board;
+  Fx.configure(settings);
   renderInterruptBanner();
   renderRemoteInfo();
   // Claude Code を使わない設定なら、Claude Code の会話の一覧は出さない
@@ -5902,6 +5903,26 @@ function bindAboutSection(box) {
   );
 }
 
+// 「試す」ボタン: 保存前の選択（演出の強さ・効果音）で出す
+function bindFxSettings() {
+  const box = $('sFxTry');
+  if (!box) return;
+  box.querySelectorAll('[data-fx-kind]').forEach((b) => {
+    b.onclick = () => {
+      const picked = $('sFxLevel').value;
+      Fx.celebrate(b.dataset.fxKind, b, { level: picked });
+      Fx.sound(Fx.SOUND_OF[b.dataset.fxKind], { enabled: $('sFxSound').checked });
+      $('sFxNote').textContent = picked === 'off' ? tr('演出の強さがオフなので、演出は出しません。') : Fx.reducedMotion() ? tr('OS で動きを減らす設定になっているので、演出は出しません。') : tr('保存する前の選択で、演出と音を試せます。');
+    };
+  });
+  box.querySelectorAll('[data-fx-sound]').forEach((b) => {
+    b.onclick = () => {
+      if (!$('sFxSound').checked) $('sFxNote').textContent = tr('効果音がオフなので鳴りません。「効果音を鳴らす」にチェックを付けると試せます。');
+      else Fx.sound(b.dataset.fxSound, { enabled: true });
+    };
+  });
+}
+
 function renderSettingsView() {
   const s = state.board.settings;
   const viewKey = currentSettingsKey();
@@ -5912,6 +5933,17 @@ function renderSettingsView() {
     [...new Set([...(s.baseBranch ? [s.baseBranch] : []), ...info.branches])]
       .map((b) => `<option ${b === s.baseBranch ? 'selected' : ''}>${esc(b)}</option>`)
       .join('');
+  // 演出の欄（演出の強さ・効果音・試すボタン）。保存は「保存」ボタンでほかの設定とまとめて行う
+  const fxLevels = [['lively', tr('にぎやか（紙吹雪）')], ['subtle', tr('控えめ（小さな光や弾み）')], ['off', tr('オフ')]];
+  const fxKinds = [['done', tr('完了')], ['merged', tr('マージ')], ['reviewPassed', tr('レビュー通過')], ['achievement', tr('実績')]];
+  const fxSounds = [['click', tr('クリック')], ['error', tr('エラー')]];
+  const fxHtml = `<label class="field"><span>${tr('演出の強さ')}</span>
+        <select id="sFxLevel">${fxLevels.map(([v, l]) => `<option value="${v}" ${Fx.cleanLevel(s.fxLevel) === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+        <small>${tr('タスクの完了やマージなどの節目に出すお祝いの演出です。OS で「視差効果を減らす」（動きを減らす）を選んでいると、ここの設定にかかわらずオフになります。')}</small></label>
+      <label class="check"><input type="checkbox" id="sFxSound" ${Fx.cleanSound(s.fxSound) ? 'checked' : ''} /> ${tr('効果音を鳴らす（外部の音声ファイルは使わず、その場で合成します）')}</label>
+      <div class="field"><span>${tr('試す')}</span>
+        <div class="fx-try" id="sFxTry">${fxKinds.map(([k, l]) => `<button class="btn small" type="button" data-fx-kind="${k}">${esc(l)}</button>`).join('')}${fxSounds.map(([n, l]) => `<button class="btn small ghost" type="button" data-fx-sound="${n}">${icon('bell')}${esc(l)}</button>`).join('')}</div>
+        <small id="sFxNote">${tr('保存する前の選択で、演出と音を試せます。')}</small></div>`;
   // 節の中身。並びと見出しは AppView.SETTINGS_NAV に合わせる
   const sections = {
     general: `<label class="field"><span>${tr('言語')}</span>
@@ -5924,6 +5956,7 @@ function renderSettingsView() {
       <label class="field"><span>${tr('進捗のアニメーション')}</span>
         <select id="sProgressScene">${PROGRESS_SCENES.map(([v, l]) => `<option value="${v}" ${AgentSprite.cleanScene(s.progressScene) === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
         <small>${tr('ボードのカードと「進捗」タブで、エージェントが動くアニメーションです。「ランダム」にすると、タスクごとにどれかを選びます（同じタスクはいつも同じ）。')}</small></label>
+      ${fxHtml}
       <label class="check"><input type="checkbox" id="sPromptLint" ${s.promptLint !== false ? 'checked' : ''} /> ${tr('新しいタスクの指示を書いているあいだに、足りない点（完了の条件・対象のファイルなど）を指摘し、似た過去のタスクから書き足す案を出す')}</label>
       <label class="check"><input type="checkbox" id="sSuggestSkills" ${s.suggestSkillsOnDone !== false ? 'checked' : ''} /> ${tr('タスクが完了したとき、前に完了したタスクと似た作業が続いていたら、スキルにしないか通知で聞く（右上のベル）')}</label>
       <label class="check"><input type="checkbox" id="sDeleteSessions" ${s.deleteSessionsOnMerge !== false ? 'checked' : ''} /> ${tr('マージして完了したら、そのタスクの作業に使った Claude Code の会話（セッション）を消す（引き継いだ元の会話は残します）')}</label>`,
@@ -6133,6 +6166,7 @@ function renderSettingsView() {
   });
   $('settingsTabs').querySelectorAll('[data-scope]').forEach((b) => (b.onclick = () => showSettingsScope(b.dataset.scope)));
   bindAboutSection($('settings-about'));
+  bindFxSettings();
   // ボードの列とレーン（保存は「保存」ボタンとは別。変換の結果を確かめてから、その場で書く）
   ColumnsEditor.render($('sColumnsBox'), state.board.boardColumns);
 
@@ -6697,6 +6731,8 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らないので、変えていなければエラーにしない）
         ...($('sCycleView').value !== CycleModel.cleanCycleView(s.cycleView) ? { cycleView: $('sCycleView').value } : {}),
         ...($('sProgressScene').value !== AgentSprite.cleanScene(s.progressScene) ? { progressScene: $('sProgressScene').value } : {}),
+        ...($('sFxLevel').value !== Fx.cleanLevel(s.fxLevel) ? { fxLevel: $('sFxLevel').value } : {}),
+        ...($('sFxSound').checked !== Fx.cleanSound(s.fxSound) ? { fxSound: $('sFxSound').checked } : {}),
         model: $('sModel').value.trim(),
         claudePath: $('sClaude').value.trim() || 'claude',
         codexPath: $('sCodex').value.trim() || 'codex',
@@ -6745,6 +6781,7 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
     if (r) {
       // 画面に残るので、保存した値（サーバー側で整えた値も含む）で描き直す。ボードの更新を待たずに反映する
       Object.assign(state.board.settings, r);
+      Fx.configure(state.board.settings);
       renderSettingsView();
       toast(tr('保存しました'), 'ok');
       checkEnv();
