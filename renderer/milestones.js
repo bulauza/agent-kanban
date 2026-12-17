@@ -24,8 +24,8 @@
   // エージェントが止まったけれど、あなたの答え・操作を待っている（正常に終わったとは言えない）
   const waitingYou = (c) => !!(listOf(c.questions).length || listOf(c.permissions).length || c.awaitingReply || c.specState === 'pending' || c.interrupted || c.error);
 
-  // 1枚のカードの、前の値から今の値への変化
-  function cardEvent(a, b) {
+  // 1枚のカードの、前の値から今の値への変化（当てはまる出来事の一覧。比べられなければ null）
+  function cardFound(a, b) {
     if (!a || !b || a.id !== b.id) return null;
     const found = [];
     // マージした（ローカルへのマージ・PR がマージされた）・PR を作った
@@ -43,7 +43,19 @@
     // 失敗した・コンフリクトした（祝わず、音だけ）
     if (b.status === 'failed' && a.status !== 'failed') found.push('error');
     if (b.conflict && !a.conflict) found.push('error');
-    if (!found.length) return null;
+    return found;
+  }
+
+  // 1枚のカードの、前の値から今の値への出来事を全部（重なりを除いて RANK の順）。遊びの要素の記録（play.js）で使う
+  function cardEvents(a, b) {
+    const found = cardFound(a, b);
+    return found ? RANK.filter((k) => found.includes(k)) : [];
+  }
+
+  // 1枚のカードの、いちばん大きな節目（なければ null）
+  function cardEvent(a, b) {
+    const found = cardFound(a, b);
+    if (!found || !found.length) return null;
     return RANK.find((k) => found.includes(k));
   }
 
@@ -142,5 +154,5 @@
     };
   }
 
-  return { RANK, SOUND_OF, COOLDOWN_MS, cardEvent, diff, summarize, collector };
+  return { RANK, SOUND_OF, COOLDOWN_MS, waitingYou, cardEvent, cardEvents, diff, summarize, collector };
 });
