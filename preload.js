@@ -52,6 +52,7 @@ contextBridge.exposeInMainWorld('api', {
   saveFile: (p) => call('file:save', p),
   openFile: () => call('file:open'),
   createCard: (p) => call('card:create', p),
+  estimateTask: (p) => call('card:estimate', p),
   updateCard: (p) => call('card:update', p),
   createFromIssues: (p) => call('card:createFromIssues', p),
   createChat: (p) => call('chat:create', p),

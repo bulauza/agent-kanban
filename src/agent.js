@@ -19,6 +19,7 @@ const { PERMISSION_MODES, cleanPermissionMode } = providers;
 const AgentRpc = require('./agent-rpc');
 const attachments = require('./attachments');
 const { findSimilarTasks } = require('./similar');
+const Estimate = require('./estimate');
 const os = require('os');
 const { agentLabel, agentShort } = providers;
 const { isNoGitRepo, cleanRelayFlow, pipelineOf } = require('./store');
@@ -1401,6 +1402,15 @@ class AgentManager extends EventEmitter {
     return findSimilarTasks(c, pool)
       .map((r) => r.card)
       .filter((x) => !related(x));
+  }
+
+  /**
+   * これから作るタスクの、始める前の見積もり（前に完了した似たタスクの時間・金額・差し戻し率）
+   * @param {{title?: string, prompt?: string}} draft
+   * @returns {object|null} 似たタスクが無ければ null
+   */
+  estimateTask(draft) {
+    return Estimate.estimateTask(draft || {}, this.store.cards, { repoPath: this.store.settings.repoPath, isChat });
   }
 
   // ---------- 「学んだこと」メモ（.worktree-kanban/notes.md） ----------
@@ -3117,7 +3127,11 @@ class AgentManager extends EventEmitter {
     // 追加の指示でエージェントを指定されたら（「ここは codex-astra でやって」）、その作業を委託してもらう
     const delegate = !noPropose && !isChat(c) && this.canFollowWithSubtasks(c) && Subtasks.mentionedAgents(message, this.delegateChoices(c.repoPath)).length > 0;
     // レビューで差し戻した（質問への答えや仕様の確認ではない追加の指示）: このリポジトリでのはまりどころを書き残してもらう
-    if (c.status === 'review' && !answering && !inSpecCheck(c) && !noPropose) this.proposeLearnings(c, 'sendback', message.trim());
+    // 差し戻しの回数は、始める前の見積もり（似たタスクの差し戻し率）に使う
+    if (c.status === 'review' && !answering && !inSpecCheck(c) && !noPropose) {
+      c.sendBacks = (Number(c.sendBacks) || 0) + 1;
+      this.proposeLearnings(c, 'sendback', message.trim());
+    }
     this.enqueue(c, this.skillPrompt(c, skill, body), atts, { progressFollow: !isChat(c), subtaskFollow: propose, delegateFollow: delegate });
   }
 
