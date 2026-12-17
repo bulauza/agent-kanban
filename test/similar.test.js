@@ -57,3 +57,11 @@ test('タスクが少なくても、Issue の指示の決まった行（見出�
   const c = card('3', '#3 ダークモードに対応する', issuePrompt(3, 'ダークモードに対応する', '画面をダークモードに対応させたい'));
   assert.deepStrictEqual(findSimilarTasks(c, [a, b, c]).map((x) => x.card.id), ['2']);
 });
+
+test('Issue の指示の決まった行（src/trackers/prompt.js）は、すべて決まり文句として外す', () => {
+  const { buildIssuePrompt } = require('../src/trackers/prompt');
+  const { normalize, isTemplateLine } = require('../src/similar');
+  const lines = buildIssuePrompt({ number: 1, title: '', url: '', body: '', comments: [{ author: 'a', body: '' }] }, 'x').split('\n').map(normalize).filter(Boolean);
+  const left = lines.filter((l) => !isTemplateLine(l) && !/^a$|^x$/.test(l));
+  assert.deepStrictEqual(left, []);
+});

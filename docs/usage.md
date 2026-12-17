@@ -117,6 +117,16 @@ When a question comes as text, the card becomes "Waiting for an answer", and you
 
 ![Waiting for an answer](images/en/awaiting.png)
 
+## Point out what’s missing while you write instructions (instruction check)
+
+While you write instructions in "New task", pause and the box below the field shows what’s missing. It catches gaps while you are still writing, before the agent starts and has to ask about the spec.
+
+- **No completion condition**: it doesn’t say what “done” looks like (which tests should pass, how the screen should behave)
+- **Vague target**: it doesn’t name the file, function, or screen to change
+- **Vague words**: words like “nicely” or “somehow” that leave the agent to decide by its own taste
+
+When something is missing and the same repository has similar past tasks, lines from their instructions that could fill the gap (for example “npm test passes” or “fix renderer/login.js”) are offered. Press "Add" to append one as a bullet at the end of the instructions. The check only compares text locally and does not use an agent (Issue boilerplate is never suggested). Press "×" to hide it in that dialog, or turn it off in Settings → "General".
+
 ## Pin down the spec through dialogue when a task is not specific enough
 When you start a new task (written by hand or created from an Issue), the agent first reads the instructions and the repository, and judges whether the spec is settled enough to start development.
 
