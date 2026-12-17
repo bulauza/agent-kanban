@@ -159,6 +159,8 @@ const PROXY_CHANNELS = new Set([
   'card:setBudget',
   'card:continueBudget',
   'card:dismissBudget',
+  'card:setLater',
+  'card:returnLater',
   'card:stop',
   'card:send',
   'card:rewind',

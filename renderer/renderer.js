@@ -1,4 +1,4 @@
-/* global api, icon, agentIcon, NOTIF_ICON, Budget, AppView, tr, I18n, CycleView, CycleModel, TerminalView, BrowserView, BoardColumns, ColumnsEditor */
+/* global api, icon, agentIcon, NOTIF_ICON, Budget, Later, AppView, tr, I18n, CycleView, CycleModel, TerminalView, BrowserView, BoardColumns, ColumnsEditor */
 // 言語の土台（i18n.js）が先に tr を置く。まだ無いときは原文のまま返す
 if (typeof tr !== 'function') {
   var tr = (key, vars) => (vars ? String(key ?? '').replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : key);
@@ -1188,6 +1188,7 @@ function renderBoard() {
   const running = cards.filter((c) => c.status === 'running' && !isChat(c)).length;
   renderNotifications();
   renderChatBtn();
+  renderLaterBtn();
   $('runInfo').textContent = tr('実行中 {running}/{v}', { running, v: (settings.maxParallel || 1) });
   window.AwayView?.renderBanner();
   if (state.view === 'scheduler') return renderSchedulerView();
@@ -1211,7 +1212,8 @@ function renderBoard() {
     sec.querySelectorAll('.cards').forEach((list) => (colScroll[scrollKey(sec, list)] = list.scrollTop));
   });
   // サブタスクのカードもボードに出す（どの親のサブタスクかは、カードの「親」の行と左の色の帯で分かる）
-  const boardCards = cards.filter((c) => !isChat(c));
+  // あとでに置いたタスクは列に出さない（上の「あとで」の置き場に出す）
+  const boardCards = cards.filter((c) => !isChat(c) && !c.later);
   // スプリント: 上のタブ・左のサイドバーでは選んだスプリントのタスクだけ、スイムレーンではスプリントごとの段に分ける
   const cv = CycleView.mode();
   boardEl.className = `board cv-${cv}`;
@@ -3011,7 +3013,7 @@ function openInEditor(c, id) {
 function renderDetailHead() {
   const c = card(state.selected);
   if (!c) return closeDetailOrBack();
-  const sig = JSON.stringify([c.conflict, c.conflictResolved, c.baseSync, c.status, c.title, c.error, c.branch, c.worktreePath, c.costUsd, c.permissions, c.alwaysAllow, c.mergedInto, c.pushedTo, c.prUrl, c.prBase, c.prState, c.prMergeable, c.prChecks, c.ciFix, c.testReport && [c.testReport.script, c.testReport.ci].map((r) => r && [r.at, r.passed, r.failed, r.failedTests, r.newFailed]), c.testFix, c.doneChecklist && [c.doneChecklist.at, c.doneChecklist.items], c.prReview, c.reviewFix, state.board.settings.integration, c.sessionId, c.forkNext, c.sessions, c.questions, c.awaitingReply, c.specState, c.specQuestions, c.planGate, c.interrupted, c.agent, c.relay, c.compete, competitors(c).map((x) => [x.id, x.status, x.branch]), relayKidsSig(c), c.subtasks, c.subtaskProposal, c.subtaskOf, subKidsSig(c), c.cycleIds, state.board.cycles, c.mergeQueue, c.mergeQueueError, mergeQueuePos(c), editorUi.list, editorUi.preferred, viewingHost()]);
+  const sig = JSON.stringify([c.conflict, c.conflictResolved, c.baseSync, c.status, c.title, c.error, c.branch, c.worktreePath, c.costUsd, c.permissions, c.alwaysAllow, c.mergedInto, c.pushedTo, c.prUrl, c.prBase, c.prState, c.prMergeable, c.prChecks, c.ciFix, c.testReport && [c.testReport.script, c.testReport.ci].map((r) => r && [r.at, r.passed, r.failed, r.failedTests, r.newFailed]), c.testFix, c.doneChecklist && [c.doneChecklist.at, c.doneChecklist.items], c.prReview, c.reviewFix, state.board.settings.integration, c.sessionId, c.forkNext, c.sessions, c.questions, c.awaitingReply, c.specState, c.specQuestions, c.planGate, c.interrupted, c.agent, c.relay, c.compete, competitors(c).map((x) => [x.id, x.status, x.branch]), relayKidsSig(c), c.subtasks, c.subtaskProposal, c.subtaskOf, subKidsSig(c), c.cycleIds, state.board.cycles, c.mergeQueue, c.mergeQueueError, mergeQueuePos(c), editorUi.list, editorUi.preferred, viewingHost(), c.later]);
   if (sig === state.headSig) return;
   state.headSig = sig;
   const s = c.status;
@@ -3039,6 +3041,9 @@ function renderDetailHead() {
     s === 'done' && tr('<button class="btn" data-act="fixTask" title="このタスクのやりとり（完了後の会話も含む）を引き継いで、修正のための新しいタスクを作ります">{v}修正タスクを作る</button>', { v: (icon('wrench')) }),
     (c.worktreePath || isNoGit(c)) && tr('<button class="btn ghost" data-act="open">フォルダを開く</button>'),
     (c.worktreePath || isNoGit(c)) && editorButtonHtml(),
+    c.later && `<span class="orch-chip later" title="${esc(tr('ボードの列から外して置いています'))}">${icon('clock')}${esc(laterWhenText(c.later.at))}</span>`,
+    c.later && tr('<button class="btn" data-act="unlater" title="ボードの列に今すぐ戻します">{v}今すぐ戻す</button>', { v: (icon('play')) }),
+    (c.later || !Later.parkError(c)) && `<button class="btn ghost" data-act="later" title="${esc(tr('すぐには進めず、ボードの列から外して置いておきます。決めた日時になったら列に戻して知らせます'))}">${icon('clock')}${c.later ? tr('戻す日時を変える') : tr('あとで')}</button>`,
     CycleView.detailButtonHtml(c),
     canRecap(c) && `<button class="btn ghost" data-act="recap" title="${esc(tr('このタスクの流れ（指示 → 主な操作 → 画面の変化 → マージ）を、GIF とスライドにまとめます'))}">${icon('image')}${esc(tr('振り返り'))}</button>`,
     AppView.canSchedule(c) && tr('<button class="btn ghost" data-act="schedule" title="このタスクの内容をコピーして、スケジュールに登録します（添付ファイルはコピーしません）">{v}スケジュール登録</button>', { v: (icon('calendar')) }),
@@ -3233,6 +3238,8 @@ async function detailAction(e) {
   if (act === 'start') runBusy(tr('タスクを開始しています…'), () => api.start(c.id));
   if (act === 'resume') runBusy(tr('再開しています…'), () => api.resume(c.id), tr('再開しました'));
   if (act === 'dismissInterrupted') run(() => api.dismissInterrupted(c.id));
+  if (act === 'later') openLaterDialog(c);
+  if (act === 'unlater') run(() => api.returnLater(c.id), tr('ボードの列に戻しました'));
   if (act === 'editBudget') openBudgetDialog(c);
   if (act === 'continueBudget') {
     const v = $('budgetRaise') ? $('budgetRaise').value.trim() : '';
@@ -4865,6 +4872,7 @@ VerifyView.init({ api, esc, settings: () => state.board.settings || {} });
 
 function openModal(html, onReady) {
   state.chatListOpen = false;
+  state.laterListOpen = false;
   $('modalBox').innerHTML = html;
   $('modal').classList.remove('hidden');
   onReady?.();
@@ -4874,6 +4882,7 @@ function closeModal() {
   const ghDialog = state.view === 'settings' && !$('modal').classList.contains('hidden') && $('modal').querySelector('#ghPanel');
   $('modal').classList.add('hidden');
   state.chatListOpen = false;
+  state.laterListOpen = false;
   if (ghDialog) refreshGh();
 }
 $('modal').addEventListener('mousedown', (e) => {
@@ -5116,7 +5125,7 @@ function newTask(opts = {}) {
      </details>
      ${(state.board.settings || {}).planGate === 'flagged' ? `<label class="check" title="${esc(tr('コードを書き始める前に、エージェントが「変えるファイル・やり方・確かめ方」の計画を出します。OK すると実装に進みます'))}"><input type="checkbox" id="nPlanReview" /> ${tr('計画を見てから実装する')}</label>` : ''}
      <label class="check"><input type="checkbox" id="nStart" checked /> ${tr('作成したらすぐに開始する')}</label>
-     <div class="modal-actions"><button class="btn ghost" id="nCancel">${tr('キャンセル')}</button><button class="btn primary" id="nOk">${tr('作成（Ctrl/⌘ + Enter）')}</button></div>`,
+     <div class="modal-actions"><button class="btn ghost" id="nCancel">${tr('キャンセル')}</button><button class="btn" id="nLater" title="${esc(tr('すぐには始めず、ボードの列から外して「あとで」に置いておきます（思いついたことをためておけます）。戻す日時はこのあと選べます'))}">${icon('clock')}${tr('あとでに置く')}</button><button class="btn primary" id="nOk">${tr('作成（Ctrl/⌘ + Enter）')}</button></div>`,
     () => {
       if (!from) bindTaskModeTabs();
       bindMoreOpts($('nMore'), !!from);
@@ -5144,16 +5153,28 @@ function newTask(opts = {}) {
       bindEstimate();
       bindPromptLint({ box: $('nLint'), input: $('nPrompt'), titleInput: $('nTitle'), exclude: from ? from.id : null });
       bindVoiceInput({ slot: $('nVoice'), input: $('nPrompt') });
-      const submit = async () => {
+      const submit = async (later = false) => {
         const files = att.list();
-        const id = await runBusy(tr('タスクを作成しています…'), () => api.createCard({ title: $('nTitle').value, prompt: $('nPrompt').value, autoStart: $('nStart').checked, session: readSessionField('n'), skill: skillsOnFor(skillAgentOf($('nAgent').value)) ? skill : null, agent: $('nAgent').value, model: readModelField('n', $('nAgent').value), fromChat: from ? from.id : undefined, attachments: files.length ? files : undefined, readOnly: $('nReadOnly').checked || undefined, planReview: ($('nPlanReview') && $('nPlanReview').checked) || undefined, cycleIds: CycleView.readField('n') }));
-        if (id) {
-          closeModal();
-          opts.onCreated?.(id);
-          selectNew(id);
+        const id = await runBusy(tr('タスクを作成しています…'), () => api.createCard({ title: $('nTitle').value, prompt: $('nPrompt').value, autoStart: !later && $('nStart').checked, session: readSessionField('n'), skill: skillsOnFor(skillAgentOf($('nAgent').value)) ? skill : null, agent: $('nAgent').value, model: readModelField('n', $('nAgent').value), fromChat: from ? from.id : undefined, attachments: files.length ? files : undefined, readOnly: $('nReadOnly').checked || undefined, planReview: ($('nPlanReview') && $('nPlanReview').checked) || undefined, cycleIds: CycleView.readField('n') }));
+        if (!id) return;
+        opts.onCreated?.(id);
+        if (later) {
+          // まず時刻を決めずに置いておき、続けて戻す日時を選んでもらう（閉じてもあとでに置いたまま）
+          if ((await run(() => api.setLater(id, null))) === undefined) {
+            closeModal();
+            return selectNew(id);
+          }
+          await refreshBoardFor([id]);
+          const c = card(id);
+          if (c) openLaterDialog(c, { justParked: true });
+          else closeModal();
+          return;
         }
+        closeModal();
+        selectNew(id);
       };
-      $('nOk').onclick = submit;
+      $('nOk').onclick = () => submit();
+      $('nLater').onclick = () => submit(true);
       $('nCancel').onclick = closeModal;
       $('nPrompt').addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submit();
@@ -5460,6 +5481,128 @@ $('modalBox').addEventListener('click', (e) => {
   if (!state.chatListOpen || !e.target.closest('.chat-list')) return;
   boardClick(e);
 });
+
+// ---------------- あとで ----------------
+// すぐには進めないタスクを、ボードの列から外して置いておく（renderer/later.js）。
+// 決めた日時になると、アプリ本体が列に戻して通知する。日時を決めなければ、手で戻すまで置いておく
+
+function laterWhenText(at) {
+  if (!at) return tr('戻す日時なし');
+  const d = new Date(at);
+  const now = new Date();
+  const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const time = d.toLocaleTimeString(I18n.locale(), { hour: '2-digit', minute: '2-digit' });
+  if (sameDay(d, now)) return tr('今日 {time} に戻す', { time });
+  if (sameDay(d, tomorrow)) return tr('明日 {time} に戻す', { time });
+  return tr('{when} に戻す', { when: d.toLocaleString(I18n.locale(), { month: 'short', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' }) });
+}
+
+function laterCards() {
+  return Later.parkedList(state.board.cards.filter((c) => !isChat(c)));
+}
+
+// 上の「あとで」ボタン: 置いている数を出す
+function renderLaterBtn() {
+  const btn = $('laterBtn');
+  if (!btn) return;
+  const n = laterCards().length;
+  btn.classList.toggle('hidden', !state.board.settings.repoPath);
+  $('laterCount').textContent = String(n);
+  $('laterCount').classList.toggle('hidden', !n);
+  btn.title = n ? tr('あとでに置いているタスクが {n} 件あります', { n }) : tr('すぐには進めないタスクを、ボードの列から外して置いておく場所です');
+  if (state.laterListOpen) drawLaterList();
+}
+
+function openLaterList() {
+  if (!state.board.settings.repoPath) return chooseRepo();
+  openModal('<div id="laterList"></div>');
+  state.laterListOpen = true;
+  drawLaterList();
+}
+
+function drawLaterList() {
+  const box = $('laterList');
+  if (!box) {
+    state.laterListOpen = false;
+    return;
+  }
+  const list = laterCards();
+  box.innerHTML = `<h2>${icon('clock')}${tr('あとで')}</h2>
+    <p class="muted small">${tr('すぐには進めないタスクを、ボードの列から外して置いています。戻す日時を決めたものは、その日時になると元の列に戻して通知します。日時を決めていないものは、手で戻すまでここに置いておきます。')}</p>
+    <div class="later-list">${list
+      .map(
+        (c) => `<div class="later-row" data-id="${esc(c.id)}">
+        <button type="button" class="later-title" data-later-open="${esc(c.id)}" title="${esc(tr('開く'))}">${esc(c.title)}</button>
+        <span class="later-when${c.later.at ? '' : ' muted'}">${icon('clock')}${esc(laterWhenText(c.later.at))}</span>
+        <span class="later-btns"><button type="button" class="btn small ghost" data-later-edit="${esc(c.id)}">${tr('日時を変える')}</button><button type="button" class="btn small" data-later-return="${esc(c.id)}">${tr('今すぐ戻す')}</button></span>
+      </div>`,
+      )
+      .join('') || `<div class="col-empty">${tr('あとでに置いているタスクはありません。タスクの詳細の「あとで」や、新しいタスクの「あとでに置く」から置けます')}</div>`}</div>
+    <div class="modal-actions"><button class="btn ghost" id="laterListClose">${tr('閉じる')}</button><button class="btn primary" id="laterListNew">${tr('＋ 思いついたことを置く')}</button></div>`;
+  $('laterListClose').onclick = closeModal;
+  $('laterListNew').onclick = () => newTask();
+}
+
+$('modalBox').addEventListener('click', (e) => {
+  if (!state.laterListOpen || !e.target.closest('.later-list')) return;
+  const open = e.target.closest('[data-later-open]');
+  if (open) {
+    closeModal();
+    return select(open.dataset.laterOpen);
+  }
+  const edit = e.target.closest('[data-later-edit]');
+  if (edit) {
+    const c = card(edit.dataset.laterEdit);
+    if (c) openLaterDialog(c, { back: openLaterList });
+    return;
+  }
+  const ret = e.target.closest('[data-later-return]');
+  if (ret) run(() => api.returnLater(ret.dataset.laterReturn), tr('ボードの列に戻しました'));
+});
+
+// 戻す日時を選ぶ。justParked: 新しいタスクを「あとでに置く」で作った直後（もう日時なしで置いてある）
+function openLaterDialog(c, { justParked = false, back = null } = {}) {
+  const now = Date.now();
+  const label = { hour: tr('1時間後'), tonight: tr('今夜 20:00'), tomorrow: tr('明日の朝 9:00'), monday: tr('来週の月曜 9:00') };
+  const presets = Later.presets(now);
+  const cur = c.later && c.later.at;
+  const fmt = (at) => new Date(at).toLocaleString(I18n.locale(), { month: 'short', day: 'numeric', weekday: 'short', hour: '2-digit', minute: '2-digit' });
+  const opt = (value, text, sub, checked) => `<label class="later-opt"><input type="radio" name="laterWhen" value="${esc(value)}"${checked ? ' checked' : ''} /> <span>${text}</span>${sub ? ` <small class="muted">${esc(sub)}</small>` : ''}</label>`;
+  const custom = cur || now + 24 * 3600 * 1000;
+  const firstChecked = !c.later || justParked;
+  openModal(
+    `<h2>${icon('clock')}${justParked ? tr('あとでに置きました') : tr('あとでに置く')}</h2>
+     <p class="muted small">${tr('「{title}」をボードの列から外して置いておきます。選んだ日時になったら元の列に戻して、通知で知らせます。', { title: esc(c.title) })}</p>
+     <div class="later-opts">
+       ${presets.map((p, i) => opt(p.key, label[p.key], fmt(p.at), firstChecked && i === 0)).join('')}
+       ${opt('custom', tr('日時を指定'), '', !firstChecked && !!cur)}
+       <input type="datetime-local" id="laterAt" value="${esc(Later.toInputValue(custom))}" />
+       ${opt('none', tr('日時を決めない（手で戻すまで置いておく）'), '', !firstChecked && !cur)}
+     </div>
+     <div class="modal-actions"><button class="btn ghost" id="laterCancel">${justParked ? tr('日時を決めずに閉じる') : tr('キャンセル')}</button><button class="btn primary" id="laterOk">${c.later ? tr('この日時にする') : tr('あとでに置く')}</button></div>`,
+    () => {
+      $('laterAt').addEventListener('focus', () => {
+        const r = document.querySelector('#modalBox input[name="laterWhen"][value="custom"]');
+        if (r) r.checked = true;
+      });
+      const done = () => (back ? back() : closeModal());
+      $('laterCancel').onclick = done;
+      $('laterOk').onclick = async () => {
+        const v = (document.querySelector('#modalBox input[name="laterWhen"]:checked') || {}).value;
+        const p = presets.find((x) => x.key === v);
+        const at = v === 'none' ? null : v === 'custom' ? Later.fromInputValue($('laterAt').value) : p ? p.at : null;
+        if (v === 'custom' && !Number.isFinite(at)) return toast(tr('戻す日時が読み取れません'));
+        const r = await run(() => api.setLater(c.id, at));
+        if (r === undefined) return;
+        toast(at ? tr('あとでに置きました（{when}）', { when: laterWhenText(at) }) : tr('あとでに置きました'), 'ok');
+        // 列から外れたので、詳細も閉じる（置き場から開いて変えたときは、置き場に戻る）
+        if (state.selected === c.id) closeDetail();
+        done();
+      };
+    },
+  );
+}
 
 // タスクに紐づかない会話を始める（worktree を作らず、リポジトリのフォルダでそのまま話す）
 function newChat() {
@@ -8549,6 +8692,7 @@ async function repoSetupModal(mode, distros = []) {
 
 $('newBtn').onclick = () => newTask();
 $('chatBtn').onclick = openChats;
+$('laterBtn').onclick = openLaterList;
 $('detailBackdrop').addEventListener('mousedown', closeDetailOrBack);
 $('detail').addEventListener('animationend', (e) => {
   if (e.target !== e.currentTarget || e.animationName !== 'detail-slide-out') return;

@@ -28,6 +28,7 @@
       <button id="rcBtn" class="btn ghost" title="遠隔操作（RC）: ホストの開始・別の PC への接続・SSH の鍵"><span data-icon="monitor"></span><span class="btn-label">RC設定</span></button>
       <button id="termBtn" class="btn ghost" title="ターミナル: タスクと関係なく使えるシェルを、画面の下に開きます（Ctrl + `）"><span data-icon="terminal"></span><span class="btn-label">ターミナル</span></button>
       <button id="chatBtn" class="btn chat-btn" title="タスクを作らずに、このリポジトリについてエージェントと話します"><span data-icon="chat"></span><span class="btn-label">会話</span><span id="chatCount" class="chat-count hidden"></span></button>
+      <button id="laterBtn" class="btn ghost later-btn hidden" title="すぐには進めないタスクを、ボードの列から外して置いておく場所です"><span data-icon="clock"></span><span class="btn-label">あとで</span><span id="laterCount" class="chat-count hidden"></span></button>
       <button id="newBtn" class="btn primary" title="新しいタスク"><span data-icon="plus"></span><span class="btn-label">新しいタスク</span></button>
       <div class="more-wrap">
         <button id="moreBtn" class="btn ghost more-btn" type="button" title="その他" aria-label="その他" aria-haspopup="menu" aria-expanded="false" aria-controls="moreMenu"><span data-icon="more"></span></button>
@@ -115,6 +116,7 @@
     <script src="locales/worktrees.js"></script>
     <script src="locales/repo-map.js"></script>
     <script src="locales/flaky.js"></script>
+    <script src="locales/later.js"></script>
     <script src="locales/hooks.js"></script>
     <script src="locales/overlap.js"></script>
     <script src="locales/away.js"></script>
@@ -150,6 +152,7 @@
     <script src="prompt-lint.js"></script>
     <script src="voice-text.js"></script>
     <script src="budget.js"></script>
+    <script src="later.js"></script>
     <script src="away-model.js"></script>
     <script src="locales/terminal.js"></script>
     <script src="../node_modules/@xterm/xterm/lib/xterm.js"></script>
