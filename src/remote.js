@@ -172,6 +172,8 @@ const PROXY_CHANNELS = new Set([
   'card:move',
   'card:place',
   'card:suggestSkills',
+  'proposal:accept',
+  'proposal:dismiss',
   'notifications:read',
   'notifications:clear',
   'notifications:act',

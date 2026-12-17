@@ -855,3 +855,112 @@ test('Issue の監視: 保存して読み直しても設定が残る', async (t)
   assert.deepStrictEqual(again.schedule(s.id).issues, s.issues);
   clearTimeout(again.timer);
 });
+
+// ---------- 改善の提案（s.suggest） ----------
+
+function withProposer(env, { cards = 1, error = null } = {}) {
+  env.agents.proposed = [];
+  env.agents.proposeImprovements = async (repoPath, opts) => {
+    env.agents.proposed.push({ repoPath, ...opts });
+    if (error) throw new Error(error);
+    const out = Array.from({ length: cards }, (_, i) => ({ id: `p${env.agents.proposed.length}-${i}`, status: 'todo', repoPath, proposal: { state: 'pending' } }));
+    env.store.cards.push(...out);
+    return out;
+  };
+  return env;
+}
+const addSuggest = (env, over = {}) => env.sch.create({ title: '', prompt: '', rule: DAILY_9, suggest: { sources: ['todo', 'deps'], max: 3 }, ...over });
+
+test('改善の提案: 指示なしで登録でき、名前と設定を整える', (t) => {
+  const env = withProposer(setup(t));
+  const s = addSuggest(env);
+  assert.strictEqual(s.title, '改善の提案');
+  assert.deepStrictEqual(s.suggest, { sources: ['todo', 'deps'], max: 3 });
+  assert.strictEqual(s.issues, null);
+  const s2 = addSuggest(env, { suggest: { sources: ['x'], max: 99 } });
+  assert.deepStrictEqual(s2.suggest, { sources: ['todo', 'lint', 'deps', 'flaky', 'coverage'], max: 5 });
+});
+
+test('改善の提案: 時刻になって動いているタスクがなければ、すぐ提案してもらい、開始はしない', async (t) => {
+  const env = withProposer(setup(t), { cards: 2 });
+  const s = addSuggest(env, { prompt: 'テストを重点的に' });
+  env.clock.now = T0;
+  await env.sch.tick();
+  assert.strictEqual(env.agents.proposed.length, 1);
+  assert.deepStrictEqual(env.agents.proposed[0], { repoPath: '/repo', sources: ['todo', 'deps'], max: 3, prompt: 'テストを重点的に', agent: '', model: '', scheduleId: s.id, scheduleTitle: '改善の提案' });
+  assert.deepStrictEqual(env.agents.started, []);
+  assert.strictEqual(s.lastStatus, 'ok');
+  assert.strictEqual(s.runs[0].message, '改善の提案を 2 件、「提案」の列に出しました');
+  assert.strictEqual(s.lastRunAt, T0);
+  assert.strictEqual(s.nextRunAt, nextRun(DAILY_9, T0));
+});
+
+test('改善の提案: 動いているタスクがあれば、終わるまで次回へ進めずに待つ（空いている時間に動く）', async (t) => {
+  const env = withProposer(setup(t));
+  const s = addSuggest(env);
+  env.store.cards.push({ id: 'busy', status: 'running', repoPath: '/repo' });
+  env.store.cards.push({ id: 'other', status: 'running', repoPath: '/other' }); // 別のリポジトリは関係ない
+  env.clock.now = T0;
+  await env.sch.tick();
+  assert.strictEqual(env.agents.proposed.length, 0);
+  assert.strictEqual(s.nextRunAt, T0);
+  assert.ok(env.sch.isWaitingIdle(s.id));
+  // 10分を過ぎても、待っているあいだは「アプリが動いていなかった」見送りにしない
+  env.clock.now = T0 + 30 * MIN;
+  await env.sch.tick();
+  assert.strictEqual(env.agents.proposed.length, 0);
+  env.store.card('busy').status = 'review';
+  env.clock.now = T0 + 40 * MIN;
+  await env.sch.tick();
+  assert.strictEqual(env.agents.proposed.length, 1);
+  assert.ok(!env.sch.isWaitingIdle(s.id));
+  assert.strictEqual(s.lastStatus, 'ok');
+  assert.strictEqual(s.nextRunAt, nextRun(DAILY_9, T0 + 40 * MIN));
+});
+
+test('改善の提案: 待つのは上限（6時間）まで。過ぎたら見送って次回へ', async (t) => {
+  const env = withProposer(setup(t));
+  const s = addSuggest(env);
+  env.store.cards.push({ id: 'busy', status: 'queued', repoPath: '/repo' });
+  env.clock.now = T0;
+  await env.sch.tick();
+  env.clock.now = T0 + 6 * 60 * MIN;
+  await env.sch.tick();
+  assert.strictEqual(env.agents.proposed.length, 0);
+  assert.strictEqual(s.lastStatus, 'skipped');
+  assert.strictEqual(s.runs[0].message, 'タスクが動き続けていて空いている時間がなかったため、見送りました');
+  assert.strictEqual(s.nextRunAt, nextRun(DAILY_9, T0 + 6 * 60 * MIN));
+  assert.ok(!env.sch.isWaitingIdle(s.id));
+});
+
+test('改善の提案: 失敗は記録して1回だけ通知する。今すぐ提案は動いているタスクを待たず、失敗は例外で返す', async (t) => {
+  const env = withProposer(setup(t), { error: '返事が読めません' });
+  const s = addSuggest(env);
+  env.clock.now = T0;
+  await env.sch.tick();
+  assert.strictEqual(s.lastStatus, 'failed');
+  assert.strictEqual(s.lastError, '改善の提案を出せませんでした: 返事が読めません');
+  assert.strictEqual(env.agents.notified.length, 1);
+  env.store.cards.push({ id: 'busy', status: 'running', repoPath: '/repo' });
+  await assert.rejects(() => env.sch.runSuggest(s.id), /返事が読めません/);
+  assert.strictEqual(env.agents.proposed.length, 2);
+  withProposer(env, { cards: 0 });
+  assert.deepStrictEqual(await env.sch.runSuggest(s.id), []);
+  assert.strictEqual(s.runs[0].message, '新しい提案はありませんでした');
+  assert.strictEqual(s.lastStatus, 'ok');
+});
+
+test('改善の提案: 同じスケジュールの提案は重ねない', async (t) => {
+  const env = withProposer(setup(t));
+  let release;
+  env.agents.proposeImprovements = (repoPath) => {
+    env.agents.proposed.push(repoPath);
+    return new Promise((r) => (release = () => r([])));
+  };
+  const s = addSuggest(env);
+  const a = env.sch.runSuggest(s.id);
+  const b = env.sch.runSuggest(s.id);
+  release();
+  await Promise.all([a, b]);
+  assert.strictEqual(env.agents.proposed.length, 1);
+});

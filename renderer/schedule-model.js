@@ -5,6 +5,7 @@
 //   id, repoPath, title, prompt, skill, agent, model, readOnly,
 //   rule,                      繰り返し（下の RULE の形）
 //   issues,                    Issue の監視のときの設定（下の ISSUES の形）。通常のスケジュールは null
+//   suggest,                   改善の提案のときの設定（下の SUGGEST の形）。通常のスケジュールは null
 //   enabled,                   false なら動かさない（nextRunAt も null）
 //   catchUp,                   予定から大きく遅れたときに、起動後に1回だけ実行する
 //   createdAt, updatedAt,
@@ -29,6 +30,9 @@
 //     after,                    この日時より後に作られた Issue だけを対象にする（監視を始めた日時）
 //     seen,                     もうカードにした Issue の番号（新しいものを SEEN_MAX 件まで）
 //     lastCheckedAt }           最後に確認できた日時
+// SUGGEST（時刻になったら、作業中のタスクがなくなるのを待ってリポジトリを見て、改善の候補を「提案」列に並べる。開始はしない）:
+//   { sources,                  見る手がかり（SUGGEST_SOURCES の1つ以上）
+//     max }                     1回に出す提案の上限（1〜SUGGEST_MAX_LIMIT）
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -52,6 +56,10 @@
   const INTERVAL_MAX = 24 * 60;
   const ISSUE_BATCH = 10; // 1回の確認で作るカードの上限。残りは次回へ回す（Issue が一度に大量に作られても、カードで埋まらないように）
   const SEEN_MAX = 500;
+  // 改善の提案で見る手がかり: TODO / FIXME のコメント・lint の警告・古い依存・不安定なテスト・カバレッジの低い所
+  const SUGGEST_SOURCES = ['todo', 'lint', 'deps', 'flaky', 'coverage'];
+  const SUGGEST_MAX_DEFAULT = 5;
+  const SUGGEST_MAX_LIMIT = 10;
 
   // 整数にする（空文字・null・true は 0 や 1 にしない）。範囲の外なら NaN
   function intIn(v, min, max) {
@@ -206,6 +214,20 @@
   }
 
   /**
+   * 改善の提案の設定を整える
+   * @returns {object|null} 提案のスケジュールでなければ null
+   */
+  function cleanSuggest(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const list = Array.isArray(raw.sources) ? raw.sources.filter((x) => SUGGEST_SOURCES.includes(x)) : SUGGEST_SOURCES;
+    const n = Number(raw.max);
+    return {
+      sources: list.length ? SUGGEST_SOURCES.filter((x) => list.includes(x)) : [...SUGGEST_SOURCES],
+      max: Number.isInteger(n) && n >= 1 && n <= SUGGEST_MAX_LIMIT ? n : SUGGEST_MAX_DEFAULT,
+    };
+  }
+
+  /**
    * スケジュールを整える。入力の確かめは scheduleError、ここは保存する形にそろえるだけで、例外は出さない
    * nextRunAt がなければ now から計算し、次回がないスケジュールは止める（動くはずのものが黙って動かなくならないように）
    * @returns {object|null} リポジトリか繰り返しがなければ null
@@ -219,10 +241,11 @@
     const enabled = raw.enabled !== false;
     const nextRunAt = enabled ? timeOrNull(raw.nextRunAt) || nextRun(rule, now) : null;
     const issues = cleanIssueWatch(raw.issues, timeOrNull(raw.createdAt) || now);
+    const suggest = issues ? null : cleanSuggest(raw.suggest); // Issue の監視と改善の提案は、どちらか1つ
     return {
       id: str(raw.id).trim(),
       repoPath,
-      title: str(raw.title).trim() || [...prompt.split('\n')[0].trim()].slice(0, TITLE_MAX).join('') || (issues ? tr('Issue の監視') : ''),
+      title: str(raw.title).trim() || (suggest ? tr('改善の提案') : '') || [...prompt.split('\n')[0].trim()].slice(0, TITLE_MAX).join('') || (issues ? tr('Issue の監視') : ''),
       prompt,
       skill: str(raw.skill).trim(),
       agent: str(raw.agent).trim(),
@@ -230,6 +253,7 @@
       readOnly: raw.readOnly === true,
       rule,
       issues,
+      suggest,
       enabled: enabled && nextRunAt !== null,
       catchUp: raw.catchUp === true,
       createdAt: timeOrNull(raw.createdAt) || now,
@@ -261,7 +285,7 @@
   function scheduleError(input) {
     const i = input || {};
     if (!str(i.repoPath).trim()) return tr('先にリポジトリを選んでください');
-    if (!i.issues && !str(i.prompt).trim()) return tr('指示を入力してください'); // Issue の監視では、指示は Issue から作る
+    if (!i.issues && !i.suggest && !str(i.prompt).trim()) return tr('指示を入力してください'); // Issue の監視では指示は Issue から、改善の提案では手がかりから作る
     const kind = i.rule && i.rule.kind;
     if (cleanRule(i.rule)) return '';
     if (kind === 'once') return tr('実行する日時を入力してください');
@@ -282,12 +306,16 @@
     INTERVAL_MAX,
     ISSUE_BATCH,
     SEEN_MAX,
+    SUGGEST_SOURCES,
+    SUGGEST_MAX_DEFAULT,
+    SUGGEST_MAX_LIMIT,
     cleanRule,
     nextRun,
     describeRule,
     cleanRuns,
     parseLabels,
     cleanIssueWatch,
+    cleanSuggest,
     cleanSchedule,
     cleanSchedules,
     scheduleError,

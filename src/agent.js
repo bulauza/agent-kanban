@@ -29,6 +29,7 @@ const FixTask = require('./fix-task');
 const PrMessage = require('./pr-message');
 const CommitMessage = require('./commit-message');
 const Learnings = require('./learnings');
+const Improve = require('./improve');
 const Checkpoints = require('./checkpoints');
 const { SCRIPT_KINDS, SCRIPT_SETTINGS, PORT_START, PORT_END, PORT_COUNT, portsFree, cleanScript, appendOutput, startScript } = require('./worktree-scripts');
 const { SHARED_REL } = require('./shared-settings');
@@ -1484,6 +1485,77 @@ class AgentManager extends EventEmitter {
     this.store.save();
     this.changed(c);
     return { added };
+  }
+
+  // ---------- 改善タスクの提案 ----------
+
+  // 提案をまとめてもらうエージェント（Pipeline・競争は1回の質問には使えないので、カスタムエージェントは元の CLI、ほかは最初から選んでおくエージェント）
+  improveAgentOf(ref, model, repoPath) {
+    const s = this.store.settings;
+    if (providers.isAgent(ref) && providers.isEnabled(s, ref)) return { agent: ref, model: cleanModel(model) || '' };
+    if (providers.isCustomRef(ref)) {
+      const ca = providers.findCustomAgent(this.customAgents(repoPath), ref);
+      if (ca && providers.isEnabled(s, ca.agent)) return { agent: ca.agent, model: ca.model || '' };
+    }
+    return { agent: providers.defaultAgentOf(s), model: '' };
+  }
+
+  /**
+   * リポジトリを見て、改善の候補を「提案」のカードにする（開始はしない。人が「タスクにする」を押してから）
+   * @param {string} repoPath
+   * @param {{ sources?: string[], max?: number, prompt?: string, agent?: string, model?: string, scheduleId?: string, scheduleTitle?: string }} opts
+   *   agent / model: 提案から作るタスクのエージェント（提案をまとめるのも、使えればこのエージェント）
+   * @returns {Promise<object[]>} 作ったカード
+   */
+  async proposeImprovements(repoPath, { sources, max, prompt = '', agent, model, scheduleId, scheduleTitle } = {}) {
+    const repo = this.targetRepo(repoPath);
+    if (!repo) throw new Error(tr('先にリポジトリを選んでください'));
+    const opt = Improve.cleanSuggest({ sources, max });
+    const sig = await Improve.collectSignals(repo, { sources: opt.sources, flaky: this.store.flakyChecks(repo) });
+    const existing = this.store.cards.filter((c) => c.repoPath === repo && !isChat(c)).map((c) => c.title);
+    const dismissed = this.store.dismissedProposals(repo);
+    const who = this.improveAgentOf(agent, model, repo);
+    const text = await this.askOnce(who.agent, repo, Improve.buildImprovePrompt(sig, { max: opt.max, existing, dismissed, extra: prompt }), who.model, Improve.ASK_TIMEOUT_MS);
+    const list = Improve.parseImprovements(text, opt.max);
+    if (!list) throw new Error(tr('{agentShort} の返事から提案を読み取れませんでした', { agentShort: agentShort(who.agent) }));
+    // 待っているあいだに増えたタスク・見送った提案も外す
+    const fresh = Improve.freshProposals(list, {
+      existing: this.store.cards.filter((c) => c.repoPath === repo && !isChat(c)).map((c) => c.title),
+      dismissed: this.store.dismissedProposals(repo),
+    });
+    const at = Date.now();
+    const cards = [];
+    for (const x of fresh) {
+      const [c] = this.createTask({ title: x.title, prompt: x.prompt, agent, model, repoPath: repo, scheduleId, scheduleTitle });
+      if (!c) continue;
+      c.proposal = { source: x.source, reason: x.reason, by: who.agent, at, state: 'pending' };
+      this.changed(c);
+      cards.push(c);
+    }
+    if (cards.length) {
+      this.store.save();
+      this.notify(cards[0], 'proposal', tr('改善の提案が {n} 件あります', { n: cards.length }), cards.map((c) => `・${c.title}`).join('\n'));
+    }
+    return cards;
+  }
+
+  /** 提案を「タスクにする」（Todo のタスクになり、開始できるようになる。AI の提案だったしるしは残す） */
+  acceptProposal(id) {
+    const c = this.must(id);
+    if (!Improve.isPendingProposal(c)) throw new Error(tr('このカードは、まだ選んでいない提案ではありません'));
+    c.proposal.state = 'accepted';
+    c.proposal.acceptedAt = Date.now();
+    this.store.save();
+    this.changed(c);
+    return c.id;
+  }
+
+  /** 提案を見送る（カードを消し、同じ提案はもう出さない） */
+  async dismissProposal(id) {
+    const c = this.must(id);
+    if (!Improve.isPendingProposal(c)) throw new Error(tr('このカードは、まだ選んでいない提案ではありません'));
+    this.store.dismissProposal(c.repoPath, c.title);
+    await this.discard(id);
   }
 
   // ---------- カード操作 ----------
@@ -3038,6 +3110,7 @@ class AgentManager extends EventEmitter {
   start(id) {
     const c = this.must(id);
     if (c.status !== 'todo') throw new Error(tr('このタスクはもう開始しています'));
+    if (Improve.isPendingProposal(c)) throw new Error(tr('AI の提案です。「タスクにする」を押してから開始してください'));
     this.log(c, 'user', c.prompt, userLogExtra(c.skill, c.attachments, c.attachmentsParsed));
     delete c.attachmentsParsed;
     if (inSpecCheck(c) && this.store.repoSettings(c.repoPath).specCheck === false) c.specState = null; // 作ったあとで設定を切った
