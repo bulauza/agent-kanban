@@ -295,6 +295,17 @@ Press "+ New task", choose "Create from a GitHub Issue" in the tabs at the top, 
 ## Resolve conflicts
 When a merge conflicts, you can ask the agent to resolve it or fix it yourself. If the merge target moves on after a PR is created and the PR conflicts, you can resolve it the same way in the app and update the PR.
 
+## Early warning when tasks touch the same files
+When tasks running in parallel, before they are merged, start changing the same file, both cards show something like "auth.js overlaps with #15" and you get a notification (tasks made from an Issue are named by the Issue number, others by their title). If both change the same function, the function is named too: "login() in auth.js overlaps with #15". The check runs every 30 seconds, when an agent finishes, and after a merge. It compares each task's changes since it branched off the base branch, including uncommitted and untracked files. A parent and its subtasks, a Pipeline step and its branches, and competing tasks are expected to overlap, so they are not reported.
+
+Open the card and choose in the Chat tab:
+
+- **Make one wait**: make "This task" or the other one wait until the other is merged. If it is running, it is stopped; once the other task is merged or finished (or discarded), it continues automatically (if the other task was merged into the base branch, the agent is told to merge that in first). "Stop waiting and continue" continues right away. Sending a follow-up also stops the wait.
+- **Merge one first**: opens the "Merge…" dialog for the task you pick. Disabled while that task is running.
+- **Keep going**: hides this overlap. You are told again if more files start to overlap.
+
+Catching up with the base branch after a merge is handled by the "commits behind" notice and the "Catch up" buttons; this warning is the earlier step, while the tasks are still in progress.
+
 ## Talk to an agent without a task (💬 Conversation)
 Press "💬 Conversation" at the top to start a conversation not tied to a task (questions about this repository, lookups, advice, and so on). You can choose which of your agents to talk to. Conversations do not appear in board columns; open the list from the "💬 Conversation" button (the number on the button is the number of conversations, and a yellow count appears when any are waiting for your reply). Choose a conversation to open it in a modal at the center of the screen, and continue in the box below.
 

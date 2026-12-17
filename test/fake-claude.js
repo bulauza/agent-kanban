@@ -190,6 +190,13 @@ async function turn(prompt, sessionId) {
     out({ type: 'result', subtype: 'success', is_error: false, result: '対象の画面はどれですか？', session_id: sessionId, total_cost_usd: 0, duration_ms: 10 });
     return;
   }
+  // 作業の種類（モデルの振り分け）を頼まれたら、決まった仕様と [[KIND:…]]（FAKE_KIND、なければ small）を書いて止まる
+  if (prompt.includes('## 作業の種類（モデルの振り分け）')) {
+    const kind = process.env.FAKE_KIND || 'small';
+    out({ type: 'assistant', message: { content: [{ type: 'text', text: `## 決まった仕様\n- そのまま作る\n\n[[KIND:${kind}]]` }] } });
+    out({ type: 'result', subtype: 'success', is_error: false, result: '決まった仕様', session_id: sessionId, total_cost_usd: 0, duration_ms: 10 });
+    return;
+  }
   // [q] があれば、最後に文章で質問して止まる
   // [progress] があれば（進み具合の報告を頼まれていれば）、進み具合の印を付けて返事をする
   if (prompt.includes('[progress]') && prompt.includes('[[PROGRESS:')) {

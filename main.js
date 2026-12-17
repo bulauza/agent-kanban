@@ -1039,6 +1039,8 @@ app.whenReady().then(async () => {
   agents.watchPullRequests(60000);
   // main などのベースブランチが進んだら、レビュー待ちのタスクに「◯ コミット遅れ・コンフリクトの見込み」を出す（1分ごと）
   agents.watchBaseSync(60000);
+  // 走っているタスクどうしで、変更しているファイル・関数が重なり始めたら、両方のカードに出す（30秒ごと）
+  agents.watchOverlaps(30000);
   agents.on('log', (id, entry) => {
     const payload = { id, entry };
     send('card:log', payload);
@@ -1553,6 +1555,13 @@ app.whenReady().then(async () => {
     store.dismissFlakyCheck(d, String(name || ''));
     return store.flakyChecks(d);
   });
+  // タスクに合わせてモデルを選ぶ: エージェントごとのモデルの段階と、今のリポジトリの記録のまとめ／段階を今すぐ判定し直す
+  handle('models:routing', () => agents.modelRoutingInfo(String(store.settings.repoPath || '').trim()));
+  handle('models:detect', async (p) => {
+    const list = p && typeof p.agent === 'string' && p.agent ? [p.agent] : undefined;
+    const results = await agents.checkModelTiers({ force: true, agents: list });
+    return { results, info: agents.modelRoutingInfo(String(store.settings.repoPath || '').trim()) };
+  });
   // 今のプロジェクトの設定を、リポジトリのファイルに書き出す（コミットはユーザーがする）
   handle('shared:save', () => {
     const d = store.settings.repoPath;
@@ -1673,7 +1682,7 @@ app.whenReady().then(async () => {
     return { branches, current, hasOrigin };
   });
   handle('settings:update', (patch) => {
-    const allowed = ['portStart', 'portCount', 'baseBranch', 'permissionMode', 'allowedTools', 'model', 'claudePath', 'maxParallel', 'defaultSkill', 'integration', 'issueProvider', 'issueComments', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'suggestSkillsOnDone', 'promptLint', 'deleteSessionsOnMerge', 'specCheck', 'learnNotes', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'setupScript', 'teardownScript', 'runScript', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'agentVerify', 'defaultAgent', 'codexPath', 'codexModel', 'antigravityPath', 'antigravityModel', 'geminiPath', 'geminiModel', 'cursorPath', 'cursorModel', 'opencodePath', 'opencodeModel', 'copilotPath', 'copilotModel', 'ampPath', 'ampModel', 'piPath', 'piModel', 'droidPath', 'droidModel', 'relaySteps', 'relayFlow', 'relayFlows', 'relayFlowId', 'competeAgents', 'competeCustomAgents', 'competes', 'customAgents', 'orchestration', 'enabledAgents', 'skillsOffAgents', 'budgetUsd', 'budgetMinutes', 'digestEnabled', 'weeklyResetDay', 'weeklyResetTime', 'cycleView', 'progressScene'];
+    const allowed = ['portStart', 'portCount', 'baseBranch', 'permissionMode', 'allowedTools', 'model', 'claudePath', 'maxParallel', 'defaultSkill', 'integration', 'issueProvider', 'issueComments', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'suggestSkillsOnDone', 'promptLint', 'deleteSessionsOnMerge', 'specCheck', 'autoModel', 'modelTierCheck', 'modelTierCheckDays', 'learnNotes', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'setupScript', 'teardownScript', 'runScript', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'agentVerify', 'defaultAgent', 'codexPath', 'codexModel', 'antigravityPath', 'antigravityModel', 'geminiPath', 'geminiModel', 'cursorPath', 'cursorModel', 'opencodePath', 'opencodeModel', 'copilotPath', 'copilotModel', 'ampPath', 'ampModel', 'piPath', 'piModel', 'droidPath', 'droidModel', 'relaySteps', 'relayFlow', 'relayFlows', 'relayFlowId', 'competeAgents', 'competeCustomAgents', 'competes', 'customAgents', 'orchestration', 'enabledAgents', 'skillsOffAgents', 'budgetUsd', 'budgetMinutes', 'digestEnabled', 'weeklyResetDay', 'weeklyResetTime', 'cycleView', 'progressScene'];
     if (patch && 'budgetUsd' in patch) patch = { ...patch, budgetUsd: Budget.cleanUsd(patch.budgetUsd) };
     if (patch && 'budgetMinutes' in patch) patch = { ...patch, budgetMinutes: Budget.cleanMinutes(patch.budgetMinutes) };
     if (patch && 'branchNamingRule' in patch) patch = { ...patch, branchNamingRule: String(patch.branchNamingRule || '').trim() };
@@ -1688,6 +1697,9 @@ app.whenReady().then(async () => {
     if (patch && 'deleteSessionsOnMerge' in patch) patch = { ...patch, deleteSessionsOnMerge: !!patch.deleteSessionsOnMerge };
     if (patch && 'specCheck' in patch) patch = { ...patch, specCheck: !!patch.specCheck };
     if (patch && 'learnNotes' in patch) patch = { ...patch, learnNotes: !!patch.learnNotes };
+    if (patch && 'autoModel' in patch) patch = { ...patch, autoModel: !!patch.autoModel };
+    if (patch && 'modelTierCheck' in patch) patch = { ...patch, modelTierCheck: !!patch.modelTierCheck };
+    if (patch && 'modelTierCheckDays' in patch) patch = { ...patch, modelTierCheckDays: require('./src/model-routing').cleanCheckDays(patch.modelTierCheckDays) };
     if (patch && 'requireTodos' in patch) patch = { ...patch, requireTodos: !!patch.requireTodos };
     if (patch && 'ciAutoFix' in patch) patch = { ...patch, ciAutoFix: !!patch.ciAutoFix };
     if (patch && 'reviewAutoFix' in patch) patch = { ...patch, reviewAutoFix: !!patch.reviewAutoFix };
@@ -2056,6 +2068,9 @@ app.whenReady().then(async () => {
   handle('card:discard', (id) => agents.discard(id));
   handle('card:complete', (id) => agents.complete(id));
   handle('base:catchUp', ({ id, mode }) => agents.catchUpBase(id, mode));
+  handle('overlap:wait', ({ id, withId }) => agents.waitForOverlap(id, withId));
+  handle('overlap:release', (id) => agents.releaseOverlapHold(id, { manual: true }));
+  handle('overlap:continue', ({ id, withId }) => agents.continueOverlap(id, withId));
   handle('conflict:resolve', ({ id, mode }) => agents.resolveConflict(id, mode));
   handle('conflict:complete', (id) => agents.completeConflict(id));
   handle('conflict:abort', (id) => agents.abortConflict(id));

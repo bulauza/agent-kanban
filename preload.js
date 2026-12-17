@@ -44,6 +44,9 @@ contextBridge.exposeInMainWorld('api', {
   // 不安定なテスト（CI のチェック）の一覧／一覧から外す
   flakyChecks: () => call('flaky:list'),
   dismissFlakyCheck: (name) => call('flaky:dismiss', name),
+  // タスクに合わせてモデルを選ぶ: モデルの段階と記録のまとめ／段階を今すぐ判定し直す（agent を省くと使うエージェントすべて）
+  modelRouting: () => call('models:routing'),
+  detectModelTiers: (agent) => call('models:detect', { agent: agent || '' }),
   saveShared: () => call('shared:save'),
   revertShared: (keys) => call('shared:revert', { keys }),
   approveSharedScripts: () => call('shared:approveScripts'),
@@ -161,6 +164,9 @@ contextBridge.exposeInMainWorld('api', {
   discard: (id) => call('card:discard', id),
   complete: (id) => call('card:complete', id),
   catchUpBase: (id, mode) => call('base:catchUp', { id, mode }),
+  waitForOverlap: (id, withId) => call('overlap:wait', { id, withId }),
+  releaseOverlapHold: (id) => call('overlap:release', id),
+  continueOverlap: (id, withId) => call('overlap:continue', { id, withId }),
   resolveConflict: (id, mode) => call('conflict:resolve', { id, mode }),
   completeConflict: (id) => call('conflict:complete', id),
   abortConflict: (id) => call('conflict:abort', id),
