@@ -35,9 +35,12 @@ const I18n = require('../renderer/i18n');
 const BoardColumns = require('../renderer/board-columns');
 const AgentSprite = require('../renderer/agent-sprite');
 const ProgressEta = require('../renderer/progress-eta');
+const Budget = require('../renderer/budget');
 const APP_VERSION = require('../package.json').version;
 const RPC_PROBE_TIMEOUT_MS = 20000; // 承認のやりとりができるかを確かめるときに、CLI の返事を待つ長さ
 const RPC_RECHECK_MS = 10 * 60 * 1000; // 使えなかった CLI を、もう一度確かめるまでの長さ
+const BUDGET_CHECK_MS = 30000; // 動いているタスクの時間の目安を確かめる間隔
+const BUDGET_CONTINUE_PROMPT = '予算の上限で止めた作業を、上限を上げたので続けます。worktree の今の状態を確かめて、止まったところから作業を続けてください。';
 // GitHub の Issue は、これまでどおり番号だけを渡す（fetchIssue などはテストで差し替えるので、形を変えない）
 const issueArg = (ref) => (IssueRef.providerOf(ref) === IssueRef.DEFAULT_PROVIDER ? ref.number : ref);
 const issueRef = (arg) => (arg && typeof arg === 'object' ? arg : IssueRef.cleanIssue({ number: arg }));
@@ -945,6 +948,9 @@ class AgentManager extends EventEmitter {
       this.log(c, 'shell_end', '', { interrupted: true });
     }
     this.recoverInterrupted();
+    // タスクの時間の目安（動いた時間の合計）を超えたら知らせる
+    this.budgetTimer = setInterval(() => this.checkBudgetTimes(), BUDGET_CHECK_MS);
+    if (this.budgetTimer.unref) this.budgetTimer.unref();
     // 前回の終了で止まっていたサブタスクの続き（終わっていたサブタスクのマージなど）
     setImmediate(() => {
       for (const c of this.store.cards) if (c.subtasks && c.subtasks.phase === 'run') this.advanceSubtasks(c.id);
@@ -1045,6 +1051,7 @@ class AgentManager extends EventEmitter {
   async shutdown(timeoutMs = 10000) {
     this.shuttingDown = true;
     this.unwatchPullRequests();
+    clearInterval(this.budgetTimer);
     const runs = [...(this.runs || new Map()).values()];
     // スクリプトは別のプロセスグループで動くので、止めないとアプリの終了後も残る
     const scripts = [...this.scriptRuns.values()].filter((r) => r.running).map((r) => r.handle.stop());
@@ -3184,6 +3191,8 @@ class AgentManager extends EventEmitter {
     let running = this.store.cards.filter((c) => c.status === 'running' && !isChat(c)).length;
     const queued = this.store.cards.filter((c) => c.status === 'queued').sort((a, b) => a.queuedAt - b.queuedAt);
     for (const c of queued) {
+      // 予算（金額）の上限に届いたタスクは起動しない（Pipeline の次の工程・CI の自動修正なども、確認してから）
+      if (this.holdForBudget(c)) continue;
       if (!isChat(c)) {
         if (running >= max) continue;
         running++;
@@ -3198,9 +3207,149 @@ class AgentManager extends EventEmitter {
     }
   }
 
+  // ---------- 予算（金額・時間）の上限 ----------
+
+  budgetLimits(c) {
+    return Budget.limitsOf(c, this.store.repoSettings(c.repoPath));
+  }
+
+  // 実行が終わったとき、動いた時間をタスクの合計に足す
+  addRunTime(c) {
+    if (c.startedAt && c.runCountedFrom !== c.startedAt) {
+      c.runMs = (Number(c.runMs) || 0) + Math.max(0, Date.now() - c.startedAt);
+      c.runCountedFrom = c.startedAt; // 同じ実行を二重に足さない
+    }
+  }
+
+  // 金額の上限に届いたら止めて確認する（会話は対象外）
+  // turnOver: エージェントがターンを終えたところ（プロセスはこのあと自分で終わるので止めない）
+  checkBudget(c, { turnOver = false } = {}) {
+    if (isChat(c) || c.budgetHold) return false;
+    const limits = this.budgetLimits(c);
+    if (!Budget.overUsd(c, limits)) return false;
+    this.raiseBudgetHold(c, limits);
+    // 動いているエージェントは止める（止まったあとは「レビュー」で、上限を上げると続きから動かせる）
+    if (!turnOver && this.procs.has(c.id)) {
+      c.budgetHold.stopped = true;
+      try {
+        this.stop(c.id);
+      } catch {
+        /* もう止まっている */
+      }
+    }
+    return true;
+  }
+
+  raiseBudgetHold(c, limits, pending) {
+    const spent = Number(c.costUsd) || 0;
+    c.budgetHold = { usd: limits.usd, spent, at: Date.now(), ...(pending ? { pending } : {}) };
+    const body = tr('このタスクの金額が ${spent} になり、上限の ${limit} に届いたので止めました。続けるときは、上限を上げてください。', { spent: spent.toFixed(2), limit: limits.usd.toFixed(2) });
+    this.log(c, 'system', body);
+    this.notify(c, 'budget', tr('予算の上限: {title}', { title: c.title }), body);
+    this.changed(c);
+  }
+
+  // 起動する前に、金額の上限に届いていないかを確かめる。届いていれば起動せずに止めておく（true）
+  holdForBudget(c) {
+    if (isChat(c)) return false;
+    const limits = this.budgetLimits(c);
+    if (!Budget.overUsd(c, limits)) {
+      // 上限を上げてから追加指示などで動かした: 止めた表示は消す
+      if (c.budgetHold) c.budgetHold = null;
+      return false;
+    }
+    // 動かそうとしていた指示は、上限を上げて続けるときに使う
+    const pending = { prompt: c.pendingPrompt || '', attachments: c.pendingAttachments || null, afterDone: !!c.afterDone, progressFollow: !!c.progressFollow, subtaskFollow: !!c.subtaskFollow, delegateFollow: !!c.delegateFollow };
+    c.pendingPrompt = null;
+    c.pendingAttachments = null;
+    if (c.afterDone) {
+      c.afterDone = false;
+      c.status = 'done';
+    } else c.status = hasWorkplace(c) ? 'review' : 'todo';
+    if (c.budgetHold) {
+      c.budgetHold.pending = pending;
+      this.log(c, 'system', tr('予算の上限に届いているので、起動しませんでした。続けるときは、上限を上げてください。'));
+      this.changed(c);
+    } else this.raiseBudgetHold(c, limits, pending);
+    return true;
+  }
+
+  // 動いているタスクの時間の目安を確かめて、超えたら1回だけ知らせる
+  checkBudgetTimes(now = Date.now()) {
+    for (const c of this.store.cards) {
+      if (c.status !== 'running' || isChat(c)) continue;
+      const limits = this.budgetLimits(c);
+      if (!limits.minutes || c.budgetTimeNotified === limits.minutes) continue;
+      if (!Budget.overMinutes(c, limits, now)) continue;
+      c.budgetTimeNotified = limits.minutes;
+      const body = tr('このタスクが動いた時間が、目安の {minutes} 分を超えました（止めずに続けています）。', { minutes: limits.minutes });
+      this.log(c, 'system', body);
+      this.notify(c, 'budgetTime', tr('時間の目安を超えました: {title}', { title: c.title }), body);
+      this.changed(c);
+    }
+  }
+
+  /**
+   * タスクの上限を変える
+   * @param {{ usd?: number|null|'', minutes?: number|null|'' }} budget 省いたものは変えない。null / '' はプロジェクトの設定に従う、0 は上限なし
+   */
+  setBudget(id, { usd, minutes } = {}) {
+    const c = this.must(id);
+    if (usd !== undefined) {
+      const v = Budget.cleanCardValue(usd, Budget.cleanUsd);
+      if (v === null) delete c.budgetUsd;
+      else c.budgetUsd = v;
+    }
+    if (minutes !== undefined) {
+      const v = Budget.cleanCardValue(minutes, Budget.cleanMinutes);
+      if (v === null) delete c.budgetMinutes;
+      else c.budgetMinutes = v;
+    }
+    const limits = this.budgetLimits(c);
+    // 上限を上げて届かなくなった: 止めた表示は残し、続けるかどうかはユーザーが選ぶ（continueOverBudget）
+    if (c.budgetHold && !Budget.overUsd(c, limits)) c.budgetHold.usd = limits.usd;
+    if (c.budgetTimeNotified && c.budgetTimeNotified !== limits.minutes) delete c.budgetTimeNotified;
+    this.changed(c);
+    return this.publicBudget(c);
+  }
+
+  publicBudget(c) {
+    const limits = this.budgetLimits(c);
+    return { ...limits, spent: Number(c.costUsd) || 0, runMs: Budget.runMsOf(c), hold: c.budgetHold || null };
+  }
+
+  // 上限を上げて（usd を省けば今の上限のまま）、止めたところから続ける
+  continueOverBudget(id, { usd } = {}) {
+    const c = this.must(id);
+    if (usd !== undefined) this.setBudget(id, { usd });
+    const limits = this.budgetLimits(c);
+    if (Budget.overUsd(c, limits)) throw new Error(tr('金額の上限が、今の金額（${spent}）以下です。上限を上げるか、上限なしにしてください', { spent: (Number(c.costUsd) || 0).toFixed(2) }));
+    if (c.status === 'running' || c.status === 'queued') throw new Error(tr('このタスクはもう動いています'));
+    const hold = c.budgetHold;
+    c.budgetHold = null;
+    this.log(c, 'system', limits.usd ? tr('金額の上限を ${limit} にして続けます', { limit: limits.usd.toFixed(2) }) : tr('金額の上限をなくして続けます'));
+    const p = hold && hold.pending;
+    if (p && p.prompt) {
+      if (p.afterDone) c.afterDone = true;
+      this.enqueue(c, p.prompt, p.attachments, { progressFollow: p.progressFollow, subtaskFollow: p.subtaskFollow, delegateFollow: p.delegateFollow });
+    } else if (hold && hold.stopped && c.status !== 'done' && hasWorkplace(c)) {
+      // エージェントの途中で止めた: 続きから動かしてもらう
+      this.enqueue(c, BUDGET_CONTINUE_PROMPT, null, { progressFollow: true });
+    } else this.changed(c);
+    return this.publicBudget(c);
+  }
+
+  // 止めた表示だけ消す（続けない）。上限に届いたままなら、次に動かそうとしたときにまた止める
+  dismissBudgetHold(id) {
+    const c = this.must(id);
+    c.budgetHold = null;
+    this.changed(c);
+  }
+
   fail(c, msg) {
     this.procs.delete(c.id);
     if (!this.store.card(c.id)) return;
+    this.addRunTime(c);
     // 完了したタスクについての会話は、失敗しても「完了」のまま（レビューやエラーの列に戻さない）
     const afterDone = !!c.afterDone;
     c.afterDone = false;
@@ -4355,6 +4504,7 @@ class AgentManager extends EventEmitter {
       // 会話の返事（またはエラー）が来たら、開いて読むまで「未読」にする（自分で止めたときは除く）
       if (isChat(c) && !c.stopRequested) c.unread = true;
       c.stopRequested = false;
+      this.addRunTime(c);
       c.finishedAt = Date.now();
       this.changed(c);
       // Claude 以外で予約した btw は、終わったあとに追加指示として送る
@@ -4425,6 +4575,7 @@ class AgentManager extends EventEmitter {
     }
     const keepFollow = !c.stopRequested && !c.error;
     c.stopRequested = false;
+    this.addRunTime(c);
     c.finishedAt = Date.now();
     this.changed(c);
     if (keepFollow ? this.flushFollowBtw(c) : this.dropFollowBtw(c)) return;
@@ -4499,6 +4650,8 @@ class AgentManager extends EventEmitter {
         const cost = Number(ev.total_cost_usd) || 0;
         c.costUsd = (c.costUsd || 0) + cost;
         this.store.addCost(c.repoPath, cost);
+        // ターンが終わったところなので止めずに終わらせ、次の起動（Pipeline の次の工程など）を止める
+        this.checkBudget(c, { turnOver: true });
         const secs = Math.round((Number(ev.duration_ms) || 0) / 1000);
         if (ev.is_error || (ev.subtype && ev.subtype !== 'success')) {
           run.resultError = (typeof ev.result === 'string' && ev.result) || tr('エラー（{subtype}）', { subtype: ev.subtype });
@@ -4595,6 +4748,7 @@ class AgentManager extends EventEmitter {
     run.costUsd += add;
     c.costUsd = (c.costUsd || 0) + add;
     this.store.addCost(c.repoPath, add);
+    this.checkBudget(c);
     this.changed(c);
   }
 

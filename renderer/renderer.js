@@ -1,4 +1,4 @@
-/* global api, icon, agentIcon, NOTIF_ICON, AppView, tr, I18n, CycleView, CycleModel, TerminalView, BrowserView, BoardColumns, ColumnsEditor */
+/* global api, icon, agentIcon, NOTIF_ICON, Budget, AppView, tr, I18n, CycleView, CycleModel, TerminalView, BrowserView, BoardColumns, ColumnsEditor */
 // 言語の土台（i18n.js）が先に tr を置く。まだ無いときは原文のまま返す
 if (typeof tr !== 'function') {
   var tr = (key, vars) => (vars ? String(key ?? '').replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m)) : key);
@@ -604,6 +604,7 @@ function cardHtml(c) {
       ${isSpecPending(c) ? tr('<div class="card-msg card-spec">{v}内容が詰まっていないので、開発を開始できません。開いて質問に答えてください</div>', { v: (icon('note')) }) : ''}
       ${hasSubtaskProposal(c) ? tr('<div class="card-msg card-spec">{v}サブタスクに分けて進めることを提案しています。開いて、サブタスクでやるかを選んでください</div>', { v: (icon('branch')) }) : ''}
       ${subtasksRunning(c) ? `<div class="card-msg card-sub${subNeedsYou(c) ? ' card-act' : ''}">${icon('branch')}<span>${esc(subPhaseText(c))}</span></div>` : ''}
+      ${c.budgetHold ? `<div class="card-msg card-act">${icon('pause')}<span>${esc(tr('予算の上限で止めました。開いて、続けるかを選んでください'))}</span></div>` : ''}
       ${isInterrupted(c) ? tr('<div class="int-quick"><button class="btn small primary" data-resume="{id}" title="中断したところから続けます">{v}再開</button></div>', { id: (c.id), v: (icon('play')) }) : ''}
       ${canCompleteNoGit(c) ? tr('<div class="int-quick"><button class="btn small primary" data-complete="{id}" title="{COMPLETE_TITLE}">{v}完了にする</button></div>', { id: (c.id), COMPLETE_TITLE, v: (icon('check')) }) : ''}
       ${questionCompactHtml(c)}
@@ -1208,6 +1209,65 @@ async function answer(cardId, reqId, decision, message) {
 }
 
 // ---- アプリの終了で中断されたタスク ----
+// ---------------- 予算（金額・時間）の上限（renderer/budget.js） ----------------
+
+function budgetLimitsOf(c) {
+  return Budget.limitsOf(c, state.board.settings);
+}
+
+const usdText = (v) => `$${(Number(v) || 0).toFixed(2)}`;
+
+// 進捗タブの「予算」の行（会話には出さない）
+function budgetRowHtml(c) {
+  if (isChat(c)) return '';
+  const l = budgetLimitsOf(c);
+  const fromProject = (f, on) => (on && f === 'project' ? ` <span class="muted small">${esc(tr('（プロジェクトの設定）'))}</span>` : '');
+  const usd = l.usd ? `${usdText(c.costUsd)} / ${usdText(l.usd)}` : tr('金額の上限なし');
+  const ran = durText(Budget.runMsOf(c)) || tr('1分未満');
+  const mins = l.minutes ? `${ran} / ${tr('{m}分', { m: l.minutes })}` : tr('時間の目安なし');
+  return `<dt>${esc(tr('予算'))}</dt><dd>${esc(usd)}${fromProject(l.usdFrom, l.usd)} · ${esc(mins)}${fromProject(l.minutesFrom, l.minutes)} <button class="btn small ghost" data-act="editBudget">${esc(tr('変更'))}</button></dd>`;
+}
+
+// 金額の上限で止めたときの表示（チャットの最後）
+function budgetBoxHtml(c) {
+  const h = c.budgetHold;
+  if (!h || isChat(c)) return '';
+  const l = budgetLimitsOf(c);
+  const spent = Number(c.costUsd) || 0;
+  const over = l.usd > 0 && spent >= l.usd;
+  const value = over ? Budget.suggestRaise(spent, l.usd) : l.usd;
+  const note = h.pending ? tr('次の作業（Pipeline の次の工程・追加指示など）は、まだ始めていません。') : h.stopped ? tr('エージェントを作業の途中で止めました。') : '';
+  return `<div class="int-box budget-box">
+    <b>${icon('pause')}${esc(tr('予算の上限に届いたので止めました'))}</b>
+    <p class="small">${esc(tr('このタスクの金額: {spent}（上限 {limit}）', { spent: usdText(spent), limit: l.usd ? usdText(l.usd) : tr('なし') }))} ${esc(note)}</p>
+    <p class="small">${esc(tr('新しい上限を入れて「上限を変えて続ける」を押すと、止めたところから続けます。0 にすると上限なしです。'))}</p>
+    <div class="cf-actions"><label class="budget-raise">${esc(tr('新しい上限'))} $<input id="budgetRaise" type="number" min="0" step="0.5" value="${esc(value || 0)}" /></label><button class="btn primary" data-act="continueBudget">${icon('play')}${esc(tr('上限を変えて続ける'))}</button><button class="btn ghost" data-act="dismissBudget" title="${esc(tr('続けずに、この表示だけ消します（上限に届いたままなら、次に動かすときにまた止めます）'))}">${esc(tr('止めたままにする'))}</button></div>
+  </div>`;
+}
+
+// タスクごとの上限を変えるダイアログ
+function openBudgetDialog(c) {
+  const s = state.board.settings;
+  const own = (k) => (c[k] === undefined || c[k] === null ? '' : String(c[k]));
+  const proj = tr('プロジェクトの設定: 金額 {usd}・時間 {min}', { usd: Budget.cleanUsd(s.budgetUsd) ? usdText(s.budgetUsd) : tr('上限なし'), min: Budget.cleanMinutes(s.budgetMinutes) ? tr('{m}分', { m: Budget.cleanMinutes(s.budgetMinutes) }) : tr('目安なし') });
+  openModal(
+    `<h2>${esc(tr('予算の上限'))}</h2>
+     <p class="muted small">${esc(tr('空欄にすると、プロジェクトの設定に従います。0 にすると、このタスクだけ上限なしにします。'))}<br />${esc(proj)}</p>
+     <label class="field"><span>${esc(tr('金額の上限（USD）。このタスクの金額が届いたら、エージェントを止めて確認します'))}</span><input id="bUsd" type="number" min="0" step="0.5" value="${esc(own('budgetUsd'))}" placeholder="${esc(tr('プロジェクトの設定'))}" /></label>
+     <label class="field"><span>${esc(tr('時間の目安（分）。このタスクが動いた時間の合計が超えたら知らせます（止めません）'))}</span><input id="bMin" type="number" min="0" step="1" value="${esc(own('budgetMinutes'))}" placeholder="${esc(tr('プロジェクトの設定'))}" /></label>
+     <div class="modal-actions"><button class="btn ghost" id="bCancel">${esc(tr('キャンセル'))}</button><button class="btn primary" id="bOk">${esc(tr('保存'))}</button></div>`,
+    () => {
+      $('bUsd').focus();
+      $('bCancel').onclick = closeModal;
+      $('bOk').onclick = () => {
+        const val = (id) => ($(id).value.trim() === '' ? null : Number($(id).value));
+        closeModal();
+        run(() => api.setBudget(c.id, { usd: val('bUsd'), minutes: val('bMin') }));
+      };
+    },
+  );
+}
+
 function interruptedBoxHtml(c) {
   const it = c.interrupted;
   const how = it.kind === 'queued' ? tr('待機中だった指示を、そのままもう一度渡して始めます。') : c.sessionId ? tr('同じ会話の続きとして、中断したところから作業を続けてもらいます。') : tr('最後に渡した指示で、もう一度始めます。');
@@ -2256,6 +2316,7 @@ function progressHtml(c) {
   if (!isChat(c) || c.persona) rows.push(tr('<dt>エージェント</dt><dd>{v}{v2}</dd>', { v: (personaIcon(c.persona, agentOf(c))), v2: (esc(whoLabel(agentOf(c), c.persona))) }));
   const cost = hasSubtasks(c) ? subTotalCost(c) : c.costUsd;
   if (cost) rows.push(tr('<dt>コスト</dt><dd>${v}{v2}</dd>', { v: (cost.toFixed(3)), v2: (hasSubtasks(c) ? tr(' <span class="muted small">サブタスクを含む</span>') : '') }));
+  rows.push(budgetRowHtml(c));
   const parts = [`<section class="pg-sec"><dl class="d-meta pg-summary">${rows.join('')}</dl></section>`];
   if (s !== 'todo') parts.push(`<section class="pg-sec pg-stage">${spriteCanvasHtml(c, 'stage')}</section>`);
   if (!isChat(c)) parts.push(etaProgressHtml(c));
@@ -2716,6 +2777,12 @@ async function detailAction(e) {
   if (act === 'start') runBusy(tr('タスクを開始しています…'), () => api.start(c.id));
   if (act === 'resume') runBusy(tr('再開しています…'), () => api.resume(c.id), tr('再開しました'));
   if (act === 'dismissInterrupted') run(() => api.dismissInterrupted(c.id));
+  if (act === 'editBudget') openBudgetDialog(c);
+  if (act === 'continueBudget') {
+    const v = $('budgetRaise') ? $('budgetRaise').value.trim() : '';
+    runBusy(tr('続けています…'), () => api.continueBudget(c.id, v === '' ? {} : { usd: Number(v) }), tr('上限を変えて続けました'));
+  }
+  if (act === 'dismissBudget') run(() => api.dismissBudget(c.id));
   if (act === 'stop') runBusy(tr('停止しています…'), () => api.stop(c.id));
   if (act === 'open') run(() => api.open(c.id));
   if (act === 'merge') openMerge(c);
@@ -2880,6 +2947,7 @@ function chatActionsHtml(c) {
   const spec = isSpecPending(c);
   const parts = [
     isInterrupted(c) ? interruptedBoxHtml(c) : c.error ? `<div class="d-error">${esc(c.error)}</div>` : '',
+    budgetBoxHtml(c),
     conflictBoxHtml(c),
     subtaskConflictHtml(c),
     subtaskApproveHtml(c),
@@ -2993,7 +3061,7 @@ function chatPending(c) {
   return !!(c && ((c.questions || []).length || isSpecPending(c) || hasSubtaskProposal(c) || (c.awaitingReply && (c.status === 'review' || c.status === 'failed'))));
 }
 function hasChatActions(c) {
-  return !!(c && (chatPending(c) || isInterrupted(c) || conflictBoxHtml(c) || subtaskConflictHtml(c) || subtaskNeedsCheck(c)));
+  return !!(c && (chatPending(c) || isInterrupted(c) || budgetBoxHtml(c) || conflictBoxHtml(c) || subtaskConflictHtml(c) || subtaskNeedsCheck(c)));
 }
 // 中身が変わったときだけ描き直す（選びかけのラジオや入力中の文字を消さない）
 function drawLogActions(c, force) {
@@ -5565,7 +5633,11 @@ function renderSettingsView() {
       <small class="muted s-note">${tr('仕様を詰めるときに、分けたほうがよい大きなタスクなら、エージェントがサブタスクに分けることを提案します（「サブタスクでやる」と答えたら分けます）。開始前のタスクには、進捗タブから手動でサブタスクを足せます（足したあとは「サブタスク」タブで見られます）。')}</small>
       <label class="check"><input type="checkbox" id="sRequireTodos" ${s.requireTodos === true ? 'checked' : ''} /> ${tr('エージェントに、作業を始めるときに必ず TODO リストを作ってもらう')}</label>
       <small class="muted s-note">${tr('オンにすると、小さな作業や追加指示でも TODO リストを作ってもらい、カードと進捗タブの「レビュー待ちまでの見込み」を TODO の完了数から出します。TODO を作る分だけ、少し時間とトークンが増えます。オフのときは、TODO を作るかはエージェントに任せます（作らないときは、エージェントが報告する進み具合から見込みを出します）。TODO のツールがないエージェントは、オンでも進み具合の報告になります。')}</small>
-      <label class="field">${tr('<span>サブタスクが終わったら（既定。タスクごとに開始前に変えられます）</span>')}<select id="sSubtaskMerge"><option value="auto"${s.subtaskMerge !== 'review' ? ' selected' : ''}>${tr('自動で親のブランチにマージする')}</option><option value="review"${s.subtaskMerge === 'review' ? ' selected' : ''}>${tr('確かめてからマージする')}</option></select></label>`,
+      <label class="field">${tr('<span>サブタスクが終わったら（既定。タスクごとに開始前に変えられます）</span>')}<select id="sSubtaskMerge"><option value="auto"${s.subtaskMerge !== 'review' ? ' selected' : ''}>${tr('自動で親のブランチにマージする')}</option><option value="review"${s.subtaskMerge === 'review' ? ' selected' : ''}>${tr('確かめてからマージする')}</option></select></label>
+      <label class="field"><span>${esc(tr('タスクの金額の上限（USD）'))}</span><input id="sBudgetUsd" type="number" min="0" step="0.5" value="${esc(Budget.cleanUsd(s.budgetUsd) || '')}" placeholder="${esc(tr('上限なし'))}" />
+        <small>${esc(tr('このプロジェクトのタスクの金額がこれに届いたら、エージェントを止めて確認します（Pipeline の次の工程や CI の自動修正も始めません）。空欄なら上限なし。タスクごとに、進捗タブの「予算」から変えられます。'))}</small></label>
+      <label class="field"><span>${esc(tr('タスクの時間の目安（分）'))}</span><input id="sBudgetMinutes" type="number" min="0" step="1" value="${esc(Budget.cleanMinutes(s.budgetMinutes) || '')}" placeholder="${esc(tr('目安なし'))}" />
+        <small>${esc(tr('このプロジェクトのタスクが動いた時間の合計がこれを超えたら、通知で知らせます（止めません）。空欄なら知らせません。'))}</small></label>`,
     columns: `<div id="sColumnsBox" class="bc-box"></div>`,
     share: `<small class="muted s-note">${tr('このプロジェクトの設定（スクリプト・ポート・ブランチ・Pipeline・カスタムエージェントなど）を、リポジトリの <code>.worktree-kanban/settings.json</code> に書いてコミットすると、チームのほかの人の PC でも同じ設定になります。ファイルにある項目はファイルの値を使い、この PC で変えた項目だけは、この PC の値（上書き）を使います。')}</small>
       <div id="sShared" class="shared-panel">${tr('リポジトリのファイルを確かめています…')}</div>
@@ -6238,6 +6310,9 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         ciAutoFix: $('sCiAutoFix').checked,
         reviewAutoFix: $('sReviewAutoFix').checked,
         subtaskMerge: $('sSubtaskMerge').value,
+        // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
+        ...(Budget.cleanUsd($('sBudgetUsd').value) !== Budget.cleanUsd(s.budgetUsd) ? { budgetUsd: Budget.cleanUsd($('sBudgetUsd').value) } : {}),
+        ...(Budget.cleanMinutes($('sBudgetMinutes').value) !== Budget.cleanMinutes(s.budgetMinutes) ? { budgetMinutes: Budget.cleanMinutes($('sBudgetMinutes').value) } : {}),
         statusFieldName: $('sStatusField').value.trim(),
         statusMapping: { inProgress: $('sMapProgress').value.trim(), inReview: $('sMapReview').value.trim(), done: $('sMapDone').value.trim() },
       }),
@@ -6291,6 +6366,8 @@ function sharedKeyLabel(k) {
     runScript: tr('実行スクリプト'),
     portStart: tr('タスクのポートを探し始める番号'),
     portCount: tr('1つのタスクに割り当てるポートの数'),
+    budgetUsd: tr('タスクの金額の上限（USD）'),
+    budgetMinutes: tr('タスクの時間の目安（分）'),
   };
   return labels[k] || k;
 }
@@ -6339,6 +6416,8 @@ const SHARED_FIELD_IDS = {
   runScript: 'sRunScript',
   portStart: 'sPortStart',
   portCount: 'sPortCount',
+  budgetUsd: 'sBudgetUsd',
+  budgetMinutes: 'sBudgetMinutes',
 };
 
 // 項目の印の HTML。shared: ファイルの値を使っている / override: この PC の値で上書きしている
