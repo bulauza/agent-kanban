@@ -3389,7 +3389,7 @@ const DIFF_BIG = 600; // これより行数が多いファイルは最初は折�
 // 折りたたみ・表示状態（更新しても保つ）
 // split: 左右に並べて表示する（次に開いたときも同じ表示にする）。full: 画面に大きくモーダルで出す
 const DIFF_SPLIT_KEY = 'agent-kanban.diffSplit';
-const diffUi = { cardId: null, collapsedDirs: new Set(), collapsedFiles: new Set(), openedBig: new Set(), tree: true, active: null, split: localStorage.getItem(DIFF_SPLIT_KEY) === '1', full: false, files: [], comments: new Map(), form: null, nextComment: 1, sending: false };
+const diffUi = { cardId: null, collapsedDirs: new Set(), collapsedFiles: new Set(), openedBig: new Set(), tree: true, active: null, split: localStorage.getItem(DIFF_SPLIT_KEY) === '1', full: false, files: [], comments: new Map(), form: null, nextComment: 1, sending: false, tourOn: true, step: 0, tourSig: '', redraw: null };
 
 function diffTreeHtml(node, depth) {
   const pad = (d) => `style="padding-left:${8 + d * 14}px"`;
@@ -3567,7 +3567,7 @@ function diffLinesHtml(file) {
   return `<table class="dv-tbl"><tbody>${rows.join('')}</tbody></table>`;
 }
 
-function diffFileHtml(file, index) {
+function diffFileHtml(file, index, step = 0, note = '') {
   const [label, cls] = DIFF_STATUS[file.status] || [file.status, 'fm'];
   const lines = file.hunks.reduce((n, h) => n + h.lines.length, 0);
   const big = lines > DIFF_BIG && !diffUi.openedBig.has(file.path);
@@ -3578,17 +3578,62 @@ function diffFileHtml(file, index) {
     ? tr('<div class="dv-note">差分が大きいので折りたたんでいます（{lines} 行）<button class="btn small ghost" data-open-big="{index}">表示する</button></div>', { lines, index })
     : diffLinesHtml(file);
   return `<section class="dv-fileblock ${collapsed ? 'collapsed' : ''}" id="dvf-${index}" data-path="${esc(file.path)}">
-    <header class="dv-fhead" data-toggle="${index}"><span class="dv-caret">▾</span><span class="wt-fs ${cls}">${label}</span><span class="dv-fpath" title="${esc(file.path)}">${name}</span><span class="dv-fnums">${nums}</span>${changeBar(file.add, file.del, Math.max(file.add + file.del, 1))}</header>
-    <div class="dv-fbody">${body}</div></section>`;
+    <header class="dv-fhead" data-toggle="${index}"><span class="dv-caret">▾</span>${step ? `<span class="dv-stepno">${step}</span>` : ''}<span class="wt-fs ${cls}">${label}</span><span class="dv-fpath" title="${esc(file.path)}">${name}</span><span class="dv-fnums">${nums}</span>${changeBar(file.add, file.del, Math.max(file.add + file.del, 1))}</header>
+    ${note ? `<div class="dv-tnote">${esc(note)}</div>` : ''}<div class="dv-fbody">${body}</div></section>`;
 }
 
-function diffHtml(text, files) {
+// ---- 変更の説明ツアー（読む順に並べ、ファイルごとの説明を付けて「次へ」で見ていく） ----
+
+// 並べ替えに使えるツアー（作り直している途中・失敗したときも、前にできたものを使う）
+function usableTour(c) {
+  const t = c && c.diffTour;
+  return t && Array.isArray(t.steps) && t.steps.length ? t : null;
+}
+
+const touring = (c) => !!(diffUi.tourOn && usableTour(c));
+
+function diffTourListHtml(files, order, tour) {
+  return order
+    .map((i, n) => {
+      const f = files[i];
+      const [, cls] = DIFF_STATUS[f.status] || [f.status, 'fm'];
+      const note = DiffTour.noteFor(tour, f.path);
+      return `<li><div class="dv-row dv-file dv-step ${diffUi.active === f.path ? 'active' : ''}" data-file="${i}" data-step="${n}" title="${esc(f.path)}"><span class="dv-stepno">${n + 1}</span><span class="dv-dot ${cls}"></span><span class="dv-sbody"><span class="dv-name">${esc(f.path)}</span>${note ? `<span class="dv-snote">${esc(note)}</span>` : ''}</span></div></li>`;
+    })
+    .join('');
+}
+
+function diffTourBtnHtml(c) {
+  const t = c.diffTour;
+  if (t && t.state === 'running') return `<button class="btn small ghost" id="diffTourBtn" disabled>${tr('説明ツアーを作っています…')}</button>`;
+  if (usableTour(c)) return `<button class="btn small ghost ${diffUi.tourOn ? 'on' : ''}" id="diffTourBtn" data-tour="toggle" title="${tr('読む順に並べ、ファイルごとの説明を付けて表示します')}">${tr('説明ツアー')}</button>`;
+  return `<button class="btn small ghost" id="diffTourBtn" data-tour="make" title="${tr('エージェントに、変更を読む順に並べ直し、ファイルごとに1〜2行の説明を付けてもらいます')}">${tr('説明ツアーを作る')}</button>`;
+}
+
+function diffTourBarHtml(c, files, order) {
+  const t = c.diffTour;
+  const tour = usableTour(c);
+  const err = t && t.state === 'error' && t.error ? `<div class="dv-tour-err">${tr('説明ツアーを作れませんでした: {message}', { message: esc(t.error) })} <button class="btn small ghost" data-tour="make">${tr('もう一度')}</button></div>` : '';
+  if (!tour || !diffUi.tourOn) return err ? `<div class="dv-tour">${err}</div>` : '';
+  const n = order.length;
+  const step = Math.min(Math.max(diffUi.step, 0), n - 1);
+  const f = files[order[step]];
+  const note = DiffTour.noteFor(tour, f.path);
+  const stale = tour.key && tour.key !== DiffTour.tourKey(files) ? `<div class="dv-tour-stale">${tr('ツアーを作ったあとで差分が変わりました。')} <button class="btn small ghost" data-tour="make">${tr('作り直す')}</button></div>` : '';
+  return `<div class="dv-tour">${tour.summary ? `<div class="dv-tour-sum">${esc(tour.summary)}</div>` : ''}${stale}${err}
+    <div class="dv-tour-row"><button class="btn small ghost" data-tour="prev" ${step <= 0 ? 'disabled' : ''}>${tr('← 前へ')}</button><span class="dv-tour-pos">${step + 1} / ${n}</span><button class="btn small" data-tour="next" ${step >= n - 1 ? 'disabled' : ''}>${tr('次へ →')}</button>
+    <span class="dv-tour-cur"><code>${esc(f.path)}</code>${note ? ` — ${esc(note)}` : ''}</span>
+    ${stale || (t && t.state === 'running') ? '' : `<button class="btn small ghost" data-tour="make" title="${tr('今の差分で、説明ツアーを作り直します')}">${tr('作り直す')}</button>`}</div></div>`;
+}
+
+function diffHtml(text, files, c) {
   if (!text.trim() || !files.length) return tr('<div class="muted pad">まだ変更はありません</div>');
   const tree = DiffParse.buildTree(files);
-  const order = DiffParse.treeOrder(tree);
+  const tour = touring(c) ? usableTour(c) : null;
+  const order = tour ? DiffTour.tourOrder(files, tour) : DiffParse.treeOrder(tree);
   const add = files.reduce((n, f) => n + f.add, 0);
   const del = files.reduce((n, f) => n + f.del, 0);
-  return tr('<div class="dv {v}">\n    <div class="diff-stat"><button class="btn small ghost" id="toggleDiffTree" title="ファイルツリーの表示を切り替えます">{v2}</button>\n      <span><b>{length}</b> ファイル <span class="add">+{add}</span> <span class="del">-{del}</span></span>\n      <span class="spacer"></span>\n      <span class="dv-mode" role="group" aria-label="差分の並べ方"><button class="btn small ghost {v3}" data-diff-mode="unified" title="変更前と変更後を上下に並べます">上下</button><button class="btn small ghost {v4}" data-diff-mode="split" title="変更前を左、変更後を右に並べます">左右</button></span>\n      <button class="btn small ghost" id="diffExpandAll">すべて開く</button><button class="btn small ghost" id="diffCollapseAll">すべて閉じる</button>\n      <button class="btn small ghost" id="refreshDiff">更新</button>\n      <button class="btn small ghost" id="toggleDiffFull" title="{v5}">{v6}</button></div>\n    <div class="dv-main">\n      <nav class="dv-tree" id="diffTree"><ul>{v7}</ul></nav>\n      <div class="dv-files" id="diffFiles">{v8}</div>\n    </div></div>', { v: (diffUi.tree ? '' : 'no-tree'), v2: (icon('sidebar')), length: (files.length), add, del, v3: (diffUi.split ? '' : 'on'), v4: (diffUi.split ? 'on' : ''), v5: (diffUi.full ? tr('大きな表示を閉じます（Esc）') : tr('画面に大きく表示します')), v6: (diffUi.full ? icon('minimize') : icon('maximize')), v7: (diffTreeHtml(tree, 0)), v8: (order.map((i) => diffFileHtml(files[i], i)).join('')) });
+  return tr('<div class="dv {v}">\n    <div class="diff-stat"><button class="btn small ghost" id="toggleDiffTree" title="ファイルツリーの表示を切り替えます">{v2}</button>\n      <span><b>{length}</b> ファイル <span class="add">+{add}</span> <span class="del">-{del}</span></span>\n      <span class="spacer"></span>\n      <span class="dv-mode" role="group" aria-label="差分の並べ方"><button class="btn small ghost {v3}" data-diff-mode="unified" title="変更前と変更後を上下に並べます">上下</button><button class="btn small ghost {v4}" data-diff-mode="split" title="変更前を左、変更後を右に並べます">左右</button></span>\n      <button class="btn small ghost" id="diffExpandAll">すべて開く</button><button class="btn small ghost" id="diffCollapseAll">すべて閉じる</button>\n      <button class="btn small ghost" id="refreshDiff">更新</button>\n      <button class="btn small ghost" id="toggleDiffFull" title="{v5}">{v6}</button></div>\n    <div class="dv-main">\n      <nav class="dv-tree" id="diffTree"><ul>{v7}</ul></nav>\n      <div class="dv-files" id="diffFiles">{v8}</div>\n    </div></div>', { v: (diffUi.tree ? '' : 'no-tree'), v2: (icon('sidebar')), length: (files.length), add, del, v3: (diffUi.split ? '' : 'on'), v4: (diffUi.split ? 'on' : ''), v5: (diffUi.full ? tr('大きな表示を閉じます（Esc）') : tr('画面に大きく表示します')), v6: (diffUi.full ? icon('minimize') : icon('maximize')), v7: (tour ? diffTourListHtml(files, order, tour) : diffTreeHtml(tree, 0)), v8: (order.map((i, n) => (tour ? diffFileHtml(files[i], i, n + 1, DiffTour.noteFor(tour, files[i].path)) : diffFileHtml(files[i], i))).join('')) });
 }
 
 function bindDiff(body, c, files, rerender) {
@@ -3685,6 +3730,7 @@ async function renderDiff(c) {
     diffUi.openedBig.clear();
     diffUi.form = null;
   }
+  if (!same) diffUi.step = 0;
   const prev = same ? $('diffFiles') : null;
   if (!prev) diffUi.full = false; // 別のタスク・別のタブから来たときは、普通の表示で開く
   const top = prev ? prev.scrollTop : 0;
@@ -3698,17 +3744,77 @@ async function renderDiff(c) {
   const draw = () => {
     const keep = first || !$('diffFiles') ? top : $('diffFiles').scrollTop;
     first = false;
-    body.innerHTML = diffHtml(text, files);
+    const cur = card(c.id) || c;
+    diffUi.tourSig = diffTourSig(cur);
+    body.innerHTML = diffHtml(text, files, cur);
     applyDiffFull(body, draw);
     const r = $('refreshDiff');
     if (r) r.onclick = () => renderDiff(card(c.id) || c);
     const stat = body.querySelector('.diff-stat');
-    if (stat) stat.insertAdjacentHTML('afterend', '<div class="dv-cbar hidden" id="diffCommentBar"></div>');
+    if (stat) {
+      stat.querySelector('.spacer').insertAdjacentHTML('afterend', diffTourBtnHtml(cur));
+      const order = touring(cur) ? DiffTour.tourOrder(files, usableTour(cur)) : [];
+      stat.insertAdjacentHTML('afterend', `${diffTourBarHtml(cur, files, order)}<div class="dv-cbar hidden" id="diffCommentBar"></div>`);
+      bindDiffTour(body, cur, files, order, draw);
+    }
     bindDiff(body, c, files, draw);
     drawDiffCommentBar(card(c.id) || c);
     if ($('diffFiles')) $('diffFiles').scrollTop = keep;
   };
+  diffUi.redraw = draw;
   draw();
+}
+
+// 画面の描き直しが要るツアーの変化（作り始めた・できた・失敗した）
+function diffTourSig(c) {
+  const t = c && c.diffTour;
+  return t ? `${c.id}:${t.state}:${t.at || 0}:${t.error || ''}` : `${c ? c.id : ''}:`;
+}
+
+function bindDiffTour(body, c, files, order, rerender) {
+  const go = (step) => {
+    diffUi.step = Math.min(Math.max(step, 0), order.length - 1);
+    const i = order[diffUi.step];
+    diffUi.active = files[i].path;
+    diffUi.collapsedFiles.delete(files[i].path);
+    rerender();
+    const filesEl = $('diffFiles');
+    const sec = $(`dvf-${i}`);
+    if (filesEl && sec) filesEl.scrollTop = Math.max(0, sec.offsetTop - 10);
+  };
+  const bindButtons = (scope) => {
+    scope.querySelectorAll('[data-tour]').forEach((b) => {
+      b.onclick = async () => {
+        const act = b.dataset.tour;
+        if (act === 'toggle') {
+          diffUi.tourOn = !diffUi.tourOn;
+          return rerender();
+        }
+        if (act === 'make') {
+          diffUi.tourOn = true;
+          b.disabled = true;
+          await run(() => api.diffTour(c.id));
+          return;
+        }
+        if (act === 'prev') return go(diffUi.step - 1);
+        if (act === 'next') return go(diffUi.step + 1);
+      };
+    });
+  };
+  bindButtons(body);
+  // 左の一覧で選んだファイルを、今のステップにする（ファイルへの移動は bindDiff が行う）
+  body.querySelectorAll('.dv-step').forEach((el) => {
+    el.addEventListener('click', () => {
+      diffUi.step = Number(el.dataset.step) || 0;
+      const bar = body.querySelector('.dv-tour');
+      if (!bar) return;
+      const fresh = document.createElement('div');
+      fresh.innerHTML = diffTourBarHtml(c, files, order);
+      const next = fresh.firstElementChild;
+      bar.replaceWith(next);
+      bindButtons(next);
+    });
+  });
 }
 
 // 差分を画面に大きくモーダルで出す（.dv をそのまま画面いっぱいに広げ、後ろを暗くする）
@@ -7656,6 +7762,8 @@ api.onBoard((board) => {
       state.wtStatus = `${c.id}:${c.status}:${c.worktreePath || ''}`;
       if (state.tab === 'progress' || state.tab === 'subtasks') scheduleProgress();
       if (state.tab === 'diff') drawDiffCommentBar(c); // 「送る」を押せるかは、タスクの状態で変わる
+      // 説明ツアーができた・失敗したら描き直す（差分は読み直さない）
+      if (state.tab === 'diff' && diffUi.cardId === c.id && diffUi.redraw && diffUi.tourSig !== diffTourSig(c)) diffUi.redraw();
       // 開始して worktree ができたら、案内の代わりにターミナルを出す（出しているターミナルは作り直さない）
       if (state.tab === 'terminal') renderDetailBody();
       if (state.tab === 'browser') BrowserView.update(c); // 選んだ部品を送れるかは、タスクの状態で変わる

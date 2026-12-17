@@ -40,6 +40,8 @@ const BoardColumns = require('../renderer/board-columns');
 const AgentSprite = require('../renderer/agent-sprite');
 const ProgressEta = require('../renderer/progress-eta');
 const Budget = require('../renderer/budget');
+const DiffParse = require('../renderer/diff-parse');
+const DiffTour = require('../renderer/diff-tour');
 const APP_VERSION = require('../package.json').version;
 const RPC_PROBE_TIMEOUT_MS = 20000; // 承認のやりとりができるかを確かめるときに、CLI の返事を待つ長さ
 const RPC_RECHECK_MS = 10 * 60 * 1000; // 使えなかった CLI を、もう一度確かめるまでの長さ
@@ -1085,6 +1087,8 @@ class AgentManager extends EventEmitter {
       .map((c) => {
         // checkpoints と、戻すときに一時的に持つ元の指示は渡さない（指示文が入っている）。画面は rewind だけを見る
         const { logs, finalDiff, checkpoints, rewindPrompt, rewindHandoff, ...rest } = c;
+        // 説明ツアーを作っている途中でアプリを閉じたものは、作っていないことにする
+        if (rest.diffTour && rest.diffTour.state === 'running' && !this.touring?.has(c.id)) rest.diffTour = { ...rest.diffTour, state: 'error', error: tr('アプリを閉じたので、途中で止まりました') };
         return { ...rest, rewind: Checkpoints.publicView(c, this.rewindContext(c)) };
       });
   }
@@ -5354,6 +5358,50 @@ class AgentManager extends EventEmitter {
     if (isChat(c) || isNoGit(c)) return '';
     if (c.worktreePath && fs.existsSync(c.worktreePath)) return git.diff(c.worktreePath, c.baseCommit);
     return c.finalDiff || '';
+  }
+
+  /**
+   * 変更の説明ツアーを作る（差分を読む順に並べ直し、ファイルごとに1〜2行の説明を付ける）。
+   * 結果はカードの diffTour に入れる: { state: 'running'|'done'|'error', key, summary, steps: [{ path, note }], agent, at, error }
+   * 作り終わるのを待たずに返す（できたら画面に知らせる）
+   */
+  diffTour(id) {
+    const c = this.must(id);
+    if (isChat(c) || isNoGit(c)) throw new Error(tr('このタスクには差分がありません'));
+    if (!this.touring) this.touring = new Set();
+    if (this.touring.has(c.id)) return { started: false };
+    this.touring.add(c.id);
+    const prev = c.diffTour && c.diffTour.state === 'done' ? c.diffTour : null;
+    c.diffTour = { ...(prev || {}), state: 'running', error: '', startedAt: Date.now() };
+    this.changed(c);
+    const job = this.runDiffTour(c, prev)
+      .catch((err) => {
+        const cc = this.store.card(c.id);
+        if (!cc) return;
+        cc.diffTour = { ...(prev || {}), state: 'error', error: err.message };
+        this.changed(cc);
+      })
+      .finally(() => this.touring.delete(c.id));
+    this.tourJob = job; // テストで待つため
+    return { started: true };
+  }
+
+  async runDiffTour(c, prev) {
+    const text = await this.diff(c.id);
+    const files = DiffParse.parseDiff(text || '');
+    if (!files.length) throw new Error(tr('まだ変更はありません'));
+    const agent = this.helperAgent(c);
+    const cwd = c.worktreePath && fs.existsSync(c.worktreePath) ? c.worktreePath : c.repoPath;
+    const lang = I18n.LANGUAGES.find((l) => l.code === I18n.getLanguage());
+    const prompt = DiffTour.buildTourPrompt({ title: agentTitle(c), prompt: c.prompt, lastMessage: c.lastMessage, files, diff: text, language: lang ? lang.label : '' });
+    const reply = await this.askOnce(agent, cwd, prompt, agent === agentOf(c) ? c.model : '', 300000);
+    const tour = DiffTour.parseTourReply(reply, files.map((f) => f.path));
+    if (!tour) throw new Error(tr('{agentShort} の返事から説明ツアーを読み取れませんでした', { agentShort: agentShort(agent) }));
+    const cc = this.store.card(c.id);
+    if (!cc) return;
+    cc.diffTour = { state: 'done', key: DiffTour.tourKey(files), summary: tour.summary, steps: tour.steps, agent, at: Date.now(), error: '' };
+    if (!prev) this.log(cc, 'system', tr('変更の説明ツアーを作りました（{n} ファイル）。「差分」タブで順に見られます', { n: tour.steps.length }));
+    this.changed(cc);
   }
 
   // worktree の作業状況（タブ「worktree」用）

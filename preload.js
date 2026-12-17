@@ -124,6 +124,7 @@ contextBridge.exposeInMainWorld('api', {
   deleteSessions: (ids) => call('sessions:delete', { ids }),
   logs: (id) => call('card:logs', id),
   diff: (id) => call('card:diff', id),
+  diffTour: (id) => call('card:diffTour', id),
   worktree: (id) => call('card:worktree', id),
   // 古い worktree の片付け: 一覧と大きさ（node_modules を含む）／選んだものをまとめて消す
   worktreeUsage: (opts) => call('worktrees:usage', opts || {}),
