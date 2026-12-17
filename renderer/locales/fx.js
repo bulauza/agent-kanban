@@ -13,5 +13,9 @@
   "保存する前の選択で、演出と音を試せます。": {"en":"Try the effects and sounds with the current choices, before saving.","es":"Prueba los efectos y sonidos con la selección actual, antes de guardar.","fr":"Essayez les effets et les sons avec les choix actuels, avant d'enregistrer.","zh":"可以在保存前，用当前的选择试一试特效和声音。"},
   "演出の強さがオフなので、演出は出しません。": {"en":"Effects are off, so nothing is shown.","es":"Los efectos están desactivados, así que no se muestra nada.","fr":"Les effets sont désactivés, rien n'est affiché.","zh":"特效强度为关闭，因此不显示特效。"},
   "OS で動きを減らす設定になっているので、演出は出しません。": {"en":"Reduce motion is turned on in your OS, so no effects are shown.","es":"«Reducir movimiento» está activado en el sistema operativo, así que no se muestran efectos.","fr":"« Réduire les animations » est activé dans le système, aucun effet n'est affiché.","zh":"操作系统开启了减弱动态效果，因此不显示特效。"},
-  "効果音がオフなので鳴りません。「効果音を鳴らす」にチェックを付けると試せます。": {"en":"Sound effects are off, so nothing plays. Check \"Play sound effects\" to try them.","es":"Los efectos de sonido están desactivados, así que no suena nada. Marca «Reproducir efectos de sonido» para probarlos.","fr":"Les effets sonores sont désactivés, rien n'est joué. Cochez « Jouer des effets sonores » pour les essayer.","zh":"音效已关闭，因此不会发声。勾选“播放音效”即可试听。"}
+  "効果音がオフなので鳴りません。「効果音を鳴らす」にチェックを付けると試せます。": {"en":"Sound effects are off, so nothing plays. Check \"Play sound effects\" to try them.","es":"Los efectos de sonido están desactivados, así que no suena nada. Marca «Reproducir efectos de sonido» para probarlos.","fr":"Les effets sonores sont désactivés, rien n'est joué. Cochez « Jouer des effets sonores » pour les essayer.","zh":"音效已关闭，因此不会发声。勾选“播放音效”即可试听。"},
+  "マージしました！": {"en":"Merged!","es":"¡Fusionado!","fr":"Fusionné !","zh":"已合并！"},
+  "{n} 件をマージしました！": {"en":"Merged {n} tasks!","es":"¡{n} tareas fusionadas!","fr":"{n} tâches fusionnées !","zh":"已合并 {n} 个任务！"},
+  "レビューを通過しました！": {"en":"Review passed!","es":"¡Revisión aprobada!","fr":"Revue validée !","zh":"审查已通过！"},
+  "{n} 件のレビューを通過しました！": {"en":"{n} reviews passed!","es":"¡{n} revisiones aprobadas!","fr":"{n} revues validées !","zh":"{n} 个审查已通过！"}
 });
