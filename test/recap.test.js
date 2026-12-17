@@ -316,3 +316,79 @@ test('振り返りの文言は4言語に訳がある', () => {
   assert.strictEqual(f[0].label, 'Instructions');
   assert.strictEqual(f.at(-1).title, 'Merged');
 });
+
+// ---------- 日・週のまとめの GIF ----------
+const { buildDigest } = require('../src/digest');
+const { buildDigestFrames } = require('../src/recap');
+
+const digestCards = (now) => [
+  { id: 'm1', title: 'ログインを直す', repoPath: '/w/app', status: 'done', mergedAt: now - 3600e3, prUrl: 'https://github.com/o/r/pull/7' },
+  { id: 'm2', title: '一覧を速く', repoPath: '/w/api', status: 'done', mergedAt: now - 7200e3 },
+  { id: 'r1', title: '設定を足す', repoPath: '/w/app', status: 'review' },
+  { id: 'f1', title: '移行', repoPath: '/w/app', status: 'failed' },
+];
+
+test('まとめのコマ: 数のまとめ → マージしたもの → レビュー待ち → 止まっているもの。空の項目は飛ばし、費用は隠せる', () => {
+  const now = Date.UTC(2026, 11, 17, 9);
+  const d = buildDigest({ cards: digestCards(now), costLog: [{ at: now - 1000, repo: '/w/app', usd: 2.5 }], period: 'day', scope: 'all', now });
+  const f = buildDigestFrames(d);
+  assert.deepStrictEqual(f.map((x) => x.kind), ['stats', 'list', 'list', 'list']);
+  assert.strictEqual(f[0].label, '日のまとめ');
+  assert.deepStrictEqual(f[0].stats.map((x) => x.n), [2, 1, 1]);
+  assert.strictEqual(f[0].cost, '$2.50');
+  assert.strictEqual(f[1].title, 'マージしたもの（2件）');
+  assert.deepStrictEqual(f[1].items[1], { text: 'ログインを直す', repo: 'app', reason: '', pr: '#7' });
+  assert.strictEqual(f[3].items[0].reason, '失敗');
+  const hidden = buildDigestFrames(d, { hideCost: true });
+  assert.strictEqual(hidden[0].cost, '');
+  assert.ok(!hidden.map((x, i) => slideHtml(x, i, hidden.length)).join('').includes('$2.50'));
+  // 1つのプロジェクトだけなら、プロジェクト名は付けない。何もなければ数のまとめだけ
+  const one = buildDigestFrames(buildDigest({ cards: digestCards(now), period: 'week', scope: 'repo', repoPath: '/w/app', now }));
+  assert.strictEqual(one[0].label, '週のまとめ');
+  assert.strictEqual(one[1].items[0].repo, '');
+  const empty = buildDigestFrames(buildDigest({ cards: [], period: 'day', scope: 'repo', repoPath: '/w/app', now }));
+  assert.deepStrictEqual(empty.map((x) => x.kind), ['stats']);
+});
+
+test('まとめの GIF を作る: 期間と範囲ごとのフォルダに書き、前に作ったものを読める', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'recap-'));
+  const now = Date.now();
+  const r = new Recap({
+    agents: {},
+    store: { card: () => null },
+    dir,
+    render: async (files) => files.map(() => Buffer.from('png')),
+    toBitmap: (_p, { width, height }) => bitmap(width, height, () => [1, 2, 3]),
+  });
+  assert.strictEqual(r.digestResult('day', 'repo'), null);
+  const d = buildDigest({ cards: digestCards(now), period: 'week', scope: 'all', now });
+  const out = await r.generateDigest(d, { hideCost: true });
+  assert.strictEqual(out.slides.length, 4);
+  assert.ok(out.gif.startsWith(path.join(dir, 'digest', 'week-all')));
+  assert.match(out.title, /週のまとめ/);
+  assert.ok(r.digestResult('week', 'all'));
+  assert.strictEqual(r.digestResult('day', 'all'), null);
+  assert.strictEqual(r.digestDir('../x', '../y'), path.join(dir, 'digest', 'day-repo'));
+  // タスクの片付けでは消さない
+  r.prune();
+  assert.ok(r.digestResult('week', 'all'));
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('画面: 日・週のまとめのダイアログに GIF・スライドのボタンがあり、API がつながる', () => {
+  const v = read('renderer/digest-view.js');
+  assert.match(v, /id="digestGif"/);
+  assert.match(v, /api\.digestRecap\(\{ period: view\.period, scope: view\.scope, hideCost \}\)/);
+  const keys = [];
+  const re = /\btr\(\s*('(?:\\'|[^'])*')/g;
+  let m;
+  const part = v.slice(v.indexOf('digest-recap'), v.indexOf('async function post('));
+  while ((m = re.exec(part))) keys.push(Function(`"use strict"; return ${m[1]};`)());
+  assert.ok(keys.length >= 6);
+  for (const k of keys) for (const lang of ['en', 'es', 'fr', 'zh']) assert.ok(I18n.has(k, lang), `${lang}: ${k}`);
+  const p = read('preload.js');
+  for (const ch of ['digest:recap', 'digest:recapResult', 'digest:recapSave', 'digest:recapShow']) {
+    assert.ok(p.includes(`'${ch}'`), ch);
+    assert.ok(read('main.js').includes(`handle('${ch}'`), ch);
+  }
+});

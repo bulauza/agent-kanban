@@ -184,6 +184,8 @@ const PROXY_CHANNELS = new Set([
   // まとめはホストのボードのもの
   'digest:preview',
   'digest:post',
+  'digest:recap',
+  'digest:recapResult',
   // サイクルもホストのボードのもの
   'cycles:create',
   'cycles:update',
