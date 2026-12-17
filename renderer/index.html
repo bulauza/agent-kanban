@@ -45,6 +45,7 @@
           <button id="mobileBtn" class="nav-item" role="menuitem" title="スマホから使う: 外からスマホのブラウザでボードを見て、指示・承認・回答をします"><span data-icon="phone"></span><span>スマホ</span></button>
           <button id="repoMapBtn" class="nav-item" role="menuitem" title="このリポジトリの構成・主なモジュール・動かし方・テストのやり方をまとめた地図を見ます（エージェントにも前提として渡します）"><span data-icon="file"></span><span>リポジトリの地図</span></button>
           <button id="worktreesBtn" class="nav-item" role="menuitem" title="完了・放置した worktree を、大きさ（node_modules を含む）と一緒に一覧して、まとめて消します"><span data-icon="folder"></span><span>worktree の片付け</span></button>
+          <button id="onboardingBtn" class="nav-item" role="menuitem" title="入っている CLI とログインを確かめ、練習用のリポジトリで使い方を一通り体験します"><span data-icon="question"></span><span>はじめての案内</span></button>
           <button id="digestBtn" class="nav-item hidden" role="menuitem" title="今日・この1週間にマージしたもの・レビュー待ち・止まっているもの・使った金額を文章にまとめて、コピー・Slack・Notion に投稿します"><span data-icon="note"></span><span>日・週のまとめ</span></button>
           <button id="sessionsBtn" class="nav-item" role="menuitem" title="Claude Code の会話（セッション）を一覧して消します（タスクとは別に管理できます）"><span data-icon="clock"></span><span>セッション</span></button>
         </div>
@@ -191,11 +192,13 @@
     <script src="locales/compare.js"></script>
     <script src="browser-view.js"></script>
     <script src="compare-view.js"></script>
+    <script src="locales/onboarding.js"></script>
     <script src="search-view.js"></script>
     <script src="locales/verify.js"></script>
     <script src="verify-view.js"></script>
     <script src="locales/recap.js"></script>
     <script src="renderer.js"></script>
+    <script src="onboarding.js"></script>
     <script src="columns-editor.js"></script>
     <script src="scheduler-view.js"></script>
     <script src="timeline-view.js"></script>

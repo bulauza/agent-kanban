@@ -1710,6 +1710,28 @@ app.whenReady().then(async () => {
     openRepo(r.dir, { tab });
     return r;
   });
+  // 初めて使う人の案内: git・gh・各エージェントの CLI が入っているかと、ログインしているかを確かめる
+  const onboarding = require('./src/onboarding');
+  handle('onboarding:check', async () => {
+    const installed = Object.fromEntries(providers.AGENT_IDS.map((a) => [a, resolveCommand(providers.agentCommand(store.settings, a))]));
+    const [logins, ghStatus] = await Promise.all([onboarding.checkLogins(installed), require('./src/gh').status().catch(() => null)]);
+    return {
+      platform: process.platform,
+      git: resolveCommand('git'),
+      gh: ghStatus ? { installed: ghStatus.installed, loggedIn: ghStatus.loggedIn } : { installed: false, loggedIn: false },
+      agents: providers.AGENT_IDS.map((id) => ({ id, label: providers.AGENTS[id].label, path: installed[id], login: logins[id] })),
+    };
+  });
+  // 練習用の小さなリポジトリを作って、新しいタブで開く
+  handle('onboarding:createPractice', async ({ parent } = {}) => {
+    const p = String(parent || '').trim() || app.getPath('home');
+    const r = await onboarding.createPracticeRepo({ parent: p, createRepo: repoSetup.createRepo, git });
+    markNoGitRepo(store.settings, r.dir, false);
+    openRepo(r.dir);
+    // 遠隔でホストを見ていても、このマシンに作った練習用リポジトリを見る
+    if (remoteClient?.connected) setClientView('local');
+    return { dir: r.dir, task: onboarding.practiceTask() };
+  });
   handle('repo:info', async () => {
     const repo = store.settings.repoPath;
     if (!repo) return { branches: [], current: '' };

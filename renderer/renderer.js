@@ -5455,6 +5455,7 @@ function newTask(opts = {}) {
       if (!from) bindTaskModeTabs();
       bindMoreOpts($('nMore'), !!from);
       $('nPrompt').focus();
+      if (!from && opts.title) $('nTitle').value = opts.title;
       if (!from && opts.prompt) {
         // 添えた内容の前に、やってほしいことを書けるように、カーソルを先頭に置く
         $('nPrompt').value = opts.prompt;
@@ -9881,10 +9882,23 @@ document.addEventListener('DOMContentLoaded', () => {
   if (state.view === 'timeline') renderTimelineView();
 });
 
+// 初めて使う人の案内（renderer/onboarding.js）。初めての起動なら「ようこそ」を出し、練習の途中なら吹き出しを続ける
+// onboarding.js は renderer.js のあとに読むので、ボードが先に届いたときは読み終わるのを待つ
+function initOnboarding() {
+  if (typeof Onboarding === 'undefined') {
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initOnboarding, { once: true });
+    return;
+  }
+  Onboarding.init({ api, state: () => state, card, isChat, icon, enabledAgents: () => enabledAgents(), openModal, closeModal, runBusy, newTask, select, setTab, chooseRepo });
+  $('onboardingBtn')?.addEventListener('click', () => Onboarding.openWelcome());
+  if (!viewingHost()) Onboarding.boot(state.board);
+}
+
 (async () => {
   state.board = await api.getBoard();
   renderBoard();
   checkEnv();
+  initOnboarding();
   // 前にアプリを見てから時間がたっていたら、そのあいだに起きたことを帯で知らせる
   window.AwayView?.onReturn();
 })();

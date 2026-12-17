@@ -1795,6 +1795,37 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 /* 「学んだこと」の提案 */
 .d-learn .ln-item { margin: 6px 0 8px; }
 .d-learn .ln-text { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: inherit; }
+
+/* ---- 初めて使う人の案内（renderer/onboarding.js） ---- */
+.onb-welcome h3 { margin: 16px 0 6px; font-size: 13px; }
+.onb-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.onb-list li { display: flex; gap: 8px; align-items: flex-start; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); }
+.onb-list li > .ic { flex: none; width: 16px; height: 16px; margin-top: 1px; }
+.onb-list li.onb-ok > .ic { color: var(--ok); }
+.onb-list li.onb-warn > .ic { color: var(--warn); }
+.onb-list li.onb-ng > .ic { color: var(--err); }
+.onb-list li code { display: block; margin-top: 4px; width: fit-content; user-select: all; }
+/* 吹き出し */
+.coach {
+  position: fixed; z-index: 25; width: 300px; max-width: calc(100vw - 16px); padding: 10px 12px 12px;
+  background: var(--panel); border: 2px solid var(--accent); border-radius: 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  --arrow-x: 50%; transition: left 0.2s ease, top 0.2s ease;
+}
+.coach.hidden { display: none; }
+.coach p { margin: 6px 0 8px; font-size: 13px; line-height: 1.55; }
+.coach-head { display: flex; align-items: center; gap: 8px; }
+.coach-step { font-size: 11px; font-weight: 600; color: #fff; background: var(--accent); border-radius: 999px; padding: 1px 8px; }
+.coach-title { font-size: 11px; color: var(--muted); }
+.coach-close { margin-left: auto; border: 0; background: transparent; cursor: pointer; color: var(--muted); }
+.coach-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.coach-actions:empty { display: none; }
+.coach-arrow { position: absolute; left: var(--arrow-x); width: 14px; height: 14px; background: var(--panel); border: 2px solid var(--accent); transform: translateX(-50%) rotate(45deg); }
+.coach.below .coach-arrow { top: -9px; border-right: 0; border-bottom: 0; }
+.coach.above .coach-arrow { bottom: -9px; border-left: 0; border-top: 0; }
+.coach.center .coach-arrow { display: none; }
+.coach-target { outline: 2px solid var(--accent) !important; outline-offset: 3px; border-radius: 6px; animation: coach-pulse 1.4s ease-in-out infinite; }
+@keyframes coach-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(109, 139, 255, 0.55); } 50% { box-shadow: 0 0 0 8px rgba(109, 139, 255, 0); } }
+@media (prefers-reduced-motion: reduce) { .coach { transition: none; } .coach-target { animation: none; } }
 /* 設計の判断の記録（ADR）の下書き（チャットの最後と、マージ・PR の画面） */
 .d-adr .field, .adr-choice .field { margin: 6px 0; }
 .d-adr .adr-title, .d-adr .adr-body, .adr-choice .adr-title, .adr-choice .adr-body { width: 100%; box-sizing: border-box; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: inherit; }
