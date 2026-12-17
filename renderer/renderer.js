@@ -4783,6 +4783,7 @@ function newTask(opts = {}) {
      <label class="field"><span>${tr('タイトル（省略すると指示の1行目）')}</span><input id="nTitle" placeholder="${esc(tr('例: ログイン画面にパスワード表示ボタンを追加'))}" /></label>
      ${agentFieldHtml('n', from && from.persona && findCustomAgent(from.persona.id) && !from.relay ? CUSTOM_PREFIX + from.persona.id : from && enabledAgents().includes(agentOf(from)) ? agentOf(from) : undefined)}
      <div class="field"><span>${tr('エージェントへの指示')}</span><div id="nSkill" class="skill-slot"></div><textarea id="nPrompt" rows="10" placeholder="${esc(tr('やってほしいことを具体的に書いてください。テストの実行方法なども書いておくと確実です。画像やファイルは貼り付け・ドラッグ＆ドロップでも添付できます。'))}"></textarea><div id="nAttach" class="attach-bar"></div><div id="nLint" class="prompt-lint hidden" aria-live="polite"></div></div>
+     <div id="nEstimate" class="estimate hidden" aria-live="polite"></div>
      <details class="more-opts" id="nMore">
        <summary>${icon('settings')}<span>${tr('詳しい設定')}</span><small class="muted">${tr('モデル・引き継ぐ会話・スプリント・ソースを変えないタスク')}</small></summary>
        ${modelFieldHtml('n', from && enabledAgents().includes(agentOf(from)) ? from.model || '' : '')}
@@ -4816,6 +4817,7 @@ function newTask(opts = {}) {
       drawSkill();
       $('nAgent').addEventListener('change', drawSkill);
       const att = attachField({ box: $('nAttach'), input: $('nPrompt'), drop: $('nPrompt').closest('.field'), initial: opts.attachments });
+      bindEstimate();
       bindPromptLint({ box: $('nLint'), input: $('nPrompt'), titleInput: $('nTitle'), exclude: from ? from.id : null });
       const submit = async () => {
         const files = att.list();
@@ -4835,6 +4837,79 @@ function newTask(opts = {}) {
   );
 }
 
+// 始める前の見積もり。前に完了した似たタスクから「だいたい 15 分・$0.8・差し戻し率 30%」を出す
+// 大きいときは、サブタスクに分ける（指示に一言足す）・より強いモデルを使う（詳しい設定のモデルの欄を開く）を勧める
+const splitNote = () => tr('大きな作業なので、独立した作業ごとにサブタスクに分けて進めてください。');
+function estimateSummary(e) {
+  const parts = [];
+  if (e.minutes != null) parts.push(tr('約 {n} 分', { n: e.minutes }));
+  if (e.usd != null) parts.push(`$${e.usd}`);
+  if (e.sendBackRate != null) parts.push(tr('差し戻し率 {n}%', { n: Math.round(e.sendBackRate * 100) }));
+  return parts.join(' · ');
+}
+function estimateHtml(e, { canModel = true, splitAdded = false } = {}) {
+  const sum = estimateSummary(e);
+  if (!sum) return '';
+  const names = e.similar.map((x) => `「${esc(x.title)}」`).join(tr('、'));
+  const tips = [];
+  if (e.suggestSplit) tips.push(tr('大きな作業になりそうです。サブタスクに分けると、速く・確実に進められます。'));
+  if (e.suggestStrongerModel && canModel) tips.push(e.suggestSplit ? tr('より強いモデルを使うのもおすすめです。') : tr('似たタスクは差し戻しが多めでした。より強いモデルを使うのがおすすめです。'));
+  const btns = [
+    e.suggestSplit && !splitAdded ? `<button class="btn small" data-est="split">${tr('サブタスクに分けるよう指示に足す')}</button>` : '',
+    e.suggestStrongerModel && canModel ? `<button class="btn small" data-est="model">${tr('モデルを選ぶ')}</button>` : '',
+  ].join('');
+  return `<div class="est-head">${icon('clock')}<b>${tr('見積もり: {sum}', { sum: esc(sum) })}</b></div>
+    <small class="muted">${tr('前に完了した似たタスク {n} 件から（{names}）', { n: e.count, names })}</small>
+    ${tips.length ? `<div class="est-tip${e.suggestSplit ? ' big' : ''}">${tips.join(' ')}</div>` : ''}
+    ${btns ? `<div class="est-actions">${btns}</div>` : ''}`;
+}
+// 作る画面のタイトル・指示が変わったら、少し待ってから見積もり直す
+function bindEstimate() {
+  const box = $('nEstimate');
+  if (!box || !api.estimateTask) return;
+  let timer = null;
+  let seq = 0;
+  let last = null;
+  const draw = () => {
+    const html = last ? estimateHtml(last, { canModel: !!readModelFieldVisible('n'), splitAdded: $('nPrompt').value.includes(splitNote()) }) : '';
+    box.innerHTML = html;
+    box.classList.toggle('hidden', !html);
+  };
+  const run = async () => {
+    const my = ++seq;
+    let e = null;
+    try {
+      e = await api.estimateTask({ title: $('nTitle').value, prompt: $('nPrompt').value });
+    } catch {
+      e = null; // 古い版のホストなど、見積もりを出せないときは出さない
+    }
+    if (my !== seq || !$('nEstimate')) return;
+    last = e;
+    draw();
+  };
+  const later = () => {
+    clearTimeout(timer);
+    timer = setTimeout(run, 400);
+  };
+  $('nTitle').addEventListener('input', later);
+  $('nPrompt').addEventListener('input', later);
+  $('nAgent')?.addEventListener('change', draw);
+  box.addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-est]');
+    if (!b) return;
+    if (b.dataset.est === 'split') {
+      const p = $('nPrompt');
+      p.value = `${p.value.replace(/\s+$/, '')}\n\n${splitNote()}`;
+      draw();
+    } else if (b.dataset.est === 'model') {
+      $('nMore').open = true;
+      $('nModel')?.focus();
+    }
+  });
+  if ($('nTitle').value || $('nPrompt').value) run();
+}
+// モデルの欄を出しているか（Pipeline・競争・カスタムエージェントのときは隠している）
+const readModelFieldVisible = (idp) => $(`${idp}Model`) && !$(`${idp}Model`).closest('.field').classList.contains('hidden');
 // 指示の点検: 書いているあいだに、足りない点（完了の条件・対象・あいまいな言葉）を軽く指摘し、
 // 似た過去のタスクの指示から書き足す案を出す（判断は renderer/prompt-lint.js）。
 // 打つたびではなく、手を止めたときに出す。「×」で閉じたら、このダイアログではもう出さない。設定で止められる

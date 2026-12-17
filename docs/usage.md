@@ -235,6 +235,12 @@ Turn on "Use the daily & weekly digest" under General in Settings (off by defaul
 - **What you can do with it**: "Copy" puts the text on the clipboard. "Post to Slack" posts to Slack's notification channel, and "Post to Notion" creates a subpage under Notion's "Page for the digest" (see [Integrations](integrations.md))
 - **Post at a set time every day**: in the task scheduler, choose "Write the daily & weekly digest" as the type, and set the period, scope, and where to post (Slack, Notion, or both). At the set time the digest is posted without creating a card, and the result is kept in the run history. You are notified if posting fails. While the digest is turned off in Settings, scheduled runs are skipped
 
+## Estimate before you start
+On the new task screen, once you write a title and instructions, an estimate such as "Estimate: about 15 min · $0.8 · 30% sent back" appears under the instructions, based on **similar tasks** finished earlier in the same repository (nothing is shown when there are none). Similarity is decided locally the same way as for skill suggestions, by comparing titles and instructions. Time (how long the agent ran) and cost are the median of the similar tasks. The sent-back rate is the share of those tasks that got follow-up instructions while waiting for review. Send-backs are counted from this version on, so tasks finished earlier are not included in the rate.
+
+- When it looks like 45 minutes or $3 or more, it suggests splitting the work into subtasks. "Add "split into subtasks" to the instructions" appends that request to the end of the instructions
+- When the work is large, or half or more of the similar tasks were sent back, it suggests a stronger model. "Choose a model" opens the model field under "More options"
+
 ## Split work into subtasks
 A large task can be split into several subtasks that separate agents work on in parallel or in order.
 

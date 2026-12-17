@@ -134,6 +134,7 @@ const PROXY_CHANNELS = new Set([
   'columns:save',
   'columns:reset',
   'card:create',
+  'card:estimate',
   'chat:create',
   'card:createFromIssues',
   'repo:github',

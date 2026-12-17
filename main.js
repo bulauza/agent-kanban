@@ -1701,6 +1701,8 @@ app.whenReady().then(async () => {
     if (autoStart) for (const c of cards) agents.start(c.id);
     return cards[0].id;
   });
+  // 始める前の見積もり（作る画面で、前に完了した似たタスクから「だいたい 15 分・$0.8・差し戻し率 30%」を出す）
+  handle('card:estimate', ({ title, prompt } = {}) => agents.estimateTask({ title, prompt }));
   // CLI・MCP の API だけで使う操作（リポジトリを指定して、画面のタブを切り替えずに読む・作る）
   // まだタブに無いリポジトリにタスクを作るときは、タブに足す（今開いているタブは切り替えない。何も開いていなければ開く）
   const addRepoTab = async (picked) => {
