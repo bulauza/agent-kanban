@@ -109,6 +109,7 @@ function send(socket, obj) {
 // クライアントからホストへ転送してよいチャンネル（遠隔のボード操作）
 const PROXY_CHANNELS = new Set([
   'board:get',
+  'away:summary',
   'env:check',
   'wsl:distros',
   // repo:choose / repo:chooseParent はホストの画面にダイアログが出て、操作側からは閉じられないので転送しない。

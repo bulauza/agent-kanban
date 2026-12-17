@@ -1024,6 +1024,7 @@ function renderRemoteInfo() {
 function applyView() {
   $('board').classList.toggle('hidden', state.view !== 'kanban');
   $('schedulerView').classList.toggle('hidden', state.view !== 'scheduler');
+  $('awayView').classList.toggle('hidden', state.view !== 'away');
   $('settingsView').classList.toggle('hidden', state.view !== 'settings');
   document.querySelectorAll('#navMenu [data-view]').forEach((b) => {
     const on = b.dataset.view === state.view;
@@ -1052,6 +1053,12 @@ function renderSchedulerView() {
   else $('schedulerView').innerHTML = tr('<div class="empty-state"><h2>タスクスケジューラを読み込めませんでした</h2><p>アプリを開き直しても直らないときは、最新の版に更新してください。</p></div>');
 }
 
+// 「留守のあいだ」の画面を描く。away-view.js が読み込めていなくても、ほかの画面は止めない
+function renderAwayView() {
+  if (typeof window.AwayView?.render === 'function') window.AwayView.render();
+  else $('awayView').innerHTML = tr('<div class="empty-state"><h2>「留守のあいだ」を読み込めませんでした</h2><p>アプリを開き直しても直らないときは、最新の版に更新してください。</p></div>');
+}
+
 // タスクの内容をコピーして、スケジュールの登録画面を開く
 function openScheduleEditor(c) {
   if (typeof window.SchedulerView?.openEditor !== 'function') return toast(tr('タスクスケジューラを読み込めませんでした'));
@@ -1071,7 +1078,9 @@ function renderBoard() {
   renderNotifications();
   renderChatBtn();
   $('runInfo').textContent = tr('実行中 {running}/{v}', { running, v: (settings.maxParallel || 1) });
+  window.AwayView?.renderBanner();
   if (state.view === 'scheduler') return renderSchedulerView();
+  if (state.view === 'away') return renderAwayView();
   if (state.view === 'settings') return renderSettingsViewIfStale();
 
   if (!settings.repoPath) {
@@ -8522,10 +8531,13 @@ applyView();
 // scheduler-view.js は renderer.js のあとに読むので、最初の描画に間に合わなかったときは読み終わってから描き直す
 document.addEventListener('DOMContentLoaded', () => {
   if (state.view === 'scheduler') renderSchedulerView();
+  if (state.view === 'away') renderAwayView();
 });
 
 (async () => {
   state.board = await api.getBoard();
   renderBoard();
   checkEnv();
+  // 前にアプリを見てから時間がたっていたら、そのあいだに起きたことを帯で知らせる
+  window.AwayView?.onReturn();
 })();
