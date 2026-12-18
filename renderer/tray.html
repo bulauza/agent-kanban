@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:" />
+    <meta name="color-scheme" content="dark light" />
+    <title>Worktree Kanban</title>
+    <link rel="stylesheet" href="tray.css" />
+  </head>
+  <body>
+    <div class="tr-shell">
+      <header class="tr-head">
+        <div class="tr-brand">
+          <span class="tr-logo" id="trLogo"></span>
+          <div class="tr-brand-text">
+            <span class="tr-name">Worktree Kanban</span>
+            <span class="tr-sub" id="trSub"></span>
+          </div>
+        </div>
+        <div class="tr-stats">
+          <div class="tr-stat run" id="trRunStat"><span class="tr-dot"></span><b id="trRunning">0</b><span id="trRunLabel"></span></div>
+          <div class="tr-stat wait" id="trWaitStat"><span class="tr-dot"></span><b id="trWaiting">0</b><span id="trWaitLabel"></span></div>
+        </div>
+      </header>
+      <main id="trList" class="tr-list"></main>
+      <div id="trEmpty" class="tr-empty hidden">
+        <span class="tr-empty-icon" id="trEmptyIcon"></span>
+        <h2 id="trEmptyTitle"></h2>
+        <p id="trEmptyText"></p>
+      </div>
+      <footer class="tr-foot">
+        <span id="trToast" class="tr-toast" role="status"></span>
+        <button type="button" class="tr-btn tr-open" id="trOpenMain"></button>
+      </footer>
+    </div>
+    <script src="i18n.js"></script>
+    <script src="locales/inbox.js"></script>
+    <script src="locales/tray.js"></script>
+    <script src="icons.js"></script>
+    <script src="../src/inbox.js"></script>
+    <script src="../src/tray-model.js"></script>
+    <script src="../mobile/assets/board-model.js"></script>
+    <script src="tray-view.js"></script>
+  </body>
+</html>

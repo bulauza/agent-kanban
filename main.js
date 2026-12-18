@@ -151,6 +151,7 @@ function appReplaced() {
 }
 
 let win = null;
+let tray = null; // メニューバー（タスクトレイ）の常駐（src/tray.js）。常駐モードでは作らない
 let quitState = 'idle'; // 終了の流れ: idle → confirming → stopping → done
 let store;
 let agents;
@@ -481,6 +482,8 @@ function notifyBoard() {
     mobileServer?.broadcast('board:changed', own);
     // クライアント接続中の画面には、ホストのタブと並べて出す
     send('board:changed', remoteClient?.connected ? viewBoard() : withPopouts(own));
+    // メニューバー（タスクトレイ）の数と小窓は、いつもこのマシンの全部のタスクから数える
+    tray?.update();
   }, 120);
 }
 
@@ -1144,19 +1147,9 @@ app.whenReady().then(async () => {
     }
     if (Notification.isSupported()) {
       const dn = new Notification({ title: n.title, body: String(n.body || '').slice(0, 200) });
-      dn.on('click', async () => {
+      dn.on('click', () => {
         if (!win) return;
-        win.show();
-        win.focus();
-        const card = n.cardId ? store.cards.find((x) => x.id === n.cardId) : null;
-        const plan = notificationClickPlan(n, { card, currentRepo: store.settings.repoPath, viewingHost: remoteClient?.connected && clientView === 'host' });
-        if (plan.toLocal) clientView = 'local';
-        // フォルダがなくなっていたら開かない（repo:open は「最近開いたリポジトリ」から外してしまう）
-        const openRepo = plan.openRepo && fs.existsSync(plan.openRepo) ? plan.openRepo : '';
-        if (openRepo) await dispatch('repo:open', { path: openRepo, target: 'local' }).catch(() => {});
-        // カードが画面に届いてから開く（notifyBoard は少し遅れる）
-        if (plan.toLocal || openRepo) send('board:changed', viewBoard());
-        if (plan.focusId) sendMain('card:focus', plan.focusId);
+        showTaskInMain(n).catch(() => {});
       });
       dn.show();
     }
@@ -1277,6 +1270,16 @@ app.whenReady().then(async () => {
   // 留守のあいだのまとめ（開いているリポジトリのタブすべて）。{ since: 前に見た時刻 }
   handle('away:summary', (arg) => awaySummary(arg));
   handle('app:info', () => ({ version: app.getVersion(), packaged: app.isPackaged }));
+  // メニューバー（タスクトレイ）の常駐は、このマシンの設定。選んだらすぐ保存して出し入れする
+  const trayStatus = () => ({ available: !!tray, enabled: !!(tray && tray.enabled), setting: store.settings.trayEnabled !== false });
+  handle('tray:status', () => trayStatus());
+  handle('tray:setEnabled', (on) => {
+    if (!tray) throw new Error(tr('この OS ではメニューバー（タスクトレイ）を使えません'));
+    store.settings.trayEnabled = !!on;
+    store.save();
+    tray.setEnabled(!!on);
+    return trayStatus();
+  });
   // 言語はこのマシンの設定。sendSync で読み、選んだらすぐ保存する（画面の読み直しはレンダラが行う）
   ipcMain.on('app:language', (e) => {
     e.returnValue = store.settings.language;
@@ -2441,6 +2444,7 @@ app.whenReady().then(async () => {
     const { Menu, MenuItem } = require('electron');
     require('./src/about-menu').installSponsorMenu({ app, Menu, MenuItem, tr, openUrl: (url) => require('./src/external-url').externalUrl(url) && shell.openExternal(url).catch(() => {}) });
   }
+  setupTray(); // メニューバー（タスクトレイ）。常駐モードでは何もしない
   if (HEADLESS) await startHeadless();
   else createWindow();
   scheduler.start();
@@ -2448,7 +2452,7 @@ app.whenReady().then(async () => {
   // 常駐モードは操作される側なので、ほかのホストへはつながない
   if (!HEADLESS && store.settings.remoteClientResume && !remoteHost?.listening()) resumeRemote();
   app.on('activate', () => {
-    // タスクの別ウィンドウだけが残っているときも、メインのウィンドウを開き直す
+    // タスクの別ウィンドウ・メニューバーの小窓だけが残っているときも、メインのウィンドウを開き直す
     if (HEADLESS || (win && !win.isDestroyed())) return;
     // ウィンドウを閉じて裏で動いているあいだに新しい版が入ったら、新しい版で起動し直す
     if (appReplaced()) {
@@ -2459,6 +2463,74 @@ app.whenReady().then(async () => {
     createWindow();
   });
 });
+
+// メインのウィンドウを出して、タスクを開く（デスクトップ通知・メニューバーの小窓から）。
+// 別のリポジトリのタスクなら、そのリポジトリに移ってから開く。n は { cardId, repoPath? }（cardId が無ければウィンドウを出すだけ）
+async function showTaskInMain(n) {
+  if (HEADLESS || quitState !== 'idle') return;
+  const fresh = !win || win.isDestroyed();
+  if (fresh) createWindow();
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  if (process.platform === 'darwin') app.focus({ steal: true });
+  const card = n && n.cardId ? store.cards.find((x) => x.id === n.cardId) : null;
+  const plan = notificationClickPlan(n || {}, { card, currentRepo: store.settings.repoPath, viewingHost: remoteClient?.connected && clientView === 'host' });
+  if (plan.toLocal) clientView = 'local';
+  // フォルダがなくなっていたら開かない（repo:open は「最近開いたリポジトリ」から外してしまう）
+  const openRepo = plan.openRepo && fs.existsSync(plan.openRepo) ? plan.openRepo : '';
+  if (openRepo) await dispatch('repo:open', { path: openRepo, target: 'local' }).catch(() => {});
+  if (fresh) {
+    // 作ったばかりのウィンドウは、画面がボードを読み込んでから開く
+    const w = win;
+    await new Promise((resolve) => (w.webContents.isLoading() ? w.webContents.once('did-finish-load', resolve) : resolve()));
+    if (plan.focusId) for (const ms of [600, 1500]) setTimeout(() => sendMain('card:focus', plan.focusId), ms);
+    return;
+  }
+  // カードが画面に届いてから開く（notifyBoard は少し遅れる）
+  if (plan.toLocal || openRepo) send('board:changed', viewBoard());
+  if (plan.focusId) sendMain('card:focus', plan.focusId);
+}
+
+// メニューバー（タスクトレイ）の常駐。設定（このマシンだけ）で切り替える。既定はオン
+function setupTray() {
+  if (HEADLESS) return;
+  const { Tray, Menu, nativeImage, screen } = require('electron');
+  const { TrayController } = require('./src/tray');
+  tray = new TrayController({
+    electron: { Tray, Menu, BrowserWindow, nativeImage, screen },
+    getCards: () => store.cards,
+    openMain: (cardId) => showTaskInMain({ cardId: cardId || '' }).catch(() => {}),
+    quit: () => app.quit(),
+  });
+  try {
+    tray.setEnabled(store.settings.trayEnabled !== false);
+  } catch (err) {
+    // トレイを出せない環境（Linux の一部のデスクトップなど）でも、アプリは止めない
+    console.error('メニューバー（タスクトレイ）に出せませんでした:', err.message);
+    tray.setEnabled(false);
+  }
+  // 小窓（renderer/tray.html）からだけ受ける操作。答えはメインの画面・受信箱と同じ処理に渡す。
+  // 遠隔操作でホストを見ていても、小窓はこのマシンのタスクだけを扱うので、dispatch を通さずこのマシンで行う
+  const fromPopup = (channel, fn) =>
+    ipcMain.handle(channel, async (e, arg) => {
+      try {
+        if (!tray || !tray.isPopup(e.sender)) throw new Error('not allowed');
+        return { ok: true, data: await fn(arg || {}) };
+      } catch (err) {
+        return { ok: false, error: (err && err.message) || String(err) };
+      }
+    });
+  fromPopup('tray:state', () => tray.state());
+  fromPopup('tray:permission', ({ id, reqId, decision, message }) => localHandlers.get('card:permission')({ id, reqId, decision, message }));
+  fromPopup('tray:answer', ({ id, reqId, answers }) => localHandlers.get('card:answer')({ id, reqId, answers }));
+  fromPopup('tray:spec', ({ id, message }) => localHandlers.get('card:send')({ id, message: String(message || ''), skill: null }));
+  fromPopup('tray:openMain', ({ id }) => {
+    tray.closePopup();
+    return showTaskInMain({ cardId: String(id || '') });
+  });
+  fromPopup('tray:close', () => tray.closePopup());
+}
 
 // ---- 常駐モード（--headless） ----
 

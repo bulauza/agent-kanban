@@ -32,6 +32,7 @@
     "files": [
       "main.js",
       "preload.js",
+      "preload-tray.js",
       "src/**",
       "renderer/**",
       "mobile/**",
@@ -70,6 +71,7 @@
       "files": [
         "main.js",
         "preload.js",
+        "preload-tray.js",
         "src/**",
         "renderer/**",
         "mobile/**",
@@ -117,6 +119,7 @@
       "files": [
         "main.js",
         "preload.js",
+        "preload-tray.js",
         "src/**",
         "renderer/**",
         "mobile/**",
@@ -164,6 +167,7 @@
       "files": [
         "main.js",
         "preload.js",
+        "preload-tray.js",
         "src/**",
         "renderer/**",
         "mobile/**",
