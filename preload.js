@@ -198,6 +198,7 @@ contextBridge.exposeInMainWorld('api', {
   merge: (id, opts) => call('card:merge', { id, ...(opts || {}) }),
   queueMerge: (id, opts) => call('card:queueMerge', { id, ...(opts || {}) }),
   unqueueMerge: (id) => call('card:unqueueMerge', id),
+  autopilotResume: (id) => call('card:autopilotResume', id),
   createPr: (id, opts) => call('card:pr', { id, ...(opts || {}) }),
   prDraft: (id, opts) => call('card:prDraft', { id, ...(opts || {}) }),
   discard: (id) => call('card:discard', id),

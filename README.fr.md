@@ -148,6 +148,9 @@ Quand une tâche est grande, l’agent peut proposer de la découper en sous-tâ
 
 ![Accepter la proposition de découpage, puis voir les sous-tâches avancer et être fusionnées](docs/images/fr/feature-subtasks.gif)
 
+### Exécuter automatiquement jusqu’à la fin
+Activez « Mener automatiquement les nouvelles tâches jusqu’à la fin » dans les paramètres du projet : vous ne répondez plus qu’aux questions de spécification. Ensuite, la tâche ne s’arrête plus pour les approbations ni les questions : elle passe par les tests, une relecture par un autre agent, une PR et la CI, puis est fusionnée automatiquement (dès la création de la PR s’il n’y a pas de CI). Si quelque chose ne peut pas être corrigé ou en cas de conflit, elle s’arrête et vous prévient, et « Reprendre l’auto » repart de là. Désactivé par défaut (voir [docs/usage.md](docs/usage.md) (English)).
+
 ### Lancer plusieurs dépôts en parallèle
 
 Les dépôts s'ouvrent en onglets (5 au plus). Changer d'onglet n'arrête pas les tâches des autres dépôts. Un onglet qui n'est pas sélectionné affiche **combien de tâches tournent** (bleu) et **combien attendent une action de votre part** (approbation, question, etc., en orange) : les onglets suffisent pour voir quel dépôt a besoin de vous. La limite du nombre de tâches lancées en même temps (le réglage correspondant) est partagée par tous les dépôts. Avec deux onglets ou plus, **Tous**, à gauche des onglets, affiche les cartes de tous les dépôts ouverts sur un seul tableau (Todo, En cours, Revue, Terminé), chaque carte ayant la couleur de son dépôt. Les cartes qui vous attendent viennent en premier, puis les plus prioritaires ; vous pouvez changer la priorité sur la carte, et les tâches en file affichent leur rang parmi tous les dépôts. Cliquer sur une carte l'ouvre dans l'onglet de son dépôt. La chronologie peut aussi afficher tous les dépôts.

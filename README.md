@@ -148,6 +148,9 @@ When a task is large, the agent can propose splitting it into subtasks. They bra
 
 ![Accepting a proposal to split a task, then watching the subtasks run and merge](docs/images/en/feature-subtasks.gif)
 
+### Run to completion automatically
+Turn on "Run new tasks to completion automatically" in a project's settings, and you answer only the spec questions. After that the task does not stop for approvals or questions: it goes through tests, a review by another agent, a PR, and CI, then merges automatically (right after the PR is created if there is no CI). If something cannot be fixed or there is a conflict, it stops and notifies you, and "Resume auto" continues from there. Off by default (see [docs/usage.md](docs/usage.md)).
+
 ### Run several repositories in parallel
 
 Repositories open as tabs (up to 5). Switching tabs does not stop tasks in the other repositories. A tab that is not selected shows **how many tasks are running** (blue) and **how many tasks are waiting for you** (approval, a question, and so on, in orange), so you can see which repository needs you from the tabs alone. The limit on how many tasks run at once (the setting for how many to run at once) is shared across every repository. With two or more tabs, **All** at the left of the tabs shows the cards of every open repository on one board (Todo, Running, Review, Done), each card colored by its repository. Cards waiting for you come first, then higher priority; you can change priority on the card, and queued cards show their place in line across all repositories. Clicking a card opens it in its repository's tab. The timeline can also show all repositories.

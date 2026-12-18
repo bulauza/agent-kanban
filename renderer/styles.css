@@ -1152,6 +1152,10 @@ body.resizing-row { cursor: row-resize; user-select: none; }
 .orch-chip.compete { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
 .orch-chip.mqueue { background: color-mix(in srgb, var(--ok, #22c55e) 14%, transparent); color: var(--ok, #16a34a); }
 .orch-chip.mqueue.active { animation: mq-pulse 1.6s ease-in-out infinite; }
+.orch-chip.autopilot { background: color-mix(in srgb, var(--accent, #6366f1) 14%, transparent); color: var(--accent, #6366f1); }
+.orch-chip.autopilot.active { animation: mq-pulse 1.6s ease-in-out infinite; }
+.orch-chip.autopilot.stopped { background: color-mix(in srgb, var(--danger, #ef4444) 14%, transparent); color: var(--danger, #dc2626); }
+.d-actions > .orch-chip.autopilot { align-self: center; }
 @keyframes mq-pulse { 50% { opacity: 0.55; } }
 .d-actions > .orch-chip.mqueue { align-self: center; }
 /* エディタで開く: ボタンと、エディタを選ぶ ▾ をつなげて1つに見せる */

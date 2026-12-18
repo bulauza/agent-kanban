@@ -40,6 +40,7 @@
 //   コードのホスト（origin が matchesRemote に合うリポジトリの MR を、gh の代わりに扱う）は次を持つ
 //   createMergeRequest(ctx, { head, base, title, body }) → { url, number, created }   開いている MR があれば created: false で返す
 //   mergeRequestState(ctx, { url }) → gh.pullRequestState と同じ形
+//   mergeMergeRequest(ctx, { url }) → gh.mergePullRequest と同じ形（完了まで自動で進めるときに MR をマージする）
 //   mergeRequestComments(ctx, { url }) → gh.pullRequestComments と同じ形（無ければレビューコメントは扱わない）
 //   replyMergeRequestComments(ctx, { url, threads, comment }) → gh.replyPullRequestComments と同じ形
 //

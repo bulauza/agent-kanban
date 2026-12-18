@@ -1064,6 +1064,29 @@ function mergeQueueText(c) {
   if (q.step === 'merge') return tr('マージキュー: マージ中');
   return tr('マージキュー: {target} に追いついています', { target: q.target });
 }
+// 完了まで自動で進めるタスクの今の段階（c.autopilot.stage）
+function autopilotText(c) {
+  const a = c.autopilot;
+  if (!a) return '';
+  const names = {
+    build: tr('自動: 作業中'),
+    test: tr('自動: テスト中'),
+    review: tr('自動: レビュー中'),
+    pr: prTr(c, tr('自動: PR を作成中')),
+    ci: tr('自動: CI を待っています'),
+    merging: tr('自動: マージ中'),
+    done: tr('自動: マージまで完了'),
+    stopped: tr('自動: 止まっています'),
+  };
+  return names[a.stage] || tr('完了まで自動');
+}
+function autopilotChipHtml(c) {
+  const a = c.autopilot;
+  if (!a) return '';
+  const stopped = a.stage === 'stopped';
+  const title = stopped ? tr('自動で進められなくなったので、止めて人に渡しました: {reason}', { reason: a.reason || '' }) : tr('完了まで自動で進めるタスクです。仕様の確認の質問だけ人が答え、そのあとはテスト・レビュー・PR・CI を通して自動でマージします');
+  return `<span class="orch-chip autopilot${stopped ? ' stopped' : ''}${['test', 'review', 'pr', 'ci', 'merging'].includes(a.stage) ? ' active' : ''}" title="${esc(title)}">${icon(stopped ? 'alert' : 'play')}${esc(autopilotText(c))}</span>`;
+}
 function mergeQueueChipHtml(c) {
   if (!c.mergeQueue) return '';
   return `<span class="orch-chip mqueue${c.mergeQueue.state === 'running' ? ' active' : ''}" title="${esc(tr('順番が来たら {target} に追いついて、テスト（セットアップ・実行のスクリプト）が通ったらマージします', { target: c.mergeQueue.target }))}">${icon('merge')}${esc(mergeQueueText(c))}</span>`;
@@ -1090,6 +1113,7 @@ function orchChipsHtml(c) {
   const sub = subtaskChipHtml(c);
   if (sub) chips.push(sub);
   if (c.mergeQueue) chips.push(mergeQueueChipHtml(c));
+  if (c.autopilot && c.status !== 'done') chips.push(autopilotChipHtml(c));
   return (chips.length ? `<div class="card-skill-row">${chips.join('')}</div>` : '') + (c.relay && !isChat(c) ? relayBarHtml(c) : '') + (c.subtasks && !isChat(c) ? subtaskBarHtml(c) : '');
 }
 function competitors(c) {
@@ -3316,7 +3340,7 @@ function openInEditor(c, id) {
 function renderDetailHead() {
   const c = card(state.selected);
   if (!c) return closeDetailOrBack();
-  const sig = JSON.stringify([c.conflict, c.conflictResolved, c.baseSync, c.status, c.title, c.error, c.branch, c.worktreePath, c.costUsd, c.permissions, c.alwaysAllow, c.mergedInto, c.pushedTo, c.prUrl, c.prBase, c.prState, c.prMergeable, c.prChecks, c.ciFix, c.testReport && [c.testReport.script, c.testReport.ci].map((r) => r && [r.at, r.passed, r.failed, r.failedTests, r.newFailed]), c.testFix, c.doneChecklist && [c.doneChecklist.at, c.doneChecklist.items], c.prReview, c.reviewFix, state.board.settings.integration, c.sessionId, c.forkNext, c.sessions, c.questions, c.awaitingReply, c.specState, c.specQuestions, c.planGate, c.interrupted, c.agent, c.relay, c.compete, competitors(c).map((x) => [x.id, x.status, x.branch]), relayKidsSig(c), c.subtasks, c.subtaskProposal, c.subtaskOf, subKidsSig(c), c.cycleIds, state.board.cycles, c.mergeQueue, c.mergeQueueError, mergeQueuePos(c), editorUi.list, editorUi.preferred, viewingHost(), c.later, c.humanTasks, c.proposal]);
+  const sig = JSON.stringify([c.conflict, c.conflictResolved, c.baseSync, c.status, c.title, c.error, c.branch, c.worktreePath, c.costUsd, c.permissions, c.alwaysAllow, c.mergedInto, c.pushedTo, c.prUrl, c.prBase, c.prState, c.prMergeable, c.prChecks, c.ciFix, c.testReport && [c.testReport.script, c.testReport.ci].map((r) => r && [r.at, r.passed, r.failed, r.failedTests, r.newFailed]), c.testFix, c.doneChecklist && [c.doneChecklist.at, c.doneChecklist.items], c.prReview, c.reviewFix, state.board.settings.integration, c.sessionId, c.forkNext, c.sessions, c.questions, c.awaitingReply, c.specState, c.specQuestions, c.planGate, c.interrupted, c.agent, c.relay, c.compete, competitors(c).map((x) => [x.id, x.status, x.branch]), relayKidsSig(c), c.subtasks, c.subtaskProposal, c.subtaskOf, subKidsSig(c), c.cycleIds, state.board.cycles, c.mergeQueue, c.mergeQueueError, mergeQueuePos(c), c.autopilot, editorUi.list, editorUi.preferred, viewingHost(), c.later, c.humanTasks, c.proposal]);
   if (sig === state.headSig) return;
   state.headSig = sig;
   const s = c.status;
@@ -3336,6 +3360,8 @@ function renderDetailHead() {
     (s === 'review' || s === 'failed') && isNoGit(c) &&
       tr('<button class="btn primary" data-act="complete" title="{COMPLETE_TITLE}">{v}完了にする</button>', { COMPLETE_TITLE, v: (icon('check')) }),
     c.mergeQueue && `<span class="orch-chip mqueue${c.mergeQueue.state === 'running' ? ' active' : ''}">${icon('merge')}${esc(mergeQueueText(c))}</span>`,
+    c.autopilot && s !== 'done' && autopilotChipHtml(c),
+    c.autopilot && c.autopilot.stage === 'stopped' && (s === 'review' || s === 'failed') && !c.conflict && `<button class="btn" data-act="autopilotResume" title="${esc(tr('回数を数え直して、もう一度完了まで自動で進めます'))}">${icon('play')}${esc(tr('自動を再開'))}</button>`,
     c.mergeQueue && !(c.mergeQueue.state === 'running' && c.mergeQueue.step === 'merge') && tr('<button class="btn" data-act="unqueueMerge">キューから外す</button>'),
     (s === 'review' || s === 'failed') && c.worktreePath && !c.mergeQueue && !isSubtaskChild(c) && !subtasksBlockMerge(c) &&
       (state.board.settings.integration === 'pr'
@@ -3606,6 +3632,10 @@ async function detailAction(e) {
   if (act === 'open') run(() => api.open(c.id));
   if (act === 'editor') openInEditor(c, btn.dataset.editor);
   if (act === 'merge') openMerge(c);
+  if (act === 'autopilotResume') {
+    run(() => api.autopilotResume(c.id));
+    return;
+  }
   if (act === 'unqueueMerge') {
     const running = c.mergeQueue && c.mergeQueue.state === 'running';
     if (running && !confirm(tr('マージキューで処理しているところです。動いているテストを止めて、キューから外しますか？'))) return;
@@ -7544,6 +7574,8 @@ function renderSettingsView() {
         <small class="muted">${I18n.forHost(tr('CI の自動修正やマージキューで落ちたチェック・テストを記録し、このタスクと関係なく落ちたり通ったりするもの（同じコミットで落ちたあとに通った、または 2 つ以上のタスクで落ちてコードを変えずに通った。直近 30 日）を「不安定」とします。不安定なテストだけが落ちたときは、エージェントに直させる前・キューから外す前に 1 回だけ自動でやり直します（PR の CI は、自動で直す設定のときだけ）。'), s.codeHost)}</small></div>
       <label class="check"><input type="checkbox" id="sReviewAutoFix" ${s.reviewAutoFix === true ? 'checked' : ''} /> ${I18n.forHost(tr('PR にレビューコメントが付いたら、エージェントに直してもらって push し、コメントに返信して解決する（続けて 3 回まで）'), s.codeHost)}</label>
       <small class="muted s-note">${I18n.forHost(tr('切っていても、カードの「直してもらう」から頼めます。取り込むのは、解決していない行コメント・レビューの本文・会話欄のコメント（bot のものも含む）です。'), s.codeHost)}</small>
+      <label class="check"><input type="checkbox" id="sAutopilot" ${s.autopilot === true ? 'checked' : ''} /> ${I18n.forHost(tr('タスクを作ったら、完了まで自動で進める（仕様の確認の質問だけ人が答え、そのあとは承認・質問で止まらずに、テスト・別のエージェントのレビュー・PR・CI を通して自動でマージする）'), s.codeHost)}</label>
+      <small class="muted s-note">${I18n.forHost(tr('オンにしたあとで作ったタスクに効きます。サブタスクに分けるかはエージェントが決め、計画の確認は挟みません。テストの直し・レビューの指摘の直し・CI の直しはそれぞれ 3 回まで。直しきれない・PR を作れない・コンフリクトしたときは、そこで止めてレビュー待ちに戻し、通知します。CI がなければ、PR を作ったらそのままマージします。'), s.codeHost)}</small>
       <label class="check"><input type="checkbox" id="sSpecCheck" ${s.specCheck !== false ? 'checked' : ''} /> ${tr('新しいタスクの内容が詰まっていなければ、開発を始める前にエージェントと対話して仕様を詰める')}</label>
       <label class="field">${tr('<span>実装の前に計画を見る（計画を挟む条件）</span>')}<select id="sPlanGate">${[['off', tr('挟まない')], ['always', tr('毎回挟む')], ['risky', tr('リスクが高そうなタスクだけ')], ['flagged', tr('カードで印を付けたタスクだけ')]].map(([v, l]) => `<option value="${v}"${(s.planGate || 'off') === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
         <small>${tr('挟むタスクでは、コードを書き始める前にエージェントが「変えるファイル・やり方・確かめ方・完了の条件」の計画を出して止まります。OK・直す（指摘を書いて作り直してもらう、または計画を直接書き換える）・やめるを選ぶと進みます。「リスクが高そう」は、指示の文に認証・お金・データの削除・マイグレーション・秘密情報にかかわる言葉があるものです。「カードで印を付けた」は、新しいタスクの「計画を見てから実装する」に印を付けたものです。予約で自動で始めるタスク・ソースを変えないタスク・Pipeline・競争には挟みません。')}</small></label>
@@ -8300,6 +8332,8 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         ...($('sRequireTodos').checked !== (s.requireTodos === true) ? { requireTodos: $('sRequireTodos').checked } : {}),
         ciAutoFix: $('sCiAutoFix').checked,
         reviewAutoFix: $('sReviewAutoFix').checked,
+        // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
+        ...($('sAutopilot').checked !== (s.autopilot === true) ? { autopilot: $('sAutopilot').checked } : {}),
         subtaskMerge: $('sSubtaskMerge').value,
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らない）
         ...(Budget.cleanUsd($('sBudgetUsd').value) !== Budget.cleanUsd(s.budgetUsd) ? { budgetUsd: Budget.cleanUsd($('sBudgetUsd').value) } : {}),
@@ -8381,6 +8415,7 @@ function sharedKeyLabel(k) {
     requireTodos: tr('TODO リストを必ず作る'),
     ciAutoFix: tr('CI の失敗の自動修正'),
     reviewAutoFix: tr('レビューコメントの自動修正'),
+    autopilot: tr('完了まで自動で進める'),
     subtaskMerge: tr('サブタスクのマージ'),
     sprintBranch: tr('スプリントのブランチ'),
     pushAfterMerge: tr('マージしたあとの push'),
@@ -8446,6 +8481,7 @@ const SHARED_FIELD_IDS = {
   requireTodos: 'sRequireTodos',
   ciAutoFix: 'sCiAutoFix',
   reviewAutoFix: 'sReviewAutoFix',
+  autopilot: 'sAutopilot',
   subtaskMerge: 'sSubtaskMerge',
   sprintBranch: 'sSprintBranch',
   relayFlows: 'sRelayField',

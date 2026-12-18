@@ -255,6 +255,22 @@ async function pullRequestState({ url, cwd, gh: ghPath }) {
   };
 }
 
+/**
+ * プルリクエストをマージする（マージコミットを作る。ブランチは消さない）
+ * @param {{ url: string, cwd?: string, gh?: string }} p
+ */
+async function mergePullRequest({ url, cwd, gh: ghPath }) {
+  const gh = ghPath || resolveCommand('gh');
+  if (!gh) throw new Error(tr('PR をマージするには GitHub CLI（gh）が必要です'));
+  const r = await run(gh, ['pr', 'merge', url, '--merge'], { cwd, timeout: 60000 });
+  if (r.code !== 0) {
+    const msg = (r.stderr || r.stdout).trim();
+    if (/auth login|not logged/i.test(msg)) throw new Error(tr('GitHub にログインしていません'));
+    throw new Error(msg || tr('PR をマージできませんでした'));
+  }
+  return { merged: true };
+}
+
 // PR の URL から、ホスト・リポジトリ・番号を読む（GitHub Enterprise のホストもそのまま使う）
 function parsePullUrl(url) {
   const m = String(url || '').match(/^https?:\/\/([^/]+)\/([^/]+)\/([^/]+)\/pull\/(\d+)/);
@@ -377,4 +393,4 @@ function cancel() {
   if (c && c.exitCode === null) c.kill();
 }
 
-module.exports = { status, install, login, addProjectScope, cancel, createPullRequest, pullRequestState, pullRequestComments, replyPullRequestComments, rerunChecks, parseRunUrl, summarizeChecks, DOWNLOAD_URL, DEVICE_URL };
+module.exports = { status, install, login, addProjectScope, cancel, createPullRequest, pullRequestState, mergePullRequest, pullRequestComments, replyPullRequestComments, rerunChecks, parseRunUrl, summarizeChecks, DOWNLOAD_URL, DEVICE_URL };

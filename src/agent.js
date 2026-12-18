@@ -42,6 +42,7 @@ const HumanEdits = require('./human-edits');
 const { SCRIPT_KINDS, SCRIPT_SETTINGS, PORT_START, PORT_END, PORT_COUNT, portsFree, cleanScript, appendOutput, startScript } = require('./worktree-scripts');
 const { SHARED_REL } = require('./shared-settings');
 const MergeQueue = require('./merge-queue');
+const Autopilot = require('./autopilot');
 const Overlap = require('./overlap');
 const WorktreeCleanup = require('./worktree-cleanup');
 const TestResults = require('./test-results');
@@ -1053,6 +1054,11 @@ class AgentManager extends EventEmitter {
       }
       c.pendingPrompt = null;
       c.pendingAttachments = null;
+      // 完了まで自動: テスト・レビュー・PR を作る途中で終わったら、止めて人に渡す（「自動を再開」で続きから）。
+      // マージの途中なら、CI の見張りからもう一度マージする
+      const ap = c.autopilot;
+      if (ap && ['test', 'review', 'pr'].includes(ap.stage)) Object.assign(ap, { stage: 'stopped', reason: tr('アプリの終了で、自動で進める途中で止まりました'), at: now });
+      if (ap && ap.stage === 'merging') ap.stage = 'ci';
     }
     this.store.save();
   }
@@ -2347,7 +2353,9 @@ class AgentManager extends EventEmitter {
     if (!skipSpecCheck && this.store.repoSettings(repo).specCheck !== false) card.specState = 'checking';
     // 計画を見てから実装させる（プロジェクトの設定 planGate で、挟むタスクを決める）。
     // 人が見ないで動くもの（予約で自動で始めるもの）・ソースを変えないもの・Pipeline・競争には挟まない
-    if (!skipSpecCheck && !readOnly && !relay && !compete) {
+    // 完了まで自動で進める（プロジェクトの設定 autopilot）: 開発が始まってからは人を待たないので、計画の確認も挟まない
+    if (this.autopilotFor(repo, { readOnly, noGit, relay, compete })) card.autopilot = Autopilot.newState();
+    if (!skipSpecCheck && !readOnly && !relay && !compete && !card.autopilot) {
       const text = [card.title, card.prompt, issue && issue.title, issue && issue.body].filter(Boolean).join('\n');
       const g = PlanGate.decide({ mode: this.store.repoSettings(repo).planGate, flagged: !!planReview, text });
       if (g) card.planGate = { state: 'planning', reason: g.reason, risk: g.risk, round: 0 };
@@ -2817,6 +2825,12 @@ class AgentManager extends EventEmitter {
     }
     // サブタスクがまだないとき、または前の回のサブタスクがすべて終わったあと（追加の指示で、もう一度分けるとき）
     if ((!st || st.phase === 'done') && plan && plan.length >= 2) {
+      // 完了まで自動で進めるとき: 分けるかはエージェントに任せ、提案のまま分けて進める（終わったら自動でマージ）
+      if (this.autopilotAnswers(c) && c.worktreePath && !c.readOnly) {
+        this.applySubtasks(c, this.cleanDelegates(c, plan), 'auto');
+        this.log(c, 'system', tr('完了まで自動: {who} の提案のとおり、サブタスクに分けて進めます', { who: agentShort(agentOf(c)) }));
+        return 'started';
+      }
       c.subtaskProposal = { items: this.cleanDelegates(c, plan), at: Date.now() };
       return 'proposed';
     }
@@ -5722,6 +5736,8 @@ class AgentManager extends EventEmitter {
       let relayNext = false;
       let relayTo;
       let autoGo = false;
+      let autoSettled = false; // 完了まで自動: レビュー待ち（または質問で止まった）になり、次へ進めてよい
+      const wasStopped = !!c.stopRequested;
       if (spawnError) {
         c.status = 'failed';
         c.error =
@@ -5794,6 +5810,8 @@ class AgentManager extends EventEmitter {
           this.log(c, 'question',tr('内容が詰まっていないので、開発を開始できません。{agentShort} の質問に下の欄から答えて、仕様を詰めてください（詰まったら、そのまま開発を始めます）', { agentShort: agentShort(agent) }));
           this.emit('awaiting', c);
           this.notify(c, 'awaiting', tr('仕様の確認: {title}', { title: c.title }), tr('内容が詰まっていないので、開発を開始できません。\n{v}', { v: c.lastText || '' }).trim());
+        } else if (c.awaitingReply && this.autopilotAnswers(c)) {
+          autoSettled = true; // 完了まで自動: 人に聞かず、自分で決めて進めてもらう（autopilotAfterRun）
         } else if (c.awaitingReply) {
           this.log(c, 'question',tr('{agentShort} が質問しています。下の欄から答えると、続きから進めます', { agentShort: agentShort(agent) }));
           this.emit('awaiting', c);
@@ -5802,6 +5820,9 @@ class AgentManager extends EventEmitter {
           // サブタスク: 自動でマージするときは知らせない（親が仕上げてから知らせる）
           const sp = this.subtaskParentOf(c);
           if (sp && sp.subtasks.merge === 'review') this.notify(c, 'review', tr('サブタスクの確認: {title}', { title: c.title }), tr('差分を確かめて、「親のタスクに取り込む」を押してください。{v}', { v: c.lastText || '' }).trim());
+        } else if (c.autopilot && this.autopilotActive(c) && !isChat(c)) {
+          // 完了まで自動: レビュー待ちで止めずに、テスト → レビュー → PR へ進める（autopilotAfterRun）
+          autoSettled = true;
         } else {
           if (isChat(c)) this.notify(c, 'awaiting', tr('返事: {title}', { title: c.title }), c.lastText || tr('{who} が返事をしました', { who: agentShort(agent) }));
           else if (plan && plan.limitMsg) this.notify(c, 'review', tr('ループの上限: {title}', { title: c.title }), plan.limitMsg);
@@ -5844,6 +5865,11 @@ class AgentManager extends EventEmitter {
       if (c.testFix?.running) {
         c.testFix.running = false;
         if (!c.awaitingReply) this.rerunTestsAfterFix(c).catch((err) => this.log(c, 'error', err.message));
+      }
+      // 完了まで自動: 止まらずに次へ進める。失敗・人が止めたときは、自動をやめて人に渡す
+      if (this.autopilotOf(c) && this.autopilotAfterRun(c, { settled: autoSettled, failed: c.status === 'failed', stopped: wasStopped })) {
+        this.pump();
+        return;
       }
       if (relayNext) return relayTo.parallel ? this.forkParallel(c, relayTo.parallel) : this.advanceRelay(c, relayTo.to);
       if (autoGo) {
@@ -6363,6 +6389,11 @@ class AgentManager extends EventEmitter {
     if (!c) return Promise.resolve({ behavior: 'deny', message: tr('タスクが見つかりません') });
     input = input && typeof input === 'object' ? input : {};
     if (toolName === 'AskUserQuestion') return this.askQuestion(c, input, toolUseId, signal);
+    // 完了まで自動で進めるとき: 開発が始まってからの承認は、すべて自動で許す
+    if (this.autopilotActive(c)) {
+      this.log(c, 'permission', tr('完了まで自動: 自動で許可しました: {toolName}  {summarizeInput}', { toolName, summarizeInput: summarizeInput(input) }));
+      return Promise.resolve({ behavior: 'allow', updatedInput: input });
+    }
     if ((c.alwaysAllow || []).includes(toolName)) {
       this.log(c, 'permission',tr('自動で許可しました: {toolName}  {summarizeInput}', { toolName, summarizeInput: summarizeInput(input) }));
       return Promise.resolve({ behavior: 'allow', updatedInput: input });
@@ -6403,6 +6434,11 @@ class AgentManager extends EventEmitter {
       }))
       .filter((q) => q.question);
     if (!questions.length) return Promise.resolve({ behavior: 'allow', updatedInput: input });
+    // 完了まで自動で進めるとき: 仕様の確認が終わったあとの質問は人に回さず、エージェントに決めてもらう
+    if (this.autopilotAnswers(c)) {
+      this.log(c, 'question', tr('完了まで自動: 質問には答えず、自分で決めて進めてもらいます: {v}', { v: questions.map((q) => q.question).join(' / ') }));
+      return Promise.resolve({ behavior: 'deny', message: tr('（完了まで自動で進めています）人への質問には答えられません。いちばん妥当だと思う案を自分で選んで、そのまま進めてください。') });
+    }
     return new Promise((resolve) => {
       const id = crypto.randomBytes(6).toString('hex');
       this.pending.set(id, { cardId: c.id, toolName: 'AskUserQuestion', input, resolve, kind: 'question', questions });
@@ -7113,6 +7149,13 @@ class AgentManager extends EventEmitter {
     return ghCli.pullRequestState({ url: c.prUrl, cwd: c.worktreePath || c.repoPath, gh: this.opts.ghPath });
   }
 
+  // PR をマージする（完了まで自動で進めるとき）。テストで差し替えられるようにメソッドにしておく
+  mergePullRequest(c) {
+    const host = IssueRef.reviewHostOf(c.prUrl);
+    if (host) return this.trackers.call(host, 'mergeMergeRequest', { repoPath: c.repoPath }, { url: c.prUrl });
+    return ghCli.mergePullRequest({ url: c.prUrl, cwd: c.worktreePath || c.repoPath, gh: this.opts.ghPath });
+  }
+
   // 落ちたチェックをやり直す（不安定なテスト）。テストで差し替えられるようにメソッドにしておく
   rerunChecks(c, checks) {
     const host = IssueRef.reviewHostOf(c.prUrl);
@@ -7199,6 +7242,8 @@ class AgentManager extends EventEmitter {
       await this.handleCiFailure(c);
       await this.updatePrReview(c, pr);
       await this.handleReviewComments(c, pr);
+      // 完了まで自動: CI が通った・CI がなければ、PR をマージする
+      if (c.autopilot && this.store.card(c.id)) await this.autopilotOnPr(c, pr);
       return false;
     }
 
@@ -7244,6 +7289,7 @@ class AgentManager extends EventEmitter {
     c.error = null;
     c.interrupted = null;
     c.mergedAt = c.prMergedAt;
+    if (c.autopilot) this.autopilotMerged(c);
     if (!wasDone) this.completed(c);
     else this.notify(c, 'done', this.prText(c, tr('PR がマージされました: {title}'), { title: c.title }), url);
     await this.deleteTaskSessions(c);
@@ -7269,6 +7315,7 @@ class AgentManager extends EventEmitter {
       // 新しくコンフリクトした。worktree があればアプリの中で解消できる
       if (c.worktreePath && ['review', 'failed'].includes(c.status) && base && !(c.conflict && !c.conflict.pr)) {
         if (!active) this.raisePrConflict(c, base);
+        if (c.autopilot) this.autopilotStop(c, this.prText(c, tr('PR がマージ先とコンフリクトしています')));
         this.log(c, 'error',this.prText(c, tr('PR が {base} とコンフリクトしています。「エージェントに解消してもらう」か「自分で解消する」で直して、PR を更新してください: {prUrl}'), { base, prUrl: c.prUrl }));
         this.notify(c, 'conflict', this.prText(c, tr('PR がコンフリクトしています: {title}'), { title: c.title }), c.prUrl);
       } else if (!c.worktreePath) {
@@ -7319,7 +7366,7 @@ class AgentManager extends EventEmitter {
     if (fr && !fr.seen && !fr.error && Date.now() - fr.at < FLAKY_RETRY_WAIT_MS) return;
     const flaky = this.flakyOf(c, ch);
     // 落ちたのが不安定なテストだけなら、エージェントに直させる前に、そのコミットで1回だけやり直す
-    if (!fr && flaky.length && flaky.length === ch.failed.length && this.store.repoSettings(c.repoPath).ciAutoFix !== false) {
+    if (!fr && flaky.length && flaky.length === ch.failed.length && (this.store.repoSettings(c.repoPath).ciAutoFix !== false || c.autopilot?.stage === 'ci')) {
       if (await this.retryFlakyChecks(c, ch, flaky)) return;
     }
     const blocked = await this.ciAutoFixBlock(c, ch);
@@ -7337,6 +7384,7 @@ class AgentManager extends EventEmitter {
       ? tr('CI の自動修正を {max} 回試しましたが、まだ失敗しています（{names}）: {url}', { max: CI_FIX_MAX_ATTEMPTS, names, url: c.prUrl })
       : tr('CI が失敗しました（{names}）: {url}', { names, url: c.prUrl }));
     this.notify(c, 'failed', tr('CI が失敗しました: {title}', { title: c.title }), flaky.length ? tr('{names}（不安定なテスト: {flaky}）', { names, flaky: flaky.join(', ') }) : names);
+    if (blocked === 'limit' && c.autopilot) this.autopilotStop(c, tr('CI の自動修正を {max} 回試しましたが、まだ失敗しています（{names}）', { max: CI_FIX_MAX_ATTEMPTS, names }));
     this.changed(c);
   }
 
@@ -7406,7 +7454,8 @@ class AgentManager extends EventEmitter {
 
   // 自動で直してはいけないときは、その理由（'limit' / 'off' / 'busy'）を返す
   async ciAutoFixBlock(c, ch) {
-    if (this.store.repoSettings(c.repoPath).ciAutoFix === false) return 'off';
+    // 完了まで自動で進めるタスクは、設定によらず CI の失敗を直してもらう
+    if (this.store.repoSettings(c.repoPath).ciAutoFix === false && !(c.autopilot && c.autopilot.stage === 'ci')) return 'off';
     if ((c.ciFix?.attempts || 0) >= CI_FIX_MAX_ATTEMPTS) return 'limit';
     return (await this.prBusy(c, ch.sha)) ? 'busy' : null;
   }
@@ -8330,6 +8379,7 @@ class AgentManager extends EventEmitter {
 }
 
 MergeQueue.install(AgentManager, { scriptPassed, scriptFailReason, isChat, isNoGit, SHARED_REL });
+Autopilot.install(AgentManager, { scriptPassed, scriptFailReason, isChat, isNoGit, inSpecCheck, truncate, SHARED_REL, providers });
 Overlap.install(AgentManager, { isChat, isNoGit });
 
 module.exports = { READ_ONLY_DISALLOWED_TOOLS, withReadOnlyNote, withProgressNote, PROGRESS_NOTE, withProgressFollowNote, PROGRESS_FOLLOW_NOTE, PROGRESS_TODO_NOTE, PROGRESS_TODO_FOLLOW_NOTE, relayStepsOf, whoLabel, AgentManager, isNoGit, toolResultText, toolResultImages, agentOf, promptWithSkill, buildRelayStepPrompt, buildComparePrompt, PERMISSION_TOOL, endsWithQuestion, SPEC_MARKER, withSpecCheck, stripSpecMarker, extractSpecQuestions, parseMarkdownQuestions, isOtherOption, withReplyLanguage, takeChromeCommand, isQuitInterrupt, SKILL_SUGGEST_PROMPT, SKILL_SUGGEST_REPEAT_NOTE, buildSkillSuggestPrompt, buildAfterDonePrompt, isChat, isSessionId, quoteForCmd, cleanBranchName, buildBranchNamePrompt, cleanModel, modelOf };

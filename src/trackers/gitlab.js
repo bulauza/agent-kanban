@@ -414,6 +414,14 @@ module.exports = {
     };
   },
 
+  /** MR をマージする（完了まで自動で進めるとき）。形は gh.mergePullRequest と同じ */
+  async mergeMergeRequest(ctx, { url }) {
+    const mr = parseMergeRequestUrl(url, ctx.config.baseUrl);
+    if (!mr) throw new Error(tr('この MR は、設定の「連携」の接続先のものではありません: {url}', { url }));
+    await api(ctx, `projects/${projectId(mr.project)}/merge_requests/${mr.iid}/merge`, { method: 'PUT', json: {} });
+    return { merged: true };
+  },
+
   /**
    * 落ちたジョブをやり直す（不安定なテストを、エージェントに直させる前に1回だけやり直すため）。形は gh.rerunChecks と同じ
    * ジョブの URL（/-/jobs/1）はそのジョブを、パイプラインの URL（/-/pipelines/1）は失敗したジョブをまとめてやり直す

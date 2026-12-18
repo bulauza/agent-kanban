@@ -145,6 +145,7 @@ See [usage.md](usage.md#update-issue-status-automatically) and [integrations.md]
 | Item | Description |
 | --- | --- |
 | Skill selected by default on a new task | The skill already selected when you open "+ New task" (for both plain language and Issues) |
+| Run to completion automatically | Tasks created after you turn this on ask you only the spec questions. After that they do not stop for approvals, questions, or plan review: they go through tests → another agent's review → PR → CI and merge automatically, ending in Done. If there is no CI, the PR is merged right after it is created. If something cannot be fixed, the PR cannot be created, or there is a conflict, the task stops and you are notified ([usage](usage.md#run-to-completion-automatically); off by default) |
 | Pin down the spec | If a new task is not specific enough, the agent asks questions to pin down the spec before development starts (on by default) |
 | Architecture decision records (ADR) | When a task is ready for review, the agent drafts what was chosen and why the alternatives were not. Approved drafts are written as numbered files in the ADR folder and committed to the task branch, and new tasks get a list of the ADRs with their first instruction (on by default) |
 | ADR folder | The folder in the repository where ADRs are written (`docs/adr` by default) |
