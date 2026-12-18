@@ -2093,3 +2093,36 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 .vc-design-row .vc-d-page { width: 180px; }
 .vc-design-row .err { color: var(--danger, #e5534b); }
 .vc-section { font-size: 13px; margin: 16px 0 4px; }
+
+/* 全部のリポジトリを1枚で見るボード（renderer/all-board-view.js）。--repo はリポジトリの色（all-board-model.js の colorsFor） */
+.repo-dot { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--repo, var(--muted)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--repo, var(--muted)) 25%, transparent); margin-right: 3px; }
+.repo-tab-all { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px; border: 1px solid var(--line-soft); border-radius: var(--radius-md); background: transparent; color: var(--muted); font: inherit; cursor: pointer; }
+.repo-tab-all:hover { border-color: var(--line-strong); color: var(--text); }
+.repo-tab-all.active { border-color: color-mix(in srgb, var(--accent) 60%, transparent); background: var(--accent-grad-soft); color: var(--text); font-weight: 600; }
+.all-board-view:not(.hidden) { display: flex; flex-direction: column; overflow: hidden; }
+.ab-head { flex: none; }
+.ab-stats { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.ab-stat { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ab-filters { flex: none; display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 4px; }
+.ab-filter { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px 3px 9px; border: 1px solid color-mix(in srgb, var(--repo) 55%, var(--line)); border-radius: var(--radius-pill); background: color-mix(in srgb, var(--repo) 12%, transparent); color: var(--text); font: inherit; font-size: 12.5px; cursor: pointer; }
+.ab-filter .ab-dot { width: 8px; height: 8px; }
+.ab-filter.off { opacity: 0.5; background: transparent; border-style: dashed; }
+.ab-filter.off .ab-filter-name { text-decoration: line-through; }
+.ab-hint { flex: none; margin: 4px 0 0; }
+.ab-board { padding: 10px 0 0; flex: 1; min-height: 0; }
+.ab-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--repo); flex: none; }
+.ab-card { position: relative; background: var(--panel-2); border: 1px solid var(--line); border-left: 4px solid var(--repo); border-radius: var(--radius-md); padding: 8px 10px; cursor: pointer; box-shadow: var(--shadow-1); transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-base) var(--ease-out); }
+.ab-card:hover, .ab-card:focus-visible { border-color: color-mix(in srgb, var(--repo) 60%, var(--line)); border-left-color: var(--repo); box-shadow: var(--shadow-2); outline: none; }
+.ab-card.needs-you { box-shadow: 0 0 0 1px color-mix(in srgb, var(--st-waiting) 45%, transparent), var(--shadow-1); }
+.ab-card-top { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-bottom: 4px; }
+.ab-repo { display: inline-flex; align-items: center; gap: 4px; max-width: 140px; padding: 0 7px; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--repo) 18%, transparent); color: var(--text); font-size: 11px; font-weight: 600; line-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ab-order { font-size: 10.5px; padding: 0 6px; border-radius: var(--radius-pill); background: color-mix(in srgb, var(--st-running) 18%, transparent); color: var(--st-running); font-weight: 700; white-space: nowrap; }
+.ab-title { font-size: 13px; line-height: 1.4; word-break: break-word; }
+.ab-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.ab-meta:empty { display: none; }
+.ab-branch { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 160px; }
+.ab-prio { width: auto; min-width: 0; flex: none; font-size: 11px; padding: 1px 4px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--panel); color: var(--text); cursor: pointer; }
+.ab-prio.prio-high { border-color: color-mix(in srgb, var(--err, #e5484d) 60%, var(--line)); color: var(--err, #e5484d); }
+.ab-prio.prio-low { color: var(--muted); }
+.ab-more { text-align: center; padding: 6px 0 2px; }
+.ib-repo .repo-dot, .tl-label .repo-dot, .tl-link .repo-dot, .tl-group-head .repo-dot { margin-right: 2px; }

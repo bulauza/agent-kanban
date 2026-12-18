@@ -149,7 +149,7 @@ function seedRecentRepoPaths(settings, cards) {
   return cleanRecentRepoPaths(seeded);
 }
 
-const MAX_REPO_TABS = 3; // 画面上部のタブで同時に開いておけるリポジトリの数
+const MAX_REPO_TABS = 5; // 画面上部のタブで同時に開いておけるリポジトリの数（全部のリポジトリのボードでまとめて見られるので、3 から広げた）
 
 // タブで開いているリポジトリ一覧を整える（空・重複を捨てる。今のリポジトリは必ず入れて、上限まで）
 function cleanRepoTabs(list, current, max = MAX_REPO_TABS) {

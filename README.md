@@ -48,7 +48,7 @@ A desktop app (Electron, Mac / Windows / Linux) that runs AI coding-agent CLIs (
 - **You stay in charge** — check the diff before you merge or open a PR. With Claude Code, Codex, and Cursor, you also approve actions on the card.
 - **Less waiting on people** — approvals and questions from every repository on one screen, handled with the keyboard, and a timeline that shows where tasks waited.
 - **One task, one worktree** — each task gets its own git worktree and branch, so tasks never collide with each other or with your working tree.
-- **Several repositories at once** — keep up to 3 repositories open as tabs; switching tabs does not stop anything.
+- **Several repositories at once** — keep up to 5 repositories open as tabs; switching tabs does not stop anything. "All" shows every open repository's cards on one board, colored by repository.
 - **The CLIs you already use** — Claude Code, Codex CLI, Antigravity CLI, Gemini CLI, Cursor CLI, OpenCode, Copilot CLI, Amp, Pi, and Droid, with the sign-in and settings you have today.
 - **Mac ⇄ Windows remote control** — run agents on one PC and operate the same board from the other: approve, answer questions, send instructions, and merge.
 - **Local by design** — board state stays on your machine. There is no external server. Services you connect are reached directly from your machine.
@@ -150,7 +150,7 @@ When a task is large, the agent can propose splitting it into subtasks. They bra
 
 ### Run several repositories in parallel
 
-Repositories open as tabs (up to 3). Switching tabs does not stop tasks in the other repositories. A tab that is not selected shows **how many tasks are running** (blue) and **how many tasks are waiting for you** (approval, a question, and so on, in orange), so you can see which repository needs you from the tabs alone. The limit on how many tasks run at once (the setting for how many to run at once) is shared across every repository.
+Repositories open as tabs (up to 5). Switching tabs does not stop tasks in the other repositories. A tab that is not selected shows **how many tasks are running** (blue) and **how many tasks are waiting for you** (approval, a question, and so on, in orange), so you can see which repository needs you from the tabs alone. The limit on how many tasks run at once (the setting for how many to run at once) is shared across every repository. With two or more tabs, **All** at the left of the tabs shows the cards of every open repository on one board (Todo, Running, Review, Done), each card colored by its repository. Cards waiting for you come first, then higher priority; you can change priority on the card, and queued cards show their place in line across all repositories. Clicking a card opens it in its repository's tab. The timeline can also show all repositories.
 
 ![Switching between repository tabs while tasks keep running in the others](docs/images/en/feature-repos.gif)
 

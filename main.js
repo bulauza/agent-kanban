@@ -343,10 +343,16 @@ function sendMain(channel, payload) {
 
 // 承認と質問の受信箱は、タブを開いていないものも含めて全部のリポジトリから集める（src/inbox.js）
 const Inbox = require('./src/inbox');
+const AllBoardModel = require('./renderer/all-board-model');
 function boardState() {
   const { cleanRepoTabs, repoTabSummary } = require('./src/store');
-  const repoTabs = repoTabSummary(cleanRepoTabs(store.settings.repoTabs, store.settings.repoPath), store.cards, store.settings);
-  return { settings: store.settings, repoTabs, issueProviders: trackersRegistry.issueProviderMeta(), trackerStatus: trackers.statusMap(), cards: agents.publicCards(store.settings.repoPath), totalCostUsd: store.totalCost(store.settings.repoPath), notifications: agents.listNotifications(store.settings.repoPath), schedules: store.schedulesOf(store.settings.repoPath).map((x) => (scheduler && scheduler.isWaitingIdle(x.id) ? { ...x, waitingIdle: true } : x)), cycles: store.cyclesOf(store.settings.repoPath), play: store.play, boardColumns: boardColumnsState(store.settings.repoPath), repoMap: agents.repoMapStatus(store.settings.repoPath), inbox: Inbox.collect(store.cards) };
+  const tabPaths = cleanRepoTabs(store.settings.repoTabs, store.settings.repoPath);
+  const repoTabs = repoTabSummary(tabPaths, store.cards, store.settings);
+  // 全部のリポジトリのボード・タイムライン用に、今のリポジトリ以外のタブのカードも渡す（重い項目は外す。renderer/all-board-model.js）
+  const tabCards = tabPaths.filter((p) => p !== store.settings.repoPath).flatMap((p) => agents.publicCards(p).map(AllBoardModel.slimCard));
+  // runningAll: 同時に動かす数の上限は全部のリポジトリで共有するので、画面の「実行中 N/上限」は全部を数える
+  const runningAll = store.cards.filter((c) => c.status === 'running' && c.kind !== 'chat').length;
+  return { settings: store.settings, repoTabs, tabCards, runningAll, issueProviders: trackersRegistry.issueProviderMeta(), trackerStatus: trackers.statusMap(), cards: agents.publicCards(store.settings.repoPath), totalCostUsd: store.totalCost(store.settings.repoPath), notifications: agents.listNotifications(store.settings.repoPath), schedules: store.schedulesOf(store.settings.repoPath).map((x) => (scheduler && scheduler.isWaitingIdle(x.id) ? { ...x, waitingIdle: true } : x)), cycles: store.cyclesOf(store.settings.repoPath), play: store.play, boardColumns: boardColumnsState(store.settings.repoPath), repoMap: agents.repoMapStatus(store.settings.repoPath), inbox: Inbox.collect(store.cards) };
 }
 
 // 留守のあいだのまとめ。タブで開いているリポジトリのカードを、優先順にまとめる
