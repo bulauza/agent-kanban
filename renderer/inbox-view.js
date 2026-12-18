@@ -4,6 +4,7 @@
 // 画面の部品（api・esc・icon・questionItemsHtml など）は renderer.js のものを使う。それらは関数の中でだけ触る。
 //
 // 境界: window.InboxView = { render(), onKey(e), count(board) }
+/* global repoColor */
 /* global api, icon, esc, $, state, toast, Inbox, questionItemsHtml, collectAnswers, specAnswerMessage, agentShort, repoFolderName,
    setView, select, card, afterRepoChanged, remoteClient, viewingHost */
 (function (root) {
@@ -33,7 +34,7 @@
   function metaHtml(it) {
     const c = it.card;
     const repo = c.repoPath ? repoFolderName(c.repoPath) : '';
-    return `<div class="ib-meta">${repo ? `<span class="ib-repo" title="${esc(c.repoPath)}">${icon('folder')}${esc(repo)}</span>` : ''}<a class="ib-task" data-ib-open="${esc(c.id)}" title="${esc(tr('タスクを開く（O）'))}">${esc(c.title || tr('(無題)'))}</a><span class="ib-agent muted small">${esc(agentShort(c.agent || 'claude'))}</span></div>`;
+    return `<div class="ib-meta">${repo ? `<span class="ib-repo" title="${esc(c.repoPath)}">${typeof repoColor === 'function' ? `<span class="repo-dot" style="--repo:${repoColor(c.repoPath)}"></span>` : icon('folder')}${esc(repo)}</span>` : ''}<a class="ib-task" data-ib-open="${esc(c.id)}" title="${esc(tr('タスクを開く（O）'))}">${esc(c.title || tr('(無題)'))}</a><span class="ib-agent muted small">${esc(agentShort(c.agent || 'claude'))}</span></div>`;
   }
   const kbd = (k) => `<kbd>${k}</kbd>`;
 

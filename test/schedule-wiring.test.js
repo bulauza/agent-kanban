@@ -183,9 +183,9 @@ test('main.js: 通知のクリックはカードがあるときだけ card:focus
   const fn = src.slice(src.indexOf('async function showTaskInMain('), src.indexOf('function setupTray()'));
   assert.match(fn, /fs\.existsSync\(plan\.openRepo\)/);
   const click = fn.slice(fn.indexOf('// カードが画面に届いてから開く'));
-  assert.match(click, /if \(plan\.focusId\) send\('card:focus', plan\.focusId\)/);
+  assert.match(click, /if \(plan\.focusId\) sendMain\('card:focus', plan\.focusId\)/);
   // カードが画面に届いてから開く
-  assert.ok(click.indexOf("send('board:changed'") < click.indexOf("send('card:focus'"));
+  assert.ok(click.indexOf("send('board:changed'") < click.indexOf("sendMain('card:focus'"));
 });
 
 test('preload: 4つの操作を公開し、2引数でも { id, ... } の1引数でも同じ形でハンドラへ渡す', () => {

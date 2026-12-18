@@ -11,13 +11,18 @@ The first time you start the app (before any repository has been opened), a "Wel
 - Speech bubbles then walk you through **create a task → approve → review the diff → merge**. The task's instructions are filled in for you. If no approval is requested (for example, with a permission mode that allows everything), that step is skipped. "✕" on the bubble stops the practice. You can delete the practice folder any time
 
 ## Move between repositories with tabs
-The repository area at the top left is a set of tabs, and you can keep **up to 3** repositories open.
+The repository area at the top left is a set of tabs, and you can keep **up to 5** repositories open.
 
 - Click a tab to switch to that repository's board
-- The "+" on the right opens a repository in a new tab (choose from recently opened, a folder, a clone, or a new repository). If 3 are open, close a tab first
+- The "+" on the right opens a repository in a new tab (choose from recently opened, a folder, a clone, or a new repository). If 5 are open, close a tab first
 - Click the current tab again to replace its repository with another
 - Close a tab with its "×". Closing or switching does not stop tasks running in that repository. Other tabs show the number of running tasks (blue) and tasks waiting for you (yellow)
 - The base branch setting is remembered per repository and comes back when you switch tabs. Open tabs are still there at the next launch
+- With two or more tabs, **All** appears at the left of the tabs (you can also open it from "All repositories" in the menu). It shows the cards of every open repository on one board (Todo, Running, Review, Done)
+  - The bar on the left of each card and its label use the repository's color (the same color is used on the tabs, in Approvals & questions, and on the timeline). Click a label at the top to hide or show that repository
+  - In each column, cards waiting for you come first, then higher priority, then newer. You can change priority on the card. Queued cards show their place in line across all repositories (the limit on tasks running at once is shared by all repositories)
+  - The Done column shows the 30 newest. Click a card to switch to its repository's tab and open its details
+  - On the timeline, choose "All repositories" to list tasks from every repository and group them "By repository"
 
 ## Use a folder not managed by git (video production and so on)
 For work that is not code (making videos or documents, for example), you can open a folder that is not managed by git as it is.
@@ -635,6 +640,7 @@ When a task enters "Done", if there are **tasks with similar work** among earlie
 - **Columns move automatically**: Todo → Running (including Queued) → Review (including errors) → Done
 - **Approve on the card**: actions that need permission appear on the card as "Waiting for approval". Choose **Allow / Deny / Always allow for this task** right there. Desktop notifications also appear
 - **Detail panel**: opens when you click a card. Drag its left edge to change the width (the width is remembered; double-click to restore it). Click an empty part of the board on the left to close it. Its contents are as follows
+  - Open in a separate window: the "Open in a separate window" button to the right of the title opens a window that shows only that task's details. With two screens, it opens filling the screen that does not have the main window, so you can read the diff, browser, and chat large on the second screen while watching the board on the first. The card on the board gets a mark; clicking it brings that window to the front. The task stays in its window when you switch repository tabs. "Move back to the main window" closes the window and opens the task in the main window's detail panel. Discarding the task closes its window too
   - The top two rows: the first is the title (shortened with "…" if it does not fit on one line; hover for the full text), and the second has buttons (start, stop, merge, discard, and so on). The height is fixed. The Pipeline, overall progress, and competition candidates are on the "Progress" tab, the list of subtasks is on the "Subtasks" tab, and interruptions, errors, conflicts, and subtask proposals appear at the end of the "Chat" tab
   - Chat: your instructions and the agent's replies. For screenshots and other images the agent captured while checking its work, the last one of each exchange (what it finally looked like) appears after the reply (earlier ones are under "Earlier images")
   - Log: the agent's remarks and tool calls and results stream in real time

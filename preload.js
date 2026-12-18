@@ -227,6 +227,13 @@ contextBridge.exposeInMainWorld('api', {
   onBoard: (cb) => ipcRenderer.on('board:changed', (_e, d) => cb(d)),
   onLog: (cb) => ipcRenderer.on('card:log', (_e, d) => cb(d)),
   onFocus: (cb) => ipcRenderer.on('card:focus', (_e, id) => cb(id)),
+  // タスクの詳細を別のウィンドウで開く・別ウィンドウで出しているタスクの一覧・別ウィンドウの中で開いたタスク・別ウィンドウを閉じる（back: メインで開き直す）
+  openPopout: (id) => call('popout:open', id),
+  popouts: () => call('popout:list'),
+  setPopoutCard: (id) => call('popout:setCard', id),
+  closePopout: (opts) => call('popout:close', opts || {}),
+  onPopouts: (cb) => ipcRenderer.on('popout:changed', (_e, ids) => cb(ids)),
+  onPopoutBack: (cb) => ipcRenderer.on('popout:back', (_e, d) => cb(d)),
   remoteStatus: () => call('remote:status'),
   remoteHostInfo: () => call('remote:hostInfo'),
   remoteKeyStatus: (p) => call('remote:keyStatus', p || {}),

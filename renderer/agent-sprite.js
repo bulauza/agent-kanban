@@ -715,7 +715,9 @@
     const r = grid(ctx, u, 0, oy);
     ctx.clearRect(0, 0, w, h);
     const mood = info.mood;
-    if (info.cheer != null && !info.still) {
+    if (info.handoff && !info.still) {
+      drawHandoff(r, info.handoff, info, f, th);
+    } else if (info.cheer != null && !info.still) {
       // 喜ぶ動き: 大きく跳ねて手を振る。始まりと着地で光を飛ばす
       const pose = cheerPose(info.cheer);
       const fresh = m.cheerSeen !== info.cheer; // 同じコマを描き直すときは、光を二重に飛ばさない
@@ -725,7 +727,7 @@
       drawCharacter(r, 1, 6 - pose.dy, info.kind, info.color, 'done', f, th, { wave: pose.wave });
       if (pose.star) for (let i = 0; i < 3; i++) r(1 + ((i * 5 + info.cheer) % 13), 1 + ((i * 3 + info.cheer) % 4), 1, 1, PARTY[(i + info.cheer) % PARTY.length]);
     } else (MINI[info.scene] || MINI.quest)(r, info, mood, f, th);
-    drawBubble(r, 11, -0.5, info.cheer != null && !info.still ? 'done' : mood, info.tool, f, th);
+    if (!(info.handoff && !info.still)) drawBubble(r, 11, -0.5, info.cheer != null && !info.still ? 'done' : mood, info.tool, f, th);
     // 右側: 今の作業と、TODO のマス
     const x0 = 24 * u + 6;
     const tw = w - x0 - 4;
@@ -1275,6 +1277,102 @@
     return Math.max(0, k);
   }
 
+  // ---- 受け渡し（Pipeline の次の工程・エージェントの交代はバトンを渡す。差し戻しは紙を持って戻ってくる） ----
+  const HANDOFF_FRAMES = 20; // 90ms のコマで、1.8 秒ほど
+  // カードの「受け渡しに関わる状態」。記録は取らず、前と今の状態をくらべるだけに使う
+  // c: ボードのカード、who: { kind, color }（characterFor の結果）
+  function handoffSnapshot(c, who) {
+    if (!c) return null;
+    const r = c.relay || null;
+    const hist = r && Array.isArray(r.history) ? r.history : [];
+    const last = hist.length ? hist[hist.length - 1] : null;
+    return {
+      id: c.id,
+      index: r && Number.isInteger(r.index) ? r.index : null,
+      hist: hist.length,
+      lastResult: last && last.result ? last.result : null,
+      agent: c.agent || '',
+      persona: c.persona && c.persona.id ? c.persona.id : '',
+      sendBacks: Number(c.sendBacks) || 0,
+      kind: who && who.kind,
+      color: who && who.color,
+    };
+  }
+  /**
+   * 前の状態と今の状態をくらべて、出す受け渡しを決める（純粋な関数）
+   * @returns {null | { type: 'baton'|'sendback', fromKind, fromColor, toKind, toColor }}
+   *   sendback（差し戻し）: Pipeline の判定が fail・前の工程に戻った・レビューから追加の指示で差し戻した
+   *   baton（バトン）: Pipeline が次の工程に進んだ・エージェント（または人物）が替わった
+   *   前の状態がない（初めて見るカード・読み込んだだけ）ときは null
+   */
+  function handoffBetween(prev, next) {
+    if (!prev || !next || prev.id !== next.id) return null;
+    const grew = next.hist > prev.hist;
+    const back = next.sendBacks > prev.sendBacks || (grew && next.lastResult === 'fail') || (grew && next.index != null && prev.index != null && next.index < prev.index);
+    const forward = next.index != null && prev.index != null && next.index > prev.index;
+    const switched = next.agent !== prev.agent || next.persona !== prev.persona;
+    const type = back ? 'sendback' : forward || switched ? 'baton' : null;
+    if (!type) return null;
+    return { type, fromKind: prev.kind, fromColor: prev.color, toKind: next.kind, toColor: next.color };
+  }
+  // k: 始まってからのコマ数 → 1コマごとの位置（マス）。終わったら null
+  //   baton: { from: 渡す側の x（見えないとき null）, to: 受ける側の x（見えないとき null）, baton: { x, y } }
+  //   sendback: { to: x, dy: 跳ねる高さ, walking: 歩いているか, paper: true }
+  function handoffPose(type, k) {
+    if (!Number.isInteger(k) || k < 0 || k >= HANDOFF_FRAMES) return null;
+    if (type === 'sendback') {
+      return { to: k < 10 ? 24 - Math.round((23 * k) / 9) : 1, dy: k >= 10 && k < 18 ? [0, 1, 2, 2, 1, 0, 1, 0][k - 10] : 0, walking: k < 10, paper: true };
+    }
+    const from = k < 12 ? 1 : 1 - (k - 12) * 3;
+    const to = k < 6 ? 24 - Math.round((11 * k) / 5) : k < 14 ? 13 : 13 - Math.round((12 * (k - 14)) / 5);
+    const bx = k < 6 ? from + 9 : k < 12 ? 10 + Math.round((2 * (k - 6)) / 5) : to - 2;
+    return { from: from > -10 ? from : null, to: to < 24 ? to : null, baton: { x: bx, y: 10 } };
+  }
+  const handoffs = new Map(); // カードの id → { at: 始めたときのコマ, ...handoffBetween の結果 }
+  /** カードのキャラクターに受け渡しの動きをさせる（ボードのカードの mini に出る） */
+  function handoff(id, h) {
+    if (!id || !h || !h.type) return false;
+    handoffs.set(String(id), { ...h, at: frame });
+    return true;
+  }
+  // 描くときの値: { type, k, ...h }。終わったら null
+  function handoffOf(id) {
+    const h = handoffs.get(id);
+    if (!h) return null;
+    const k = frame - h.at;
+    if (k >= HANDOFF_FRAMES) {
+      handoffs.delete(id);
+      return null;
+    }
+    return { ...h, k: Math.max(0, k) };
+  }
+  function handoffActive(id) {
+    return !!handoffOf(String(id));
+  }
+  function drawPaper(r, x, y, th) {
+    r(x, y, 5, 6, '#ffffff');
+    r(x, y, 5, 1, th.line);
+    r(x, y + 5, 5, 1, th.line);
+    r(x, y, 1, 6, th.line);
+    r(x + 4, y, 1, 6, th.line);
+    r(x + 1, y + 2, 3, 1, th.err);
+    r(x + 1, y + 4, 2, 1, th.muted);
+  }
+  function drawHandoff(r, h, info, f, th) {
+    const p = handoffPose(h.type, h.k);
+    if (!p) return;
+    r(0, 17, 24, 1, th.line); // 床
+    if (h.type === 'sendback') {
+      drawCharacter(r, p.to, 6 - p.dy, h.toKind, h.toColor, info.mood, f, th, { flip: true, walking: p.walking });
+      drawPaper(r, p.to - 4, 9 - p.dy, th);
+      return;
+    }
+    if (p.from != null) drawCharacter(r, p.from, 6, h.fromKind, h.fromColor, 'idle', f, th);
+    if (p.to != null) drawCharacter(r, p.to, 6, h.toKind, h.toColor, info.mood, f, th, { walking: h.k < 6 });
+    r(p.baton.x, p.baton.y, 3, 1, th.warn);
+    r(p.baton.x, p.baton.y + 1, 3, 1, shade(th.warn, -0.35));
+  }
+
   // ---------- 動かす ----------
   // カードごとの動きの記憶（ボードを描き直して Canvas が作り直されても、位置や光を引き継ぐ）
   const memory = new Map();
@@ -1330,7 +1428,10 @@
       const info = source(cv.dataset.id);
       if (!info) continue;
       info.still = still;
-      if (cv.dataset.sprite !== 'stage') info.cheer = cheerFrameOf(cv.dataset.id);
+      if (cv.dataset.sprite !== 'stage') {
+        info.cheer = cheerFrameOf(cv.dataset.id);
+        info.handoff = handoffOf(cv.dataset.id);
+      }
       const dpr = window.devicePixelRatio || 1;
       const W = Math.round(rect.width * dpr);
       const H = Math.round(rect.height * dpr);
@@ -1367,5 +1468,5 @@
     if (typeof window !== 'undefined') paint(false);
   }
 
-  return { SCENES, SCENE_SETTINGS, CHEER_FRAMES, cheerPose, cheer, decorFor, setLevel, cleanScene, sceneFor, dancePose, AGENT_COLORS, CHARACTER_KINDS, CHARACTER_COLORS, randomCharacter, characterFor, drawCharacter, readTheme, colorFor, toolKind, moodOf, progressOf, shade, fitText, start, drawNow };
+  return { SCENES, SCENE_SETTINGS, CHEER_FRAMES, cheerPose, cheer, HANDOFF_FRAMES, handoffSnapshot, handoffBetween, handoffPose, handoff, handoffActive, decorFor, setLevel, cleanScene, sceneFor, dancePose, AGENT_COLORS, CHARACTER_KINDS, CHARACTER_COLORS, randomCharacter, characterFor, drawCharacter, readTheme, colorFor, toolKind, moodOf, progressOf, shade, fitText, start, drawNow };
 });

@@ -201,6 +201,25 @@ function defaultTaskRef(s = state.board.settings || {}) {
 
 const state = { board: { settings: {}, cards: [] }, repoOpenMode: 'replace', selected: null, tab: 'chat', logs: new Map(), logsVersion: new Map(), logsLoading: new Map(), headSig: '', relayOpen: new Set(), chartZoom: null, view: AppView.loadView(localStorage) };
 const $ = (id) => document.getElementById(id);
+// タスクの詳細を別のウィンドウで開いたとき（index.html?popout=<ID>。renderer/popout.js）: ボードを出さず、そのタスクの詳細だけを出す
+const POPOUT_ID = Popout.parsePopout(location.search);
+// メインのウィンドウ: 別ウィンドウで出しているタスクの ID（ボードでそのカードを押したら、そのウィンドウを前に出す）
+const poppedOut = new Set();
+const isPoppedOut = (id) => !POPOUT_ID && poppedOut.has(id);
+state.popoutId = POPOUT_ID; // select からも見る
+state.poppedOut = POPOUT_ID ? null : poppedOut;
+if (POPOUT_ID) {
+  document.body.classList.add('popout');
+  state.view = 'kanban'; // 保存はしない（メインのウィンドウの画面の選択を変えない）
+  // 別ウィンドウには、ほかのリポジトリのタブのタスクも popoutCards で届く。カードとして扱えるよう cards に足す
+  let board = state.board;
+  Object.defineProperty(state, 'board', {
+    get: () => board,
+    set: (b) => {
+      board = Popout.mergePopoutCards(b);
+    },
+  });
+}
 // index.html の data-icon="名前" の場所に、モノクロの SVG アイコンを入れる（icons.js）
 for (const el of document.querySelectorAll('[data-icon]')) el.outerHTML = icon(el.dataset.icon, el.className);
 
@@ -896,9 +915,10 @@ function priorityOptionsHtml(sel) {
 // 待機中のタスクを、優先度の低い実行中のタスクに席を譲ってもらって今すぐ始められるか（同時に動かす数の上限で待っているとき）
 function canStartNow(c) {
   if (!c || c.status !== 'queued' || isChat(c)) return false;
-  const cards = state.board.cards || [];
-  const running = cards.filter((x) => x.status === 'running' && !isChat(x));
-  if (running.length < (Number(state.board.settings.maxParallel) || 1)) return false;
+  // 席を譲れるのは、ほかのリポジトリで動いているタスクも同じ（src/agent.js の startNow は全部のリポジトリから選ぶ）
+  const running = allCards().filter((x) => x.status === 'running' && !isChat(x));
+  // 上限は全部のリポジトリで共有（ほかのリポジトリで動いている分も数える）
+  if (Math.max(running.length, globalRunning()) < (Number(state.board.settings.maxParallel) || 1)) return false;
   const yieldable = running.filter((x) => !x.afterDone && !x.yielding && !x.conflict);
   return !!Priority.pickYield(yieldable, c.priority);
 }
@@ -916,6 +936,7 @@ function cardHtml(c) {
       <div class="card-top">
         ${badgeHtml(c)}
         ${priorityChipHtml(c)}
+        ${isPoppedOut(c.id) ? Popout.cardMarkHtml(icon) : ''}
         ${isUnreadChat(c) ? tr('<span class="unread-chip" title="まだ読んでいない返事があります">未読</span>') : ''}
         ${since ? `<span class="elapsed" data-since="${since}">${elapsed(since)}</span>` : ''}
       </div>
@@ -999,6 +1020,9 @@ function spriteInfo(c) {
   else label = tr('開始を待っています');
   const detail = progress.now ? `▶ ${progress.now}` : c.lastMessage && mood !== 'done' ? plainText(c.lastMessage) : '';
   const { kind, color } = AgentSprite.characterFor({ agent: agentOf(c), persona: c.persona, character: c.character });
+  // 受け渡しのアニメのあいだは、ひとことを入れ替える
+  const hand = AgentSprite.handoffActive(c.id) ? handoffTypes.get(c.id) : null;
+  if (hand) label = hand === 'sendback' ? tr('差し戻されて戻ってきました') : tr('バトンを渡しました');
   const scene = AgentSprite.sceneFor(state.board.settings && state.board.settings.progressScene, c.id);
   return { mood, tool, label, detail, progress, kind, color, scene };
 }
@@ -1101,7 +1125,7 @@ function targetOpts() {
 
 // 左上のリポジトリのタブ（側ごとに MAX_REPO_TABS まで）
 // 遠隔操作中は、ホストのタブ（接続先の名前付き）と、このマシンのタブを並べる。このマシンのタブはホストには出ない
-const MAX_REPO_TABS = 3;
+const MAX_REPO_TABS = 5; // src/store.js と同じ
 function repoTabsList() {
   const repo = state.board.settings.repoPath || '';
   const host = viewingHost();
@@ -1112,6 +1136,44 @@ function repoTabsList() {
 // 側ごとのタブ（remote: true ならホスト）
 function sideTabs(remote) {
   return repoTabsList().filter((t) => t.remote === !!remote);
+}
+// 今見ている側のタブ（遠隔操作中は、ホストかこのマシンの片方。ボードのカードはその側のものだけ届く）
+function viewTabs() {
+  return remoteClient() ? sideTabs(viewingHost()) : repoTabsList();
+}
+// リポジトリの色（全部のリポジトリのボード・タブ・承認と質問・タイムラインで同じ色）。見ている側のタブどうしは重ならない
+function repoColor(path) {
+  return AllBoardModel.colorsFor(viewTabs().map((t) => t.path))(path);
+}
+// 見ている側のタブで開いている、全部のリポジトリのカード（今のリポジトリ＋ほかのタブ）
+function allCards() {
+  const own = state.board.cards || [];
+  const ids = new Set(own.map((c) => c.id));
+  return own.concat((state.board.tabCards || []).filter((c) => c && !ids.has(c.id)));
+}
+// 動いているタスクの数（同時に動かす数の上限は全部のリポジトリで共有するので、全部を数える。古いホストは今のリポジトリだけ）
+function globalRunning() {
+  if (Number.isFinite(state.board.runningAll)) return state.board.runningAll;
+  return allCards().filter((c) => c.status === 'running' && !isChat(c)).length;
+}
+// ほかのリポジトリのカードを開く（そのリポジトリのタブに切り替えてから）
+async function openCardInRepo(id, repoPath) {
+  // 別ウィンドウで出しているタスクは、タブを切り替えずにそのウィンドウを前に出す
+  if (isPoppedOut(id)) return focusPopout(id);
+  try {
+    if (repoPath && repoPath !== state.board.settings.repoPath) {
+      const tabs = (state.board.repoTabs || []).map((t) => t.path);
+      const opts = remoteClient() ? { remote: !!viewingHost() } : {};
+      if (tabs.includes(repoPath)) await api.switchRepoTab(repoPath, opts);
+      else await api.openRepo(repoPath, opts);
+      await afterRepoChanged();
+    }
+    setView('kanban');
+    if (card(id)) select(id);
+    else toast(tr('タスクが見つかりません'));
+  } catch (e) {
+    toast((e && e.message) || String(e));
+  }
 }
 function renderRepoTabs() {
   const rc = remoteClient();
@@ -1126,8 +1188,12 @@ function renderRepoTabs() {
     $('repoPick').onclick = () => chooseRepo({ tab: 'replace' });
     return;
   }
+  // 見ている側のタブが2つ以上なら、タブにリポジトリの色を付け、左に「すべて」（全部のリポジトリのボード）を出す
+  const mine = viewTabs();
+  const colored = mine.length > 1;
+  const allHtml = colored ? `<button class="repo-tab-all${state.view === 'all' ? ' active' : ''}" id="repoTabAll" type="button" aria-pressed="${state.view === 'all'}" title="${esc(tr('全部のリポジトリのカードを、1枚のボードで見ます'))}">${icon('layers')}<span>${esc(tr('すべて'))}</span></button>` : '';
   const tabHtml = (t) => {
-    const on = t.active;
+    const on = t.active && state.view !== 'all';
     const own = tabs.filter((x) => x.remote === t.remote);
     const badges = on
       ? ''
@@ -1136,7 +1202,7 @@ function renderRepoTabs() {
     const tip = on ? tr('{where}{path}\nクリックで、このタブのリポジトリを切り替えます', { where, path: (t.path) }) : tr('{where}{path}\nクリックでこのリポジトリに切り替えます', { where, path: (t.path) });
     const tipAll = t.noGit ? tr('{tip}\n（git で管理していないフォルダ。タスクはこのフォルダで直接動きます）', { tip }) : tip;
     return `<div class="repo-tab${on ? ' active' : ''}${rc && !t.remote ? ' local' : ''}" data-path="${esc(t.path)}" data-remote="${t.remote ? '1' : ''}" role="tab" aria-selected="${on}">
-          <button class="repo-tab-main" title="${esc(tipAll)}">${icon('folder')}<span class="repo-tab-name">${esc(repoFolderName(t.path))}</span>${badges}</button>
+          <button class="repo-tab-main" title="${esc(tipAll)}">${colored ? `<span class="repo-dot" style="--repo:${repoColor(t.path)}"></span>` : icon('folder')}<span class="repo-tab-name">${esc(repoFolderName(t.path))}</span>${badges}</button>
           ${own.length > 1 || (rc && tabs.length > 1) ? tr('<button class="repo-tab-close" title="タブを閉じる（動いているタスクは止まりません）" aria-label="タブを閉じる">{v}</button>', { v: (icon('x')) }) : ''}
         </div>`;
   };
@@ -1146,16 +1212,19 @@ function renderRepoTabs() {
   const full = rc ? hostTabs.length >= MAX_REPO_TABS && localTabs.length >= MAX_REPO_TABS : tabs.length >= MAX_REPO_TABS;
   const localHtml = rc && localTabs.length ? tr('<span class="repo-host local" title="このマシンのリポジトリです。ホストには表示されません">{v}<span class="repo-host-name">このマシン</span></span>', { v: (icon('folder')) }) : '';
   el.innerHTML =
+    allHtml +
     (rc ? (hostTabs.length ? hostHtml + hostTabs.map(tabHtml).join('') : '') + localHtml + localTabs.map(tabHtml).join('') : tabs.map(tabHtml).join('')) +
     tr('<button class="repo-tab-add" id="repoTabAdd" {v} title="{v2}" aria-label="新しいタブでリポジトリを開く">{v3}</button>', { v: (full ? 'disabled' : ''), v2: (full ? tr('タブは {MAX_REPO_TABS} つまでです。タブを閉じてから開いてください', { MAX_REPO_TABS }) : tr('新しいタブでリポジトリを開く')), v3: (icon('plus')) });
   el.querySelectorAll('.repo-tab').forEach((tab) => {
     const p = tab.dataset.path;
     const remote = !!tab.dataset.remote;
     const active = tab.classList.contains('active');
-    tab.querySelector('.repo-tab-main').onclick = () => (active ? chooseRepo({ tab: 'replace', target: remote ? 'host' : 'local' }) : switchRepoTab(p, remote));
+    // 全部のリポジトリのボードを見ているときは、押したタブのリポジトリのボードに戻る
+    tab.querySelector('.repo-tab-main').onclick = () => (state.view === 'all' ? (setView('kanban'), p !== state.board.settings.repoPath && switchRepoTab(p, remote)) : active ? chooseRepo({ tab: 'replace', target: remote ? 'host' : 'local' }) : switchRepoTab(p, remote));
     const x = tab.querySelector('.repo-tab-close');
     if (x) x.onclick = (e) => (e.stopPropagation(), closeRepoTab(p, remote, active));
   });
+  if ($('repoTabAll')) $('repoTabAll').onclick = () => setView(state.view === 'all' ? 'kanban' : 'all');
   $('repoTabAdd').onclick = () => !full && chooseRepo({ tab: 'new', target: rc ? (onHost && hostTabs.length < MAX_REPO_TABS) || localTabs.length >= MAX_REPO_TABS ? 'host' : 'local' : undefined });
 }
 
@@ -1233,6 +1302,7 @@ function applyView() {
   $('schedulerView').classList.toggle('hidden', state.view !== 'scheduler');
   $('awayView').classList.toggle('hidden', state.view !== 'away');
   $('timelineView').classList.toggle('hidden', state.view !== 'timeline');
+  $('allBoardView').classList.toggle('hidden', state.view !== 'all');
   $('settingsView').classList.toggle('hidden', state.view !== 'settings');
   document.querySelectorAll('#navMenu [data-view]').forEach((b) => {
     const on = b.dataset.view === state.view;
@@ -1265,6 +1335,12 @@ function renderSchedulerView() {
 function renderTimelineView() {
   if (typeof window.TimelineView?.render === 'function') window.TimelineView.render();
   else $('timelineView').innerHTML = tr('<div class="empty-state"><h2>タイムラインを読み込めませんでした</h2><p>アプリを開き直しても直らないときは、最新の版に更新してください。</p></div>');
+}
+
+// 全部のリポジトリのボード（renderer/all-board-view.js）。読み込めていなくても、ほかの画面は止めない
+function renderAllBoardView() {
+  if (typeof window.AllBoardView?.render === 'function') window.AllBoardView.render();
+  else $('allBoardView').innerHTML = tr('<div class="empty-state"><h2>全部のリポジトリのボードを読み込めませんでした</h2><p>アプリを開き直しても直らないときは、最新の版に更新してください。</p></div>');
 }
 
 // 承認と質問の画面（renderer/inbox-view.js）。読み込めていなくても、ほかの画面は止めない
@@ -1300,6 +1376,7 @@ function openScheduleEditor(c) {
 function renderBoard() {
   const { settings, cards } = state.board;
   Fx.configure(settings);
+  if (POPOUT_ID) return; // 別ウィンドウにはボードを出さない
   renderInterruptBanner();
   renderRemoteInfo();
   // Claude Code を使わない設定なら、Claude Code の会話の一覧は出さない
@@ -1310,7 +1387,8 @@ function renderBoard() {
   renderNotifications();
   renderChatBtn();
   renderLaterBtn();
-  $('runInfo').textContent = tr('実行中 {running}/{v}', { running, v: (settings.maxParallel || 1) });
+  // 同時に動かす数の上限は全部のリポジトリで共有するので、全部のリポジトリの動いている数を出す
+  $('runInfo').textContent = tr('実行中 {running}/{v}', { running: Math.max(running, globalRunning()), v: (settings.maxParallel || 1) });
   renderPlayInfo();
   renderInboxBtn();
   if (state.view === 'inbox') return renderInboxView();
@@ -1318,6 +1396,7 @@ function renderBoard() {
   if (state.view === 'scheduler') return renderSchedulerView();
   if (state.view === 'away') return renderAwayView();
   if (state.view === 'timeline') return renderTimelineView();
+  if (state.view === 'all') return renderAllBoardView();
   if (state.view === 'settings') return renderSettingsViewIfStale();
 
   if (!settings.repoPath) {
@@ -1863,6 +1942,10 @@ async function selectNew(id) {
 }
 
 async function select(id, { subFrom = null } = {}) {
+  // 別ウィンドウで出しているタスクは、そのウィンドウを前に出す
+  if (state.poppedOut?.has(id)) return void focusPopout(id);
+  // 別ウィンドウの中でほかのタスク（サブタスクなど）を開いたら、どのタスクを出しているかを本体に知らせる
+  if (state.popoutId && id !== state.selected) api.setPopoutCard(id).catch(() => {});
   setView('kanban'); // 通知や履歴からスケジューラ画面で開いても、カードが見えるようにする
   state.selected = id;
   state.headSig = '';
@@ -1870,7 +1953,7 @@ async function select(id, { subFrom = null } = {}) {
   state.subFrom = subFrom && card(subFrom) ? subFrom : null;
   if (state.chatListOpen) closeModal();
   // 会話と、親の「サブタスク」タブから開いたサブタスクは、右からのスライドではなく、画面の中央にモーダルで開く
-  const chatModal = isChat(card(id)) || !!state.subFrom;
+  const chatModal = !state.popoutId && (isChat(card(id)) || !!state.subFrom);
   $('detail').classList.toggle('as-modal', chatModal);
   $('detailBackdrop').classList.toggle('hidden', !chatModal);
   $('detail').classList.remove('hidden', 'closing');
@@ -1941,6 +2024,8 @@ function setTab(tab) {
 }
 
 function closeDetail() {
+  // 別ウィンドウでは、詳細を閉じる＝ウィンドウを閉じる
+  if (POPOUT_ID) return void api.closePopout().catch(() => window.close());
   state.selected = null;
   state.subFrom = null;
   BrowserView.show(false);
@@ -1952,6 +2037,21 @@ function closeDetail() {
   $('detailBackdrop').classList.add('hidden');
   renderBoard();
   globalThis.TerminalView?.boardChanged(); // 画面下のターミナルのパネルの「このタスク」ボタン
+}
+// 別ウィンドウで出しているタスクのウィンドウを前に出す
+function focusPopout(id) {
+  return run(() => api.openPopout(id));
+}
+// このタスクを別のウィンドウで開き、メインの詳細パネルは閉じてボードを見えるようにする
+async function popOutDetail(id) {
+  const r = await run(() => api.openPopout(id));
+  if (!r) return;
+  poppedOut.add(id); // popout:changed より先に押し直されても、もう1つ開かない
+  if (state.selected === id) closeDetail();
+}
+// 別ウィンドウを閉じて、メインのウィンドウの詳細パネルで開き直す
+function popInDetail() {
+  run(() => api.closePopout({ back: true }));
 }
 // ✕・背景・ボードの余白・Esc で閉じる: 親から開いたサブタスクなら、親のタスクの詳細（サブタスクタブ）に戻る
 function closeDetailOrBack() {
@@ -3258,7 +3358,7 @@ function renderDetailHead() {
   // タイトルを書き換えている途中は、タイトルの段を描き直さない（入力が消えないように）
   if (state.titleEdit && state.titleEdit !== c.id) state.titleEdit = null; // 書き換えの途中でほかのタスクを開いた
   if (state.titleEdit !== c.id) {
-    $('detailTitle').innerHTML = tr('\n    <div class="d-title-row">\n      <span class="badge b-{v}">{v2}</span>\n      <h2 class="d-title" id="detailTitleText" title="{title}">{title}</h2>\n      <button class="icon" id="renameTitle" title="タイトルを変える">{v3}</button>\n      <button class="icon" id="closeDetail" title="閉じる">✕</button>\n    </div>', { v: (badgeFor(c)[0] + (BADGE_TONE[badgeFor(c)[0]] ? ` tone-${BADGE_TONE[badgeFor(c)[0]]}` : '')), v2: (badgeFor(c)[1]), title: (esc(c.title)), v3: (icon('note')) });
+    $('detailTitle').innerHTML = tr('\n    <div class="d-title-row">\n      <span class="badge b-{v}">{v2}</span>\n      <h2 class="d-title" id="detailTitleText" title="{title}">{title}</h2>\n      <button class="icon" id="renameTitle" title="タイトルを変える">{v3}</button>\n      {popout}<button class="icon" id="closeDetail" title="{closeTitle}">✕</button>\n    </div>', { popout: Popout.titleButtonHtml(!!POPOUT_ID, icon), closeTitle: esc(Popout.closeTitle(!!POPOUT_ID)), v: (badgeFor(c)[0] + (BADGE_TONE[badgeFor(c)[0]] ? ` tone-${BADGE_TONE[badgeFor(c)[0]]}` : '')), v2: (badgeFor(c)[1]), title: (esc(c.title)), v3: (icon('note')) });
     $('renameTitle').onclick = () => startTitleEdit(c.id);
     $('detailTitleText').ondblclick = () => startTitleEdit(c.id);
   }
@@ -3266,6 +3366,8 @@ function renderDetailHead() {
   // 中断・エラー・コンフリクト・サブタスクの提案は「チャット」タブの最後に出す
   $('detailHead').innerHTML = `<div class="d-actions">${btns.join('')}</div>`;
   $('closeDetail').onclick = closeDetailOrBack;
+  if ($('popoutDetail')) $('popoutDetail').onclick = () => (POPOUT_ID ? popInDetail() : popOutDetail(c.id));
+  if (POPOUT_ID) document.title = Popout.windowTitle(c);
   if (state.tab === 'info') renderInfo(c);
   drawLogActions(c);
   const canFollow = canSendFollow(c);
@@ -5217,7 +5319,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (!$('skillPicker').classList.contains('hidden')) $('skillPicker').classList.add('hidden');
   else if (!$('modal').classList.contains('hidden')) closeModal();
-  else if (state.selected) closeDetailOrBack();
+  else if (state.selected && (!POPOUT_ID || state.subFrom)) closeDetailOrBack(); // 別ウィンドウは Esc では閉じない
 });
 
 // エージェントの注意書き（Claude Code 以外は、CLI の作りの都合でできないことがある）
@@ -9422,9 +9524,10 @@ api.onBoard((board) => {
   const prevMap = state.board && state.board.repoMap;
   const prevRepo = state.board?.settings?.repoPath;
   state.board = board;
+  handoffFx(before, board);
   repoMapDialogRedraw?.(board.repoMap);
   // 裏で作っていた地図ができたら知らせる（初めて開いたリポジトリでは、開いたときに作り始める）
-  if (prevMap && prevMap.running && board.repoMap && !board.repoMap.running && prevRepo === board.settings?.repoPath) {
+  if (!POPOUT_ID && prevMap && prevMap.running && board.repoMap && !board.repoMap.running && prevRepo === board.settings?.repoPath) {
     if (board.repoMap.error) toast(tr('リポジトリの地図を作れませんでした: {message}', { message: board.repoMap.error }));
     else if (board.repoMap.exists && !$('rmBox')) toast(tr('リポジトリの地図を作りました（右上の「…」→「リポジトリの地図」で見られます）'), 'ok');
   }
@@ -9474,6 +9577,21 @@ api.onBoard((board) => {
     }
   }
 });
+// ---- 受け渡しのアニメ（判定は AgentSprite.handoffBetween。前のボードと今のボードをくらべて、変わったカードだけ 1 回出す） ----
+const handoffTypes = new Map(); // カードの id → 今出している受け渡しの種類（ひとことの文に使う）
+const handoffWho = (c) => AgentSprite.characterFor({ agent: agentOf(c), persona: c.persona, character: c.character });
+function handoffFx(before, board) {
+  if (Fx.level() === 'off') return;
+  const old = new Map(((before && before.cards) || []).map((c) => [c.id, c]));
+  for (const c of (board && board.cards) || []) {
+    const was = old.get(c.id);
+    if (!was || isChat(c)) continue;
+    const h = AgentSprite.handoffBetween(AgentSprite.handoffSnapshot(was, handoffWho(was)), AgentSprite.handoffSnapshot(c, handoffWho(c)));
+    if (!h) continue;
+    handoffTypes.set(c.id, h.type);
+    AgentSprite.handoff(c.id, h);
+  }
+}
 // ---- 節目のお祝い（判定は renderer/milestones.js。ボードの前の状態と今の状態をくらべて、まとめて 1 回だけ出す） ----
 function celebrationToast(s) {
   const msg =
@@ -9620,6 +9738,8 @@ const playFx = (() => {
     },
   };
 })();
+// お祝いの演出はメインのウィンドウだけで出す（タスクの別ウィンドウと二重に出さない）
+if (POPOUT_ID) milestoneFx.push = playFx.push = () => {};
 $('playInfo')?.addEventListener('click', openAchievements);
 // Markdown の中のリンク（ログ・チャット・モーダル）はデフォルトブラウザで開く。開いてよい URL かは main.js が確かめる
 document.addEventListener('click', (e) => {
@@ -9665,6 +9785,17 @@ api.onLog(({ id, entry }) => {
   } else if (state.selected === id && state.tab === 'progress') scheduleProgress();
 });
 api.onFocus((id) => card(id) && select(id));
+// 別ウィンドウで出しているタスクが変わった（開いた・閉じた・中で別のタスクを開いた）
+function setPoppedOut(ids) {
+  if (POPOUT_ID || !Array.isArray(ids)) return;
+  poppedOut.clear();
+  for (const id of ids) poppedOut.add(id);
+  renderBoard();
+}
+api.onPopouts(setPoppedOut);
+// 別ウィンドウの「メインのウィンドウに戻す」: そのタスクを詳細パネルで開く（ほかのリポジトリのタスクなら、そのタブに切り替えてから）
+api.onPopoutBack(({ id, repoPath } = {}) => !POPOUT_ID && id && openCardInRepo(id, repoPath));
+if (!POPOUT_ID) api.popouts().then(setPoppedOut, () => {});
 
 // カードと進捗タブのロボットを動かす（画面に出ている Canvas だけを描く）
 AgentSprite.start((id) => {
@@ -9797,7 +9928,7 @@ api.updateStatus().then((u) => {
   setUpdate(u);
   // 前の起動で更新したときの結果を一度だけ知らせる
   const r = u.lastResult;
-  if (!r) return;
+  if (!r || POPOUT_ID) return; // 前の更新の結果はメインのウィンドウで一度だけ知らせる
   if (r.ok) toast(`${tr('v{v1} に更新しました', { v1: (r.to) })}`, 'ok');
   else toast(`${tr('v{v1} に更新できませんでした（v{v2} のままです）。詳しくは設定の「アプリの更新」から記録を開いて確かめてください', { v1: (r.to), v2: (u.currentVersion) })}`);
   api.dismissUpdateResult().catch(() => {});
@@ -9964,6 +10095,12 @@ function initOnboarding() {
 
 (async () => {
   state.board = await api.getBoard();
+  // 別ウィンドウ: そのタスクの詳細だけを出す（案内・留守のあいだの帯・環境の確認はメインのウィンドウで出す）
+  if (POPOUT_ID) {
+    if (card(POPOUT_ID)) select(POPOUT_ID);
+    else api.closePopout().catch(() => window.close());
+    return;
+  }
   renderBoard();
   checkEnv();
   initOnboarding();
