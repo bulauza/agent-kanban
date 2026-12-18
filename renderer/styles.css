@@ -2126,3 +2126,18 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 .ab-prio.prio-low { color: var(--muted); }
 .ab-more { text-align: center; padding: 6px 0 2px; }
 .ib-repo .repo-dot, .tl-label .repo-dot, .tl-link .repo-dot, .tl-group-head .repo-dot { margin-right: 2px; }
+
+/* タスクの詳細を別のウィンドウで開いたとき（body.popout。renderer/popout.js）: ボードや上のバーを出さず、詳細をウィンドウいっぱいに出す */
+body.popout .topbar,
+body.popout .env-banner,
+body.popout .int-banner,
+body.popout .layout > main,
+body.popout .d-backdrop,
+body.popout .d-resizer,
+body.popout .term-panel { display: none !important; }
+body.popout .detail { position: static; flex: 1; width: auto; min-width: 0; max-width: none; border-left: 0; box-shadow: none; animation: none; }
+body.popout .detail.closing { animation: none; }
+.d-title-row .d-popout { flex: none; }
+/* ボードのカード: 別のウィンドウで出しているタスクの印 */
+.popout-chip { display: inline-flex; align-items: center; color: var(--accent); }
+.popout-chip .ic { width: 14px; height: 14px; }

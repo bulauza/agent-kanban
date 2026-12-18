@@ -71,6 +71,9 @@
     refresh: '<path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/>',
     pen: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/>',
     crosshair: '<circle cx="12" cy="12" r="8"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="1.5"/>',
+    // タスクを別のウィンドウで開く（ウィンドウから右上へ出る矢印）／メインのウィンドウに戻す（ウィンドウへ入る矢印）
+    popout: '<rect x="3" y="7" width="14" height="14" rx="2"/><path d="M13 3h8v8"/><path d="m21 3-9 9"/>',
+    popin: '<rect x="3" y="7" width="14" height="14" rx="2"/><path d="M12 12V5"/><path d="M12 12h7"/><path d="m12 12 9-9"/>',
     external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
     minimize: '<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>',
     // 遊びの要素（連続日数・実績のバッジ）

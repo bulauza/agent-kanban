@@ -180,6 +180,38 @@ let updateResult = null; // 前回の起動で更新したときの結果（{ ok
 let quittingForUpdate = false; // 更新のために終了するところ（実行中のタスクの確認は画面で済ませている）
 const localHandlers = new Map();
 
+// アプリの画面のウィンドウ（メインと、タスクの詳細を出す別ウィンドウ）で同じにする設定
+function appWebPreferences() {
+  return {
+    preload: path.join(__dirname, 'preload.js'),
+    contextIsolation: true,
+    nodeIntegration: false,
+    sandbox: true,
+    // 詳細の「ブラウザ」タブ（タスクの開発サーバーのプレビュー）に <webview> を使う。中身は下の will-attach-webview で縛る
+    webviewTag: true,
+  };
+}
+
+// アプリの画面以外へは移動させない。新しいウインドウも開かせない（リンクは open:external で http(s) の URL だけをデフォルトブラウザで開く）
+function guardAppContents(contents) {
+  guardPreviewWebviews(contents);
+  const appUrl = require('url').pathToFileURL(path.join(__dirname, 'renderer', 'index.html')).href;
+  contents.on('will-navigate', (e, url) => {
+    if (String(url).split(/[?#]/)[0] !== appUrl) e.preventDefault();
+  });
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+}
+
+// アプリの画面（メイン・別ウィンドウ）か
+const isAppContents = (wc) => !!wc && ((win && !win.isDestroyed() && wc === win.webContents) || !!popouts?.has(wc));
+
+// ダイアログを出す先: 前に出ているアプリのウィンドウ（別ウィンドウから開いたときはそちら）。無ければメイン
+function dialogParent() {
+  const f = BrowserWindow.getFocusedWindow();
+  if (f && !f.isDestroyed() && isAppContents(f.webContents)) return f;
+  return win && !win.isDestroyed() ? win : undefined;
+}
+
 function createWindow() {
   setupPreviewSession();
   win = new BrowserWindow({
@@ -189,24 +221,12 @@ function createWindow() {
     minHeight: 600,
     title: 'Worktree Kanban',
     backgroundColor: '#0f1115',
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      // 詳細の「ブラウザ」タブ（タスクの開発サーバーのプレビュー）に <webview> を使う。中身は下の will-attach-webview で縛る
-      webviewTag: true,
-    },
+    webPreferences: appWebPreferences(),
   });
-  guardPreviewWebviews(win.webContents);
-  // アプリの画面以外へは移動させない。新しいウインドウも開かせない（リンクは open:external で http(s) の URL だけをデフォルトブラウザで開く）
-  const appUrl = require('url').pathToFileURL(path.join(__dirname, 'renderer', 'index.html')).href;
-  win.webContents.on('will-navigate', (e, url) => {
-    if (url !== appUrl) e.preventDefault();
-  });
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  guardAppContents(win.webContents);
   // マイクは、アプリの画面（指示の音声入力）が音だけを求めたときだけ許す（カメラ・画面の共有は許さない）
   win.webContents.session.setPermissionRequestHandler((wc, permission, cb, details) => {
+    if (permission === 'media' && popouts.has(wc)) return cb(micOnlyRequest(details)); // タスクの別ウィンドウ
     if (permission === 'media') return cb(wc === win?.webContents && micOnlyRequest(details));
     cb(permission === 'clipboard-sanitized-write');
   });
@@ -214,7 +234,11 @@ function createWindow() {
   win.on('closed', () => {
     win = null;
     // 動作確認の見えないウィンドウが残っていると、Windows・Linux で閉じてもアプリが終わらないので閉じる
-    if (!HEADLESS && process.platform !== 'darwin') agentVerify?.closeAll();
+    // タスクの別ウィンドウも同じ（メインのウィンドウを閉じたらアプリを終える）
+    if (!HEADLESS && process.platform !== 'darwin') {
+      agentVerify?.closeAll();
+      popouts.closeAll();
+    }
   });
   // Windows / Linux はウインドウを閉じるとアプリも終わるので、閉じる前に終了の確認を出す（キャンセルならウインドウを残す）
   win.on('close', (e) => {
@@ -225,6 +249,35 @@ function createWindow() {
     app.quit();
   });
 }
+
+// タスクの詳細を出す別ウィンドウ（src/popout-windows.js）。index.html?popout=<タスクの ID> を開く
+const PopoutLib = require('./src/popout-windows');
+const popouts = new PopoutLib.PopoutWindows({
+  create: (cardId, bounds) => {
+    setupPreviewSession();
+    const { center, ...b } = bounds;
+    const w = new BrowserWindow({
+      ...b,
+      center: !!center,
+      minWidth: 600,
+      minHeight: 420,
+      title: 'Worktree Kanban',
+      backgroundColor: '#0f1115',
+      webPreferences: appWebPreferences(),
+    });
+    guardAppContents(w.webContents);
+    w.loadFile(path.join(__dirname, 'renderer', 'index.html'), { query: PopoutLib.popoutQuery(cardId) });
+    return w;
+  },
+  bounds: () => ({ displays: require('electron').screen.getAllDisplays(), mainBounds: win && !win.isDestroyed() ? win.getBounds() : null }),
+  // どのタスクを別ウィンドウで出しているかが変わった: メインの画面（ボードのカードを押したら前に出す）と、ボード（ほかのリポジトリのタスク）を更新する
+  onChange: (ids) => {
+    send('popout:changed', ids);
+    if (store && agents) notifyBoard();
+  },
+});
+// 別ウィンドウで出しているのに今のボードに無いタスク（ほかのリポジトリのタブのもの）を、画面に送るボードに足す
+const withPopouts = (board) => PopoutLib.withPopoutCards(board, popouts.cardIds(), (ids) => agents.publicCards(null, { ids }));
 
 // 内蔵ブラウザの <webview>。決まったセッション（アプリの画面とは別）で、Node もプリロードも使わせず、http(s) のページだけを開く。
 // ポップアップ（target="_blank" など）は開かず、http(s) ならデフォルトブラウザで開く。カメラ・位置情報などの許可は出さない
@@ -280,6 +333,12 @@ let terminals = null;
 const TERMINAL_CHANNELS = new Set(['terminal:available', 'terminal:open', 'terminal:attach', 'terminal:read', 'terminal:write', 'terminal:resize', 'terminal:close', 'terminal:list']);
 
 function send(channel, payload) {
+  sendMain(channel, payload);
+  // タスクの詳細を出している別ウィンドウにも同じものを送る（ボード・ログ・ターミナルの出力など）
+  for (const w of popouts.windows()) w.webContents.send(channel, payload);
+}
+// メインのウィンドウだけに送る（カードを開く知らせなど、別ウィンドウで受けると出しているタスクが替わってしまうもの）
+function sendMain(channel, payload) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
 }
 
@@ -316,7 +375,7 @@ function boardColumnsState(dir) {
 // このマシンのタブは画面に出すだけで、ホストへは送らない（ホストの画面にはホストのタブだけが出る）
 function viewBoard() {
   const local = boardState();
-  const board = !remoteClient?.connected || !hostBoardCache ? withRemoteSession(composeTabs(null, local, 'local')) : withRemoteSession(composeTabs(hostBoardCache, local, clientView));
+  const board = withPopouts(!remoteClient?.connected || !hostBoardCache ? withRemoteSession(composeTabs(null, local, 'local')) : withRemoteSession(composeTabs(hostBoardCache, local, clientView)));
   // 言語はこのマシンの設定。ホストのボードを見ていても、ホストの言語では置き換えない
   if (board.settings) return { ...board, settings: { ...board.settings, language: store.settings.language } };
   return board;
@@ -421,7 +480,7 @@ function notifyBoard() {
     remoteHost?.broadcast('board:changed', own);
     mobileServer?.broadcast('board:changed', own);
     // クライアント接続中の画面には、ホストのタブと並べて出す
-    send('board:changed', remoteClient?.connected ? viewBoard() : own);
+    send('board:changed', remoteClient?.connected ? viewBoard() : withPopouts(own));
   }, 120);
 }
 
@@ -1097,7 +1156,7 @@ app.whenReady().then(async () => {
         if (openRepo) await dispatch('repo:open', { path: openRepo, target: 'local' }).catch(() => {});
         // カードが画面に届いてから開く（notifyBoard は少し遅れる）
         if (plan.toLocal || openRepo) send('board:changed', viewBoard());
-        if (plan.focusId) send('card:focus', plan.focusId);
+        if (plan.focusId) sendMain('card:focus', plan.focusId);
       });
       dn.show();
     }
@@ -1187,6 +1246,34 @@ app.whenReady().then(async () => {
   );
 
   handle('board:get', () => viewBoard());
+  // タスクの詳細を別のウィンドウで開く（開いていれば前に出す）。どの画面からでも、このマシンのウィンドウで開く
+  const popoutReply = (fn) => async (e, arg) => {
+    try {
+      return { ok: true, data: await fn(arg, e.sender) };
+    } catch (err) {
+      return { ok: false, error: (err && err.message) || String(err) };
+    }
+  };
+  ipcMain.handle('popout:open', popoutReply((id) => popouts.open(String(id || ''))));
+  ipcMain.handle('popout:list', popoutReply(() => popouts.cardIds()));
+  // 別ウィンドウの中で、ほかのタスク（サブタスクなど）を開いた
+  ipcMain.handle('popout:setCard', popoutReply((id, sender) => popouts.setCard(sender, String(id || ''))));
+  // 別ウィンドウを閉じる。back が true なら、メインのウィンドウを前に出して、同じタスクを詳細パネルで開く
+  ipcMain.handle(
+    'popout:close',
+    popoutReply((arg, sender) => {
+      const id = popouts.close(sender);
+      if (id && arg && arg.back && win && !win.isDestroyed()) {
+        if (win.isMinimized()) win.restore();
+        win.show();
+        win.focus();
+        // popout:changed（onChange）のあとに届くので、メインの画面は別ウィンドウで開き直さない。ほかのリポジトリのタスクなら、画面がそのタブに切り替える
+        const c = store.cards.find((x) => x.id === id);
+        sendMain('popout:back', { id, repoPath: c ? c.repoPath : '' });
+      }
+      return !!id;
+    }),
+  );
   // 留守のあいだのまとめ（開いているリポジトリのタブすべて）。{ since: 前に見た時刻 }
   handle('away:summary', (arg) => awaySummary(arg));
   handle('app:info', () => ({ version: app.getVersion(), packaged: app.isPackaged }));
@@ -1220,7 +1307,7 @@ app.whenReady().then(async () => {
   });
   // ホスト側: 操作側から受け取った公開鍵ファイルを選んで、authorized_keys に登録する
   handle('remote:pickPubKey', async () => {
-    const r = await dialog.showOpenDialog(win, {
+    const r = await dialog.showOpenDialog(dialogParent(), {
       title: tr('操作側から受け取った公開鍵（.pub）を選択'),
       properties: ['openFile'],
       filters: [{ name: tr('公開鍵'), extensions: ['pub'] }, { name: tr('すべてのファイル'), extensions: ['*'] }],
@@ -1505,7 +1592,7 @@ app.whenReady().then(async () => {
   handle('repo:choose', async (opts = {}) => {
     const distro = opts && opts.wsl;
     const home = distro ? await wsl.homeDir(distro) : '';
-    const r = await dialog.showOpenDialog(win, {
+    const r = await dialog.showOpenDialog(dialogParent(), {
       properties: ['openDirectory', 'createDirectory'],
       title: distro ? tr('フォルダを選択（{distro}）', { distro }) : tr('フォルダを選択（git リポジトリ、または git で管理していないフォルダ）'),
       ...(distro ? { defaultPath: wsl.toUnc(distro, home || '/home') } : {}),
@@ -1693,7 +1780,7 @@ app.whenReady().then(async () => {
     return app.getPath('home');
   });
   handle('repo:chooseParent', async (opts = {}) => {
-    const r = await dialog.showOpenDialog(win, {
+    const r = await dialog.showOpenDialog(dialogParent(), {
       properties: ['openDirectory', 'createDirectory'],
       title: tr('置き場所のフォルダを選択'),
       ...(opts && opts.defaultPath ? { defaultPath: opts.defaultPath } : {}),
@@ -1858,7 +1945,7 @@ app.whenReady().then(async () => {
   handle('file:save', async ({ name, data, ext } = {}) => {
     const e = PACK_EXTS.includes(ext) ? ext : 'json';
     const base = String(name || 'pipeline').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, '_').slice(0, 80) || 'pipeline';
-    const r = await dialog.showSaveDialog(win, {
+    const r = await dialog.showSaveDialog(dialogParent(), {
       title: e === 'zip' ? tr('Pipelineとカスタムエージェントをまとめてエクスポート') : tr('Pipelineをエクスポート'),
       defaultPath: path.join(app.getPath('downloads'), base.endsWith(`.${e}`) ? base : `${base}.${e}`),
       filters: [e === 'zip' ? { name: 'zip', extensions: ['zip'] } : { name: tr('Pipeline（JSON）'), extensions: ['json'] }],
@@ -1870,7 +1957,7 @@ app.whenReady().then(async () => {
     return { path: r.filePath };
   });
   handle('file:open', async () => {
-    const r = await dialog.showOpenDialog(win, {
+    const r = await dialog.showOpenDialog(dialogParent(), {
       title: tr('Pipeline（.json）か、Pipelineとカスタムエージェントをまとめた zip を選択'),
       properties: ['openFile'],
       filters: [{ name: tr('Pipeline（.json / .zip）'), extensions: PACK_EXTS }, { name: tr('すべてのファイル'), extensions: ['*'] }],
@@ -2361,7 +2448,8 @@ app.whenReady().then(async () => {
   // 常駐モードは操作される側なので、ほかのホストへはつながない
   if (!HEADLESS && store.settings.remoteClientResume && !remoteHost?.listening()) resumeRemote();
   app.on('activate', () => {
-    if (HEADLESS || BrowserWindow.getAllWindows().length > 0) return;
+    // タスクの別ウィンドウだけが残っているときも、メインのウィンドウを開き直す
+    if (HEADLESS || (win && !win.isDestroyed())) return;
     // ウィンドウを閉じて裏で動いているあいだに新しい版が入ったら、新しい版で起動し直す
     if (appReplaced()) {
       app.relaunch();
@@ -2497,7 +2585,7 @@ function maybeAutoUpdate() {
 async function saveRecapFile(r, kind, title) {
   if (!r) throw new Error(tr('まだ振り返りを作っていません'));
   const ext = kind === 'html' ? 'html' : 'gif';
-  const out = await dialog.showSaveDialog(win, {
+  const out = await dialog.showSaveDialog(dialogParent(), {
     title: ext === 'gif' ? tr('振り返りの GIF を保存') : tr('振り返りのスライドを保存'),
     defaultPath: path.join(app.getPath('downloads'), require('./src/recap').fileName(title, ext)),
     filters: [ext === 'gif' ? { name: 'GIF', extensions: ['gif'] } : { name: tr('スライド（HTML）'), extensions: ['html'] }],
@@ -2670,7 +2758,7 @@ app.on('before-quit', (e) => {
       if (response === 0) return finish();
       quitState = 'idle';
       scheduler?.start();
-      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+      if (!win || win.isDestroyed()) createWindow();
     },
     () => finish(),
   );

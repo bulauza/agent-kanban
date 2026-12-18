@@ -201,6 +201,25 @@ function defaultTaskRef(s = state.board.settings || {}) {
 
 const state = { board: { settings: {}, cards: [] }, repoOpenMode: 'replace', selected: null, tab: 'chat', logs: new Map(), logsVersion: new Map(), logsLoading: new Map(), headSig: '', relayOpen: new Set(), chartZoom: null, view: AppView.loadView(localStorage) };
 const $ = (id) => document.getElementById(id);
+// タスクの詳細を別のウィンドウで開いたとき（index.html?popout=<ID>。renderer/popout.js）: ボードを出さず、そのタスクの詳細だけを出す
+const POPOUT_ID = Popout.parsePopout(location.search);
+// メインのウィンドウ: 別ウィンドウで出しているタスクの ID（ボードでそのカードを押したら、そのウィンドウを前に出す）
+const poppedOut = new Set();
+const isPoppedOut = (id) => !POPOUT_ID && poppedOut.has(id);
+state.popoutId = POPOUT_ID; // select からも見る
+state.poppedOut = POPOUT_ID ? null : poppedOut;
+if (POPOUT_ID) {
+  document.body.classList.add('popout');
+  state.view = 'kanban'; // 保存はしない（メインのウィンドウの画面の選択を変えない）
+  // 別ウィンドウには、ほかのリポジトリのタブのタスクも popoutCards で届く。カードとして扱えるよう cards に足す
+  let board = state.board;
+  Object.defineProperty(state, 'board', {
+    get: () => board,
+    set: (b) => {
+      board = Popout.mergePopoutCards(b);
+    },
+  });
+}
 // index.html の data-icon="名前" の場所に、モノクロの SVG アイコンを入れる（icons.js）
 for (const el of document.querySelectorAll('[data-icon]')) el.outerHTML = icon(el.dataset.icon, el.className);
 
@@ -917,6 +936,7 @@ function cardHtml(c) {
       <div class="card-top">
         ${badgeHtml(c)}
         ${priorityChipHtml(c)}
+        ${isPoppedOut(c.id) ? Popout.cardMarkHtml(icon) : ''}
         ${isUnreadChat(c) ? tr('<span class="unread-chip" title="まだ読んでいない返事があります">未読</span>') : ''}
         ${since ? `<span class="elapsed" data-since="${since}">${elapsed(since)}</span>` : ''}
       </div>
@@ -1135,6 +1155,8 @@ function globalRunning() {
 }
 // ほかのリポジトリのカードを開く（そのリポジトリのタブに切り替えてから）
 async function openCardInRepo(id, repoPath) {
+  // 別ウィンドウで出しているタスクは、タブを切り替えずにそのウィンドウを前に出す
+  if (isPoppedOut(id)) return focusPopout(id);
   try {
     if (repoPath && repoPath !== state.board.settings.repoPath) {
       const tabs = (state.board.repoTabs || []).map((t) => t.path);
@@ -1351,6 +1373,7 @@ function openScheduleEditor(c) {
 function renderBoard() {
   const { settings, cards } = state.board;
   Fx.configure(settings);
+  if (POPOUT_ID) return; // 別ウィンドウにはボードを出さない
   renderInterruptBanner();
   renderRemoteInfo();
   // Claude Code を使わない設定なら、Claude Code の会話の一覧は出さない
@@ -1916,6 +1939,10 @@ async function selectNew(id) {
 }
 
 async function select(id, { subFrom = null } = {}) {
+  // 別ウィンドウで出しているタスクは、そのウィンドウを前に出す
+  if (state.poppedOut?.has(id)) return void focusPopout(id);
+  // 別ウィンドウの中でほかのタスク（サブタスクなど）を開いたら、どのタスクを出しているかを本体に知らせる
+  if (state.popoutId && id !== state.selected) api.setPopoutCard(id).catch(() => {});
   setView('kanban'); // 通知や履歴からスケジューラ画面で開いても、カードが見えるようにする
   state.selected = id;
   state.headSig = '';
@@ -1923,7 +1950,7 @@ async function select(id, { subFrom = null } = {}) {
   state.subFrom = subFrom && card(subFrom) ? subFrom : null;
   if (state.chatListOpen) closeModal();
   // 会話と、親の「サブタスク」タブから開いたサブタスクは、右からのスライドではなく、画面の中央にモーダルで開く
-  const chatModal = isChat(card(id)) || !!state.subFrom;
+  const chatModal = !state.popoutId && (isChat(card(id)) || !!state.subFrom);
   $('detail').classList.toggle('as-modal', chatModal);
   $('detailBackdrop').classList.toggle('hidden', !chatModal);
   $('detail').classList.remove('hidden', 'closing');
@@ -1994,6 +2021,8 @@ function setTab(tab) {
 }
 
 function closeDetail() {
+  // 別ウィンドウでは、詳細を閉じる＝ウィンドウを閉じる
+  if (POPOUT_ID) return void api.closePopout().catch(() => window.close());
   state.selected = null;
   state.subFrom = null;
   BrowserView.show(false);
@@ -2005,6 +2034,21 @@ function closeDetail() {
   $('detailBackdrop').classList.add('hidden');
   renderBoard();
   globalThis.TerminalView?.boardChanged(); // 画面下のターミナルのパネルの「このタスク」ボタン
+}
+// 別ウィンドウで出しているタスクのウィンドウを前に出す
+function focusPopout(id) {
+  return run(() => api.openPopout(id));
+}
+// このタスクを別のウィンドウで開き、メインの詳細パネルは閉じてボードを見えるようにする
+async function popOutDetail(id) {
+  const r = await run(() => api.openPopout(id));
+  if (!r) return;
+  poppedOut.add(id); // popout:changed より先に押し直されても、もう1つ開かない
+  if (state.selected === id) closeDetail();
+}
+// 別ウィンドウを閉じて、メインのウィンドウの詳細パネルで開き直す
+function popInDetail() {
+  run(() => api.closePopout({ back: true }));
 }
 // ✕・背景・ボードの余白・Esc で閉じる: 親から開いたサブタスクなら、親のタスクの詳細（サブタスクタブ）に戻る
 function closeDetailOrBack() {
@@ -3311,7 +3355,7 @@ function renderDetailHead() {
   // タイトルを書き換えている途中は、タイトルの段を描き直さない（入力が消えないように）
   if (state.titleEdit && state.titleEdit !== c.id) state.titleEdit = null; // 書き換えの途中でほかのタスクを開いた
   if (state.titleEdit !== c.id) {
-    $('detailTitle').innerHTML = tr('\n    <div class="d-title-row">\n      <span class="badge b-{v}">{v2}</span>\n      <h2 class="d-title" id="detailTitleText" title="{title}">{title}</h2>\n      <button class="icon" id="renameTitle" title="タイトルを変える">{v3}</button>\n      <button class="icon" id="closeDetail" title="閉じる">✕</button>\n    </div>', { v: (badgeFor(c)[0] + (BADGE_TONE[badgeFor(c)[0]] ? ` tone-${BADGE_TONE[badgeFor(c)[0]]}` : '')), v2: (badgeFor(c)[1]), title: (esc(c.title)), v3: (icon('note')) });
+    $('detailTitle').innerHTML = tr('\n    <div class="d-title-row">\n      <span class="badge b-{v}">{v2}</span>\n      <h2 class="d-title" id="detailTitleText" title="{title}">{title}</h2>\n      <button class="icon" id="renameTitle" title="タイトルを変える">{v3}</button>\n      {popout}<button class="icon" id="closeDetail" title="{closeTitle}">✕</button>\n    </div>', { popout: Popout.titleButtonHtml(!!POPOUT_ID, icon), closeTitle: esc(Popout.closeTitle(!!POPOUT_ID)), v: (badgeFor(c)[0] + (BADGE_TONE[badgeFor(c)[0]] ? ` tone-${BADGE_TONE[badgeFor(c)[0]]}` : '')), v2: (badgeFor(c)[1]), title: (esc(c.title)), v3: (icon('note')) });
     $('renameTitle').onclick = () => startTitleEdit(c.id);
     $('detailTitleText').ondblclick = () => startTitleEdit(c.id);
   }
@@ -3319,6 +3363,8 @@ function renderDetailHead() {
   // 中断・エラー・コンフリクト・サブタスクの提案は「チャット」タブの最後に出す
   $('detailHead').innerHTML = `<div class="d-actions">${btns.join('')}</div>`;
   $('closeDetail').onclick = closeDetailOrBack;
+  if ($('popoutDetail')) $('popoutDetail').onclick = () => (POPOUT_ID ? popInDetail() : popOutDetail(c.id));
+  if (POPOUT_ID) document.title = Popout.windowTitle(c);
   if (state.tab === 'info') renderInfo(c);
   drawLogActions(c);
   const canFollow = canSendFollow(c);
@@ -5270,7 +5316,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (!$('skillPicker').classList.contains('hidden')) $('skillPicker').classList.add('hidden');
   else if (!$('modal').classList.contains('hidden')) closeModal();
-  else if (state.selected) closeDetailOrBack();
+  else if (state.selected && (!POPOUT_ID || state.subFrom)) closeDetailOrBack(); // 別ウィンドウは Esc では閉じない
 });
 
 // エージェントの注意書き（Claude Code 以外は、CLI の作りの都合でできないことがある）
@@ -9475,7 +9521,7 @@ api.onBoard((board) => {
   state.board = board;
   repoMapDialogRedraw?.(board.repoMap);
   // 裏で作っていた地図ができたら知らせる（初めて開いたリポジトリでは、開いたときに作り始める）
-  if (prevMap && prevMap.running && board.repoMap && !board.repoMap.running && prevRepo === board.settings?.repoPath) {
+  if (!POPOUT_ID && prevMap && prevMap.running && board.repoMap && !board.repoMap.running && prevRepo === board.settings?.repoPath) {
     if (board.repoMap.error) toast(tr('リポジトリの地図を作れませんでした: {message}', { message: board.repoMap.error }));
     else if (board.repoMap.exists && !$('rmBox')) toast(tr('リポジトリの地図を作りました（右上の「…」→「リポジトリの地図」で見られます）'), 'ok');
   }
@@ -9671,6 +9717,8 @@ const playFx = (() => {
     },
   };
 })();
+// お祝いの演出はメインのウィンドウだけで出す（タスクの別ウィンドウと二重に出さない）
+if (POPOUT_ID) milestoneFx.push = playFx.push = () => {};
 $('playInfo')?.addEventListener('click', openAchievements);
 // Markdown の中のリンク（ログ・チャット・モーダル）はデフォルトブラウザで開く。開いてよい URL かは main.js が確かめる
 document.addEventListener('click', (e) => {
@@ -9716,6 +9764,17 @@ api.onLog(({ id, entry }) => {
   } else if (state.selected === id && state.tab === 'progress') scheduleProgress();
 });
 api.onFocus((id) => card(id) && select(id));
+// 別ウィンドウで出しているタスクが変わった（開いた・閉じた・中で別のタスクを開いた）
+function setPoppedOut(ids) {
+  if (POPOUT_ID || !Array.isArray(ids)) return;
+  poppedOut.clear();
+  for (const id of ids) poppedOut.add(id);
+  renderBoard();
+}
+api.onPopouts(setPoppedOut);
+// 別ウィンドウの「メインのウィンドウに戻す」: そのタスクを詳細パネルで開く（ほかのリポジトリのタスクなら、そのタブに切り替えてから）
+api.onPopoutBack(({ id, repoPath } = {}) => !POPOUT_ID && id && openCardInRepo(id, repoPath));
+if (!POPOUT_ID) api.popouts().then(setPoppedOut, () => {});
 
 // カードと進捗タブのロボットを動かす（画面に出ている Canvas だけを描く）
 AgentSprite.start((id) => {
@@ -9832,7 +9891,7 @@ api.updateStatus().then((u) => {
   setUpdate(u);
   // 前の起動で更新したときの結果を一度だけ知らせる
   const r = u.lastResult;
-  if (!r) return;
+  if (!r || POPOUT_ID) return; // 前の更新の結果はメインのウィンドウで一度だけ知らせる
   if (r.ok) toast(`${tr('v{v1} に更新しました', { v1: (r.to) })}`, 'ok');
   else toast(`${tr('v{v1} に更新できませんでした（v{v2} のままです）。詳しくは設定の「アプリの更新」から記録を開いて確かめてください', { v1: (r.to), v2: (u.currentVersion) })}`);
   api.dismissUpdateResult().catch(() => {});
@@ -9999,6 +10058,12 @@ function initOnboarding() {
 
 (async () => {
   state.board = await api.getBoard();
+  // 別ウィンドウ: そのタスクの詳細だけを出す（案内・留守のあいだの帯・環境の確認はメインのウィンドウで出す）
+  if (POPOUT_ID) {
+    if (card(POPOUT_ID)) select(POPOUT_ID);
+    else api.closePopout().catch(() => window.close());
+    return;
+  }
   renderBoard();
   checkEnv();
   initOnboarding();
