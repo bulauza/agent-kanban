@@ -278,7 +278,11 @@
     const tour = saved.tour;
     if (!tour) return stop();
     const step = currentStep(tour);
-    if (step === 'finish' && !tour.finished) patch({ tour: { ...tour, finished: true } });
+    if (step === 'finish' && !tour.finished) {
+      patch({ tour: { ...tour, finished: true } });
+      // 最初の実績（はじめの一歩）を記録する。取れなくても案内は続ける
+      Promise.resolve(ctx.api.practiceDone && ctx.api.practiceDone()).catch(() => {});
+    }
     let box = $('coach');
     if (!box) {
       box = doc.createElement('div');
@@ -368,7 +372,11 @@
   function boot(board) {
     const saved = data();
     if (saved.tour && !saved.tour.finished) return start();
-    if (saved.tour && saved.tour.finished) return patch({ tour: null });
+    if (saved.tour && saved.tour.finished) {
+      // 終えたあと閉じずにアプリを閉じたとき。実績の記録が届いていなかったときのために、もう一度送る（取っていれば何もしない）
+      Promise.resolve(ctx.api && ctx.api.practiceDone && ctx.api.practiceDone()).catch(() => {});
+      return patch({ tour: null });
+    }
     if (isFirstRun(board && board.settings, saved)) openWelcome();
   }
 
