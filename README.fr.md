@@ -48,7 +48,7 @@ La 0.3.0 est une mise à jour majeure. L'application a un nouveau look, et de no
 - **Vous gardez la main** — vérifiez le diff avant de fusionner ou d'ouvrir une PR. Avec Claude Code, Codex et Cursor, vous approuvez aussi les actions sur la carte.
 - **Moins d'attente des personnes** — les approbations et questions de tous les dépôts sur un seul écran, traitées au clavier, et une chronologie qui montre où les tâches ont attendu.
 - **Une tâche, un worktree** — chaque tâche a son propre worktree git et sa branche : elles n'entrent en conflit ni entre elles ni avec votre arbre de travail.
-- **Plusieurs dépôts à la fois** — ouvrez jusqu'à 3 dépôts en onglets ; changer d'onglet n'arrête rien.
+- **Plusieurs dépôts à la fois** — ouvrez jusqu'à 5 dépôts en onglets ; changer d'onglet n'arrête rien. « Tous » affiche sur un seul tableau les cartes de tous les dépôts ouverts, avec une couleur par dépôt.
 - **Les CLI que vous utilisez déjà** — Claude Code, Codex CLI, Antigravity CLI, Gemini CLI, Cursor CLI, OpenCode, Copilot CLI, Amp, Pi et Droid, avec votre connexion et vos réglages actuels.
 - **Contrôle à distance Mac ⇄ Windows** — faites tourner les agents sur un PC et pilotez le même tableau depuis l'autre : approuvez, répondez aux questions, envoyez des instructions et fusionnez.
 - **Tout en local** — l'état du tableau reste sur votre machine. Il n'y a pas de serveur externe. Votre machine communique directement avec les services que vous connectez.
@@ -150,7 +150,7 @@ Quand une tâche est grande, l’agent peut proposer de la découper en sous-tâ
 
 ### Lancer plusieurs dépôts en parallèle
 
-Les dépôts s'ouvrent en onglets (3 au plus). Changer d'onglet n'arrête pas les tâches des autres dépôts. Un onglet qui n'est pas sélectionné affiche **combien de tâches tournent** (bleu) et **combien attendent une action de votre part** (approbation, question, etc., en orange) : les onglets suffisent pour voir quel dépôt a besoin de vous. La limite du nombre de tâches lancées en même temps (le réglage correspondant) est partagée par tous les dépôts.
+Les dépôts s'ouvrent en onglets (5 au plus). Changer d'onglet n'arrête pas les tâches des autres dépôts. Un onglet qui n'est pas sélectionné affiche **combien de tâches tournent** (bleu) et **combien attendent une action de votre part** (approbation, question, etc., en orange) : les onglets suffisent pour voir quel dépôt a besoin de vous. La limite du nombre de tâches lancées en même temps (le réglage correspondant) est partagée par tous les dépôts. Avec deux onglets ou plus, **Tous**, à gauche des onglets, affiche les cartes de tous les dépôts ouverts sur un seul tableau (Todo, En cours, Revue, Terminé), chaque carte ayant la couleur de son dépôt. Les cartes qui vous attendent viennent en premier, puis les plus prioritaires ; vous pouvez changer la priorité sur la carte, et les tâches en file affichent leur rang parmi tous les dépôts. Cliquer sur une carte l'ouvre dans l'onglet de son dépôt. La chronologie peut aussi afficher tous les dépôts.
 
 ![Changer d’onglet de dépôt pendant que les tâches des autres continuent](docs/images/fr/feature-repos.gif)
 
