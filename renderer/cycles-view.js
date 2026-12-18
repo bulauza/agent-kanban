@@ -141,8 +141,13 @@
     </div>`;
   }
   function toolsHtml() {
-    return `<button type="button" class="btn small ghost cy-new" data-cycle-act="new" title="${esc(tr('期間とゴールを持つ、タスクのまとまりを作ります'))}">${icon('plus')}${tr('スプリント')}</button>
-      <label class="check cy-show-done" title="${esc(tr('完了にしたスプリントも一覧に出します'))}"><input type="checkbox" data-cycle-act="showDone" ${showDone() ? 'checked' : ''} /> ${tr('完了したスプリントを表示')}</label>`;
+    const doneCount = cycles().filter((cy) => cy.done).length;
+    const on = showDone();
+    // 完了したスプリントが無いときは切り替えを出さない（押しても何も変わらないため）
+    const toggle = doneCount
+      ? `<button type="button" class="cy-item cy-toggle-done ${on ? 'active' : ''}" data-cycle-act="showDone" aria-pressed="${on ? 'true' : 'false'}" title="${esc(tr('完了にしたスプリントも一覧に出します'))}">${tr('完了 ({n})', { n: doneCount })}</button>`
+      : '';
+    return `<button type="button" class="btn small cy-new" data-cycle-act="new" title="${esc(tr('期間とゴールを持つ、タスクのまとまりを作ります'))}">${icon('plus')}${tr('新しいスプリント')}</button>${toggle}`;
   }
 
   // ボードの上のタブ（top）・左のサイドバー（sidebar）・スイムレーンの上の帯（lanes）
@@ -242,7 +247,11 @@
       return;
     }
     const act = b.dataset.cycleAct;
-    if (act === 'showDone') return; // チェックボックスは change で受ける
+    if (act === 'showDone') {
+      setShowDone(!showDone());
+      renderBoard();
+      return;
+    }
     const cy = findCycle(b.dataset.id);
     if (act === 'new') return openEditor(null);
     if (!cy) return;
@@ -263,12 +272,6 @@
     const cy = b ? findCycle(b.dataset.cycleSel) : null;
     if (cy) openEditor(cy);
   }
-  function onBoardChange(e) {
-    const b = e.target;
-    if (!b || !b.dataset || b.dataset.cycleAct !== 'showDone') return;
-    setShowDone(b.checked);
-    renderBoard();
-  }
   function bindChrome() {
     const board = $('board');
     if (!board || bound === board) return;
@@ -276,11 +279,10 @@
     board.addEventListener('mousedown', onBoardDown);
     board.addEventListener('click', onBoardClick);
     board.addEventListener('dblclick', onBoardDblClick);
-    board.addEventListener('change', onBoardChange);
   }
 
   async function setDone(cy, done) {
-    if (done && !confirm(tr('スプリント「{name}」を完了にしますか？\n完了したスプリントは一覧から隠れます（「完了したスプリントを表示」で見られます）。中のタスクはそのまま残ります。', { name: cy.name }))) return;
+    if (done && !confirm(tr('スプリント「{name}」を完了にしますか？\n完了したスプリントは一覧から隠れます（「完了」ボタンで見られます）。中のタスクはそのまま残ります。', { name: cy.name }))) return;
     await runBusy(done ? tr('スプリントを完了にしています…') : tr('スプリントを未完了に戻しています…'), () => api.updateCycle(cy.id, { done }), done ? tr('スプリントを完了にしました') : tr('スプリントを未完了に戻しました'));
   }
 

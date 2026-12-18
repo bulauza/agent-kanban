@@ -19,9 +19,14 @@ test('人の作業欄: チェックボックスは幅を固定して縮まず、
   assert.match(span, /overflow-wrap: *anywhere/);
 });
 
-test('ヘッダーの「完了したスプリントを表示」: チェックボックスの余白をなくして行の中央にそろえる', () => {
-  const input = rule('.cy-show-done input');
-  assert.match(input, /width: *auto/);
-  assert.match(input, /padding: *0/);
-  assert.match(rule('.cy-show-done'), /align-self: *center/);
+test('スプリントの「完了」切り替え: タブと同じ形のボタンで、押した状態の見た目がある', () => {
+  assert.match(rule('.cy-toggle-done'), /white-space: *nowrap/);
+  assert.match(css, /\.cy-item\.active \{/);
+  assert.match(rule('.cy-new'), /min-height: *28px/);
+});
+
+test('検索の範囲のプルダウン: 全体の select { width: 100% } を打ち消して、入力欄をつぶさない', () => {
+  const sel = rule('.search-bar .search-scope');
+  assert.match(sel, /width: *auto/);
+  assert.match(sel, /flex: *none/);
 });
