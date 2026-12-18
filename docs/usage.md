@@ -164,6 +164,14 @@ When a question comes as text, the card becomes "Waiting for an answer", and you
 
 ![Waiting for an answer](images/en/awaiting.png)
 
+
+## Answer from the menu bar (system tray)
+An icon stays in the Mac menu bar (the system tray on Windows, and on Linux desktops that support it).
+- On Mac it shows `▶2 ●3` next to the icon (tasks running · waiting on you). On Windows and Linux a red dot appears on the icon when something waits on you, and the numbers are in the tooltip
+- Click the icon to open a small window listing approvals, agent questions and spec questions from all repositories; answer them on the spot (the same actions as the "Approvals & questions" screen)
+- "Open in main" opens that task in the main window. On Mac this works even after the main window is closed
+- The right-click menu opens the app or quits it
+- Turn it on or off in Settings → "General" ("Stay in the menu bar…"). This is a per-machine setting, on by default. It is not shown in headless mode
 ## Point out what’s missing while you write instructions (instruction check)
 
 While you write instructions in "New task", pause and the box below the field shows what’s missing. It catches gaps while you are still writing, before the agent starts and has to ask about the spec.

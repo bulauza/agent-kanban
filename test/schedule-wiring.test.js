@@ -178,9 +178,12 @@ test('main.js: 終了処理でタイマーが止まり、終了をキャンセ�
 
 test('main.js: 通知のクリックはカードがあるときだけ card:focus を送り、消えたフォルダは開かない', () => {
   const src = read('main.js');
-  const click = src.slice(src.indexOf("dn.on('click'"), src.indexOf('dn.show()'));
+  // 通知とメニューバーの小窓は、同じ showTaskInMain でタスクを開く
+  assert.match(src.slice(src.indexOf("dn.on('click'"), src.indexOf('dn.show()')), /showTaskInMain\(n\)/);
+  const fn = src.slice(src.indexOf('async function showTaskInMain('), src.indexOf('function setupTray()'));
+  assert.match(fn, /fs\.existsSync\(plan\.openRepo\)/);
+  const click = fn.slice(fn.indexOf('// カードが画面に届いてから開く'));
   assert.match(click, /if \(plan\.focusId\) sendMain\('card:focus', plan\.focusId\)/);
-  assert.match(click, /fs\.existsSync\(plan\.openRepo\)/);
   // カードが画面に届いてから開く
   assert.ok(click.indexOf("send('board:changed'") < click.indexOf("sendMain('card:focus'"));
 });

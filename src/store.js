@@ -299,6 +299,7 @@ const DEFAULT_SETTINGS = {
   weeklyResetTime: '00:00', // 週間上限がリセットされる時刻（HH:MM・ローカル時刻）。weeklyResetDay を決めたときに使う
   language: I18n.DEFAULT_LANGUAGE, // 画面の言葉。初めて入れたときは英語。language のない既存の board.json は読み込み時に ja にする
   digestEnabled: false, // 日・週のまとめ（src/digest.js）を使う。アプリ全体の設定。オフのあいだはメニューに出さず、まとめのスケジュールも見送る
+  trayEnabled: true, // メニューバー（タスクトレイ）に常駐して、走っている数・自分待ちの数と、承認・質問に答える小窓を出す（このマシンだけの設定。src/tray.js）
   autoUpdate: false, // 新しい版が出たら、実行中・待機中のタスクがないときに自動で入れ替えて起動し直す
   updatePending: null, // 更新のために終了したときの { from, to, at }（次の起動で、更新できたかを知らせる）
   // ---- エージェント ----
