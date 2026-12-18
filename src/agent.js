@@ -1134,9 +1134,11 @@ class AgentManager extends EventEmitter {
 
   // ---------- 参照 ----------
 
-  publicCards(repoPath) {
+  // ids: このタスクだけ（別ウィンドウで出している、ほかのリポジトリのタスク）
+  publicCards(repoPath, { ids } = {}) {
+    const only = ids ? new Set(ids) : null;
     return this.store.cards
-      .filter((c) => !repoPath || c.repoPath === repoPath)
+      .filter((c) => (!repoPath || c.repoPath === repoPath) && (!only || only.has(c.id)))
       .map((c) => {
         // checkpoints と、戻すときに一時的に持つ元の指示は渡さない（指示文が入っている）。画面は rewind だけを見る
         const { logs, finalDiff, checkpoints, rewindPrompt, rewindHandoff, humanEditsHeld, ...rest } = c;
