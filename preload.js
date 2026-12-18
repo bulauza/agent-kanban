@@ -14,6 +14,9 @@ contextBridge.exposeInMainWorld('api', {
   getBoard: () => call('board:get'),
   awaySummary: (since) => call('away:summary', { since }),
   appInfo: () => call('app:info'),
+  // メニューバー（タスクトレイ）の常駐（このマシンだけの設定。src/tray.js）
+  trayStatus: () => call('tray:status'),
+  setTray: (on) => call('tray:setEnabled', !!on),
   // 表示言語はマシンごとの設定。同期で読むのは、画面のスクリプトが言葉を決める前に必要なため
   language: ipcRenderer.sendSync('app:language'),
   setLanguage: (c) => call('app:setLanguage', c),

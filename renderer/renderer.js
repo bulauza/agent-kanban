@@ -7322,6 +7322,7 @@ function renderSettingsView() {
       ${fxHtml}
       <label class="check"><input type="checkbox" id="sPlayOn" ${s.playOn !== false ? 'checked' : ''} /> ${tr('遊びの要素を表示する（ヘッダーの今日の完了数・連続日数、実績、ロボットのレベルと飾り）')}</label>
       <div class="field"><span></span><div><button class="btn small" type="button" id="sPlayOpen">${tr('実績を見る')}</button></div><small>${tr('オフにしても、完了・マージの記録は続けます（この PC にだけ残します）。')}</small></div>
+      <label class="check hidden" id="sTrayBox"><input type="checkbox" id="sTray" /> ${tr('メニューバー（Windows ではタスクトレイ）に常駐して、走っている数と自分待ちの数を出す。クリックすると、承認と質問にその場で答えられる小窓が開く')}</label>
       <label class="check"><input type="checkbox" id="sPromptLint" ${s.promptLint !== false ? 'checked' : ''} /> ${tr('新しいタスクの指示を書いているあいだに、足りない点（完了の条件・対象のファイルなど）を指摘し、似た過去のタスクから書き足す案を出す')}</label>
       <label class="check"><input type="checkbox" id="sPromptAssist" ${s.promptAssist !== false ? 'checked' : ''} /> ${tr('指示の欄で @ を打つとファイル名・関数名、# を打つとタスク・Issue を補完する。貼り付けたエラーのログ・スタックトレースは要点だけにして、全文を添付する')}</label>
       <div class="field voice-settings" id="sVoiceBox">
@@ -8050,6 +8051,7 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
   drawHooksSettings();
   refreshGh();
   bindUpdatePanel();
+  bindTraySetting();
   // 言語は保存ボタンを待たず、選んだら手元の設定へ書いて画面を読み直す
   if ($('sLanguage')) $('sLanguage').onchange = async () => {
     const code = $('sLanguage').value;
@@ -9703,6 +9705,22 @@ async function checkEnv() {
   const el = $('envBanner');
   el.innerHTML = msgs.map((m) => `<div>${icon('alert')}${esc(m)}</div>`).join('');
   el.classList.toggle('hidden', msgs.length === 0);
+}
+
+// ---- メニューバー（タスクトレイ）の常駐 ----
+// このマシンだけの設定なので、ボードの設定ではなく本体に聞く（遠隔操作でホストを見ていても、このマシンの値）。選んだらすぐ保存する
+async function bindTraySetting() {
+  const box = $('sTrayBox');
+  const x = $('sTray');
+  if (!box || !x || typeof api.trayStatus !== 'function') return;
+  const st = await api.trayStatus().catch(() => null);
+  if (!st || !st.available || !$('sTray')) return;
+  x.checked = !!st.setting;
+  box.classList.remove('hidden');
+  x.onchange = async () => {
+    const r = await run(() => api.setTray(x.checked), x.checked ? tr('メニューバーに常駐します') : tr('メニューバーの常駐をやめました'));
+    if (!r) x.checked = !x.checked;
+  };
 }
 
 // ---- アプリの更新 ----
