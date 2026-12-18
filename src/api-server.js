@@ -53,6 +53,7 @@ const API_CHANNELS = new Set([
   'card:merge',
   'card:queueMerge',
   'card:unqueueMerge',
+  'card:autopilotResume',
   'card:pr',
   'card:prDraft',
   'card:discard',

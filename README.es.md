@@ -148,6 +148,9 @@ Cuando una tarea es grande, el agente puede proponer dividirla en subtareas. Sal
 
 ![Aceptar la propuesta de dividir una tarea y ver cómo las subtareas avanzan y se fusionan](docs/images/es/feature-subtasks.gif)
 
+### Avanzar automáticamente hasta terminar
+Activa «Llevar las tareas nuevas hasta el final automáticamente» en los ajustes del proyecto y solo tendrás que responder las preguntas de especificación. Después, la tarea no se detiene por aprobaciones ni preguntas: pasa por pruebas, una revisión de otro agente, un PR y la CI, y se fusiona automáticamente (justo después de crear el PR si no hay CI). Si algo no se puede corregir o hay un conflicto, se detiene y te avisa, y «Reanudar auto» continúa desde ahí. Desactivado por defecto (consulta [docs/usage.md](docs/usage.md) (English)).
+
 ### Ejecutar varios repositorios en paralelo
 
 Los repositorios se abren en pestañas (hasta 5). Cambiar de pestaña no detiene las tareas de los otros repositorios. Una pestaña que no está seleccionada muestra **cuántas tareas están en marcha** (azul) y **cuántas esperan tu respuesta** (aprobación, una pregunta, etc., en naranja), así que las pestañas bastan para ver qué repositorio te necesita. El límite de tareas simultáneas (el ajuste de cuántas ejecutar a la vez) se comparte entre todos los repositorios. Con dos o más pestañas, **Todos**, a la izquierda de las pestañas, muestra las tarjetas de todos los repositorios abiertos en un solo tablero (Todo, En ejecución, Revisión, Hecho), cada una con el color de su repositorio. Primero aparecen las que te esperan y luego las de mayor prioridad; puedes cambiar la prioridad en la tarjeta, y las tareas en cola muestran su turno entre todos los repositorios. Al hacer clic en una tarjeta se abre en la pestaña de su repositorio. La línea de tiempo también puede mostrar todos los repositorios.
