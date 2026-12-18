@@ -3,8 +3,10 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { cleanRepoTabs, openRepoTab, closeRepoTab, repoTabSummary, migrateSettings, DEFAULT_SETTINGS, MAX_REPO_TABS } = require('../src/store');
 
-test('タブは3つまで', () => {
-  assert.strictEqual(MAX_REPO_TABS, 3);
+test('タブは5つまで（全部のリポジトリのボードでまとめて見られるので、3 から広げた）', () => {
+  assert.strictEqual(MAX_REPO_TABS, 5);
+  const rendererSrc = require('fs').readFileSync(require('path').join(__dirname, '../renderer/renderer.js'), 'utf8');
+  assert.match(rendererSrc, /const MAX_REPO_TABS = 5;/, '画面の上限も同じ');
 });
 
 test('cleanRepoTabs: 空・重複を捨て、今のリポジトリを必ず入れて上限まで残す', () => {
@@ -13,8 +15,10 @@ test('cleanRepoTabs: 空・重複を捨て、今のリポジトリを必ず入�
   assert.deepStrictEqual(cleanRepoTabs(['', ' /a ', '/a', '/b'], '/a'), ['/a', '/b']);
   assert.deepStrictEqual(cleanRepoTabs(['/a', '/b'], '/c'), ['/a', '/b', '/c']);
   // 多すぎるときは今のリポジトリを残して後ろから落とす
-  assert.deepStrictEqual(cleanRepoTabs(['/a', '/b', '/c', '/d'], '/d'), ['/a', '/b', '/d']);
-  assert.deepStrictEqual(cleanRepoTabs(['/a', '/b', '/c'], '/x'), ['/a', '/b', '/x']);
+  assert.deepStrictEqual(cleanRepoTabs(['/a', '/b', '/c', '/d', '/e', '/f'], '/f'), ['/a', '/b', '/c', '/d', '/f']);
+  assert.deepStrictEqual(cleanRepoTabs(['/a', '/b', '/c', '/d', '/e'], '/x'), ['/a', '/b', '/c', '/d', '/x']);
+  assert.deepStrictEqual(cleanRepoTabs(['/a', '/b', '/c', '/d'], '/d', 3), ['/a', '/b', '/d']);
+  assert.deepStrictEqual(cleanRepoTabs(['/a', '/b', '/c'], '/x', 3), ['/a', '/b', '/x']);
 });
 
 test('openRepoTab: 新しいタブで開くと右に足す', () => {
@@ -30,8 +34,10 @@ test('openRepoTab: すでにタブにあればそのまま（そのタブに移�
 
 test('openRepoTab: replace と、タブが上限まであるときは今のタブを置き換える', () => {
   assert.deepStrictEqual(openRepoTab(['/a', '/b'], '/a', '/c', { mode: 'replace' }), ['/c', '/b']);
-  assert.deepStrictEqual(openRepoTab(['/a', '/b', '/c'], '/b', '/d', { mode: 'new' }), ['/a', '/d', '/c']);
-  assert.strictEqual(openRepoTab(['/a', '/b', '/c'], '/c', '/d').length, MAX_REPO_TABS);
+  assert.deepStrictEqual(openRepoTab(['/a', '/b', '/c', '/d', '/e'], '/b', '/x', { mode: 'new' }), ['/a', '/x', '/c', '/d', '/e']);
+  assert.strictEqual(openRepoTab(['/a', '/b', '/c', '/d', '/e'], '/e', '/x').length, MAX_REPO_TABS);
+  // 5つ未満なら右に足す
+  assert.deepStrictEqual(openRepoTab(['/a', '/b', '/c'], '/c', '/d'), ['/a', '/b', '/c', '/d']);
 });
 
 test('closeRepoTab: 今のタブを閉じたら右（なければ左）のタブに移る', () => {

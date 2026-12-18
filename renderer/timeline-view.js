@@ -4,7 +4,7 @@
 //
 // 境界: window.TimelineView = { render() }
 //   render()  #timelineView を今のボードの内容で描き直す
-/* global $, state, esc, icon, select, agentLabel, agentOf, TimelineModel */
+/* global $, state, esc, icon, select, agentLabel, agentOf, TimelineModel, viewTabs, allCards, repoColor, openCardInRepo, repoFolderName */
 (function (root) {
   const i18n = typeof module === 'object' && module.exports ? require('./i18n.js') : root.I18n;
   const Model = typeof module === 'object' && module.exports ? require('./timeline-model.js') : root.TimelineModel;
@@ -14,6 +14,18 @@
   }
   const RANGE_KEY = 'agent-kanban.timeline.range';
   const GROUP_KEY = 'agent-kanban.timeline.group';
+  // どのリポジトリのタスクを出すか（repo: 今のリポジトリ / all: タブで開いている全部のリポジトリ）
+  const SCOPE_KEY = 'agent-kanban.timeline.scope';
+  const normalizeScope = (v) => (v === 'all' ? 'all' : 'repo');
+  // 全部のリポジトリを出せるか（タブが2つ以上。renderer.js の部品が読めないテストなどでは出さない）
+  const canAll = () => typeof viewTabs === 'function' && typeof allCards === 'function' && viewTabs().length > 1;
+  const repoDot = (path) => (typeof repoColor === 'function' && path ? `<span class="repo-dot" style="--repo:${repoColor(path)}" title="${esc(path)}"></span>` : '');
+  const repoName = (path) => (typeof repoFolderName === 'function' ? repoFolderName(path) : String(path || ''));
+  // カードを開く（全部のリポジトリを出しているときは、そのリポジトリのタブに切り替えてから）
+  function openCard(id, repo) {
+    if (repo && typeof openCardInRepo === 'function') return openCardInRepo(id, repo);
+    return select(id);
+  }
 
   const pad2 = (n) => String(n).padStart(2, '0');
 
@@ -78,10 +90,10 @@
     const tip = `${m.kind === 'merge' ? tr('マージ') : tr('完了')}  ${fmtTime(m.at)}`;
     return `<span class="tl-marker tl-${m.kind}" style="left:${pct(m.at, from, to)}%" title="${esc(tip)}"></span>`;
   }
-  function rowHtml(r, from, to) {
+  function rowHtml(r, from, to, showRepo) {
     const wait = r.totals.wait ? `<span class="tl-row-wait" title="${esc(tr('人待ちの合計'))}">${esc(fmtDur(r.totals.wait))}</span>` : '';
     return `<div class="tl-row">
-      <button class="tl-label" type="button" data-card="${esc(r.id)}" title="${esc(r.title)}"><span class="tl-label-title">${esc(r.title || tr('（無題）'))}</span>${wait}</button>
+      <button class="tl-label" type="button" data-card="${esc(r.id)}" data-repo="${esc(r.repo || '')}" title="${esc(showRepo ? `${repoName(r.repo)} / ${r.title}` : r.title)}">${showRepo ? repoDot(r.repo) : ''}<span class="tl-label-title">${esc(r.title || tr('（無題）'))}</span>${wait}</button>
       <div class="tl-track">${bandsHtml(r.segs, from, to)}${markerHtml(r.marker, from, to)}</div>
     </div>`;
   }
@@ -100,13 +112,13 @@
     const item = (cls, label) => `<span class="tl-legend-item"><span class="tl-swatch ${cls}"></span>${esc(label)}</span>`;
     return `<div class="tl-legend">${item('tl-run', tr('走っていた'))}${item('tl-queue', tr('順番待ち'))}${item('tl-approval', tr('承認・質問の答え待ち'))}${item('tl-review', tr('レビュー・マージ待ち'))}${item('tl-merge-swatch', tr('マージ・完了'))}</div>`;
   }
-  function summaryHtml(data) {
+  function summaryHtml(data, showRepo) {
     const t = data.totals;
     if (!data.rows.length) return '';
     const top = Model.topWaits(data.rows, 3);
     const topHtml = top.length
       ? `<div class="tl-top"><span class="muted">${esc(tr('人待ちが長かったタスク:'))}</span> ${top
-          .map((r) => `<button class="tl-link" type="button" data-card="${esc(r.id)}">${esc(r.title || tr('（無題）'))}</button> <span class="muted">${esc(fmtDur(r.totals.wait))}</span>`)
+          .map((r) => `<button class="tl-link" type="button" data-card="${esc(r.id)}" data-repo="${esc(r.repo || '')}">${showRepo ? repoDot(r.repo) : ''}${esc(r.title || tr('（無題）'))}</button> <span class="muted">${esc(fmtDur(r.totals.wait))}</span>`)
           .join(tr('、'))}</div>`
       : '';
     const share = t.run + t.wait > 0 ? Math.round((t.wait / (t.run + t.wait)) * 100) : 0;
@@ -123,9 +135,12 @@
   function render() {
     const el = $('timelineView');
     if (!el) return;
-    const cards = (state.board && state.board.cards) || [];
+    const all = canAll() && load(SCOPE_KEY, normalizeScope) === 'all';
+    const cards = all ? allCards() : (state.board && state.board.cards) || [];
     const range = load(RANGE_KEY, Model.normalizeRange);
-    const group = load(GROUP_KEY, Model.normalizeGroup);
+    let group = load(GROUP_KEY, Model.normalizeGroup);
+    // リポジトリごとは、全部のリポジトリを出しているときだけ
+    if (group === 'repo' && !all) group = 'task';
     const data = Model.build(cards, { range, group, agentOf });
     const { from, to } = data;
     const rangeBtns = Object.keys(Model.RANGES)
@@ -134,8 +149,17 @@
         return `<button class="btn ghost small tl-seg${k === range ? ' active' : ''}" type="button" data-range="${k}" aria-pressed="${k === range}">${esc(label)}</button>`;
       })
       .join('');
-    const groupBtns = Model.GROUPS.map((g) => {
-      const label = g === 'task' ? tr('タスクごと') : tr('エージェントごと');
+    const scopeBtns = canAll()
+      ? ['repo', 'all']
+          .map((k) => {
+            const on = (k === 'all') === all;
+            const label = k === 'all' ? tr('全部のリポジトリ') : tr('今のリポジトリ');
+            return `<button class="btn ghost small tl-seg${on ? ' active' : ''}" type="button" data-scope="${k}" aria-pressed="${on}">${esc(label)}</button>`;
+          })
+          .join('')
+      : '';
+    const groupBtns = Model.GROUPS.filter((g) => g !== 'repo' || all).map((g) => {
+      const label = g === 'task' ? tr('タスクごと') : g === 'repo' ? tr('リポジトリごと') : tr('エージェントごと');
       return `<button class="btn ghost small tl-seg${g === group ? ' active' : ''}" type="button" data-group="${g}" aria-pressed="${g === group}">${esc(label)}</button>`;
     }).join('');
 
@@ -145,17 +169,17 @@
     } else {
       const nowLine = `<span class="tl-now" style="left:100%" title="${esc(tr('いま'))}"></span>`;
       let rows;
-      if (group === 'agent') {
+      if (group !== 'task') {
         rows = data.groups
           .map(
             (g) => `<div class="tl-group">
-              <div class="tl-group-head">${esc(agentLabel(g.agent))}<span class="muted">${esc(tr('{n}件・走っていた {run}・人待ち {wait}', { n: g.rows.length, run: fmtDur(g.totals.run), wait: fmtDur(g.totals.wait) }))}</span></div>
-              ${g.rows.map((r) => rowHtml(r, from, to)).join('')}
+              <div class="tl-group-head">${group === 'repo' ? `${repoDot(g.repo)}${esc(repoName(g.repo))}` : esc(agentLabel(g.agent))}<span class="muted">${esc(tr('{n}件・走っていた {run}・人待ち {wait}', { n: g.rows.length, run: fmtDur(g.totals.run), wait: fmtDur(g.totals.wait) }))}</span></div>
+              ${g.rows.map((r) => rowHtml(r, from, to, all && group !== 'repo')).join('')}
             </div>`
           )
           .join('');
       } else {
-        rows = data.rows.map((r) => rowHtml(r, from, to)).join('');
+        rows = data.rows.map((r) => rowHtml(r, from, to, all)).join('');
       }
       body = `<div class="tl-chart">
         ${axisHtml(from, to)}
@@ -169,17 +193,24 @@
           <p class="muted">${esc(tr('タスクが走っていた時間と、人の承認やレビューを待って止まっていた時間を、時間の流れで並べます。'))}</p>
         </div>
         <div class="tl-controls">
+          ${scopeBtns ? `<div class="tl-segs" role="group" aria-label="${esc(tr('表示するリポジトリ'))}">${scopeBtns}</div>` : ''}
           <div class="tl-segs" role="group" aria-label="${esc(tr('期間'))}">${rangeBtns}</div>
           <div class="tl-segs" role="group" aria-label="${esc(tr('並べ方'))}">${groupBtns}</div>
         </div>
       </div>
       ${legendHtml()}
-      ${summaryHtml(data)}
+      ${summaryHtml(data, all)}
       ${body}`;
 
     el.querySelectorAll('[data-range]').forEach((b) => {
       b.onclick = () => {
         save(RANGE_KEY, b.dataset.range);
+        render();
+      };
+    });
+    el.querySelectorAll('[data-scope]').forEach((b) => {
+      b.onclick = () => {
+        save(SCOPE_KEY, b.dataset.scope);
         render();
       };
     });
@@ -190,7 +221,7 @@
       };
     });
     el.querySelectorAll('[data-card]').forEach((b) => {
-      b.onclick = () => select(b.dataset.card);
+      b.onclick = () => openCard(b.dataset.card, b.dataset.repo);
     });
   }
 

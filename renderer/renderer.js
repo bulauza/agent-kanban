@@ -896,9 +896,10 @@ function priorityOptionsHtml(sel) {
 // 待機中のタスクを、優先度の低い実行中のタスクに席を譲ってもらって今すぐ始められるか（同時に動かす数の上限で待っているとき）
 function canStartNow(c) {
   if (!c || c.status !== 'queued' || isChat(c)) return false;
-  const cards = state.board.cards || [];
-  const running = cards.filter((x) => x.status === 'running' && !isChat(x));
-  if (running.length < (Number(state.board.settings.maxParallel) || 1)) return false;
+  // 席を譲れるのは、ほかのリポジトリで動いているタスクも同じ（src/agent.js の startNow は全部のリポジトリから選ぶ）
+  const running = allCards().filter((x) => x.status === 'running' && !isChat(x));
+  // 上限は全部のリポジトリで共有（ほかのリポジトリで動いている分も数える）
+  if (Math.max(running.length, globalRunning()) < (Number(state.board.settings.maxParallel) || 1)) return false;
   const yieldable = running.filter((x) => !x.afterDone && !x.yielding && !x.conflict);
   return !!Priority.pickYield(yieldable, c.priority);
 }
@@ -1101,7 +1102,7 @@ function targetOpts() {
 
 // 左上のリポジトリのタブ（側ごとに MAX_REPO_TABS まで）
 // 遠隔操作中は、ホストのタブ（接続先の名前付き）と、このマシンのタブを並べる。このマシンのタブはホストには出ない
-const MAX_REPO_TABS = 3;
+const MAX_REPO_TABS = 5; // src/store.js と同じ
 function repoTabsList() {
   const repo = state.board.settings.repoPath || '';
   const host = viewingHost();
@@ -1112,6 +1113,42 @@ function repoTabsList() {
 // 側ごとのタブ（remote: true ならホスト）
 function sideTabs(remote) {
   return repoTabsList().filter((t) => t.remote === !!remote);
+}
+// 今見ている側のタブ（遠隔操作中は、ホストかこのマシンの片方。ボードのカードはその側のものだけ届く）
+function viewTabs() {
+  return remoteClient() ? sideTabs(viewingHost()) : repoTabsList();
+}
+// リポジトリの色（全部のリポジトリのボード・タブ・承認と質問・タイムラインで同じ色）。見ている側のタブどうしは重ならない
+function repoColor(path) {
+  return AllBoardModel.colorsFor(viewTabs().map((t) => t.path))(path);
+}
+// 見ている側のタブで開いている、全部のリポジトリのカード（今のリポジトリ＋ほかのタブ）
+function allCards() {
+  const own = state.board.cards || [];
+  const ids = new Set(own.map((c) => c.id));
+  return own.concat((state.board.tabCards || []).filter((c) => c && !ids.has(c.id)));
+}
+// 動いているタスクの数（同時に動かす数の上限は全部のリポジトリで共有するので、全部を数える。古いホストは今のリポジトリだけ）
+function globalRunning() {
+  if (Number.isFinite(state.board.runningAll)) return state.board.runningAll;
+  return allCards().filter((c) => c.status === 'running' && !isChat(c)).length;
+}
+// ほかのリポジトリのカードを開く（そのリポジトリのタブに切り替えてから）
+async function openCardInRepo(id, repoPath) {
+  try {
+    if (repoPath && repoPath !== state.board.settings.repoPath) {
+      const tabs = (state.board.repoTabs || []).map((t) => t.path);
+      const opts = remoteClient() ? { remote: !!viewingHost() } : {};
+      if (tabs.includes(repoPath)) await api.switchRepoTab(repoPath, opts);
+      else await api.openRepo(repoPath, opts);
+      await afterRepoChanged();
+    }
+    setView('kanban');
+    if (card(id)) select(id);
+    else toast(tr('タスクが見つかりません'));
+  } catch (e) {
+    toast((e && e.message) || String(e));
+  }
 }
 function renderRepoTabs() {
   const rc = remoteClient();
@@ -1126,8 +1163,12 @@ function renderRepoTabs() {
     $('repoPick').onclick = () => chooseRepo({ tab: 'replace' });
     return;
   }
+  // 見ている側のタブが2つ以上なら、タブにリポジトリの色を付け、左に「すべて」（全部のリポジトリのボード）を出す
+  const mine = viewTabs();
+  const colored = mine.length > 1;
+  const allHtml = colored ? `<button class="repo-tab-all${state.view === 'all' ? ' active' : ''}" id="repoTabAll" type="button" aria-pressed="${state.view === 'all'}" title="${esc(tr('全部のリポジトリのカードを、1枚のボードで見ます'))}">${icon('layers')}<span>${esc(tr('すべて'))}</span></button>` : '';
   const tabHtml = (t) => {
-    const on = t.active;
+    const on = t.active && state.view !== 'all';
     const own = tabs.filter((x) => x.remote === t.remote);
     const badges = on
       ? ''
@@ -1136,7 +1177,7 @@ function renderRepoTabs() {
     const tip = on ? tr('{where}{path}\nクリックで、このタブのリポジトリを切り替えます', { where, path: (t.path) }) : tr('{where}{path}\nクリックでこのリポジトリに切り替えます', { where, path: (t.path) });
     const tipAll = t.noGit ? tr('{tip}\n（git で管理していないフォルダ。タスクはこのフォルダで直接動きます）', { tip }) : tip;
     return `<div class="repo-tab${on ? ' active' : ''}${rc && !t.remote ? ' local' : ''}" data-path="${esc(t.path)}" data-remote="${t.remote ? '1' : ''}" role="tab" aria-selected="${on}">
-          <button class="repo-tab-main" title="${esc(tipAll)}">${icon('folder')}<span class="repo-tab-name">${esc(repoFolderName(t.path))}</span>${badges}</button>
+          <button class="repo-tab-main" title="${esc(tipAll)}">${colored ? `<span class="repo-dot" style="--repo:${repoColor(t.path)}"></span>` : icon('folder')}<span class="repo-tab-name">${esc(repoFolderName(t.path))}</span>${badges}</button>
           ${own.length > 1 || (rc && tabs.length > 1) ? tr('<button class="repo-tab-close" title="タブを閉じる（動いているタスクは止まりません）" aria-label="タブを閉じる">{v}</button>', { v: (icon('x')) }) : ''}
         </div>`;
   };
@@ -1146,16 +1187,19 @@ function renderRepoTabs() {
   const full = rc ? hostTabs.length >= MAX_REPO_TABS && localTabs.length >= MAX_REPO_TABS : tabs.length >= MAX_REPO_TABS;
   const localHtml = rc && localTabs.length ? tr('<span class="repo-host local" title="このマシンのリポジトリです。ホストには表示されません">{v}<span class="repo-host-name">このマシン</span></span>', { v: (icon('folder')) }) : '';
   el.innerHTML =
+    allHtml +
     (rc ? (hostTabs.length ? hostHtml + hostTabs.map(tabHtml).join('') : '') + localHtml + localTabs.map(tabHtml).join('') : tabs.map(tabHtml).join('')) +
     tr('<button class="repo-tab-add" id="repoTabAdd" {v} title="{v2}" aria-label="新しいタブでリポジトリを開く">{v3}</button>', { v: (full ? 'disabled' : ''), v2: (full ? tr('タブは {MAX_REPO_TABS} つまでです。タブを閉じてから開いてください', { MAX_REPO_TABS }) : tr('新しいタブでリポジトリを開く')), v3: (icon('plus')) });
   el.querySelectorAll('.repo-tab').forEach((tab) => {
     const p = tab.dataset.path;
     const remote = !!tab.dataset.remote;
     const active = tab.classList.contains('active');
-    tab.querySelector('.repo-tab-main').onclick = () => (active ? chooseRepo({ tab: 'replace', target: remote ? 'host' : 'local' }) : switchRepoTab(p, remote));
+    // 全部のリポジトリのボードを見ているときは、押したタブのリポジトリのボードに戻る
+    tab.querySelector('.repo-tab-main').onclick = () => (state.view === 'all' ? (setView('kanban'), p !== state.board.settings.repoPath && switchRepoTab(p, remote)) : active ? chooseRepo({ tab: 'replace', target: remote ? 'host' : 'local' }) : switchRepoTab(p, remote));
     const x = tab.querySelector('.repo-tab-close');
     if (x) x.onclick = (e) => (e.stopPropagation(), closeRepoTab(p, remote, active));
   });
+  if ($('repoTabAll')) $('repoTabAll').onclick = () => setView(state.view === 'all' ? 'kanban' : 'all');
   $('repoTabAdd').onclick = () => !full && chooseRepo({ tab: 'new', target: rc ? (onHost && hostTabs.length < MAX_REPO_TABS) || localTabs.length >= MAX_REPO_TABS ? 'host' : 'local' : undefined });
 }
 
@@ -1233,6 +1277,7 @@ function applyView() {
   $('schedulerView').classList.toggle('hidden', state.view !== 'scheduler');
   $('awayView').classList.toggle('hidden', state.view !== 'away');
   $('timelineView').classList.toggle('hidden', state.view !== 'timeline');
+  $('allBoardView').classList.toggle('hidden', state.view !== 'all');
   $('settingsView').classList.toggle('hidden', state.view !== 'settings');
   document.querySelectorAll('#navMenu [data-view]').forEach((b) => {
     const on = b.dataset.view === state.view;
@@ -1265,6 +1310,12 @@ function renderSchedulerView() {
 function renderTimelineView() {
   if (typeof window.TimelineView?.render === 'function') window.TimelineView.render();
   else $('timelineView').innerHTML = tr('<div class="empty-state"><h2>タイムラインを読み込めませんでした</h2><p>アプリを開き直しても直らないときは、最新の版に更新してください。</p></div>');
+}
+
+// 全部のリポジトリのボード（renderer/all-board-view.js）。読み込めていなくても、ほかの画面は止めない
+function renderAllBoardView() {
+  if (typeof window.AllBoardView?.render === 'function') window.AllBoardView.render();
+  else $('allBoardView').innerHTML = tr('<div class="empty-state"><h2>全部のリポジトリのボードを読み込めませんでした</h2><p>アプリを開き直しても直らないときは、最新の版に更新してください。</p></div>');
 }
 
 // 承認と質問の画面（renderer/inbox-view.js）。読み込めていなくても、ほかの画面は止めない
@@ -1310,7 +1361,8 @@ function renderBoard() {
   renderNotifications();
   renderChatBtn();
   renderLaterBtn();
-  $('runInfo').textContent = tr('実行中 {running}/{v}', { running, v: (settings.maxParallel || 1) });
+  // 同時に動かす数の上限は全部のリポジトリで共有するので、全部のリポジトリの動いている数を出す
+  $('runInfo').textContent = tr('実行中 {running}/{v}', { running: Math.max(running, globalRunning()), v: (settings.maxParallel || 1) });
   renderPlayInfo();
   renderInboxBtn();
   if (state.view === 'inbox') return renderInboxView();
@@ -1318,6 +1370,7 @@ function renderBoard() {
   if (state.view === 'scheduler') return renderSchedulerView();
   if (state.view === 'away') return renderAwayView();
   if (state.view === 'timeline') return renderTimelineView();
+  if (state.view === 'all') return renderAllBoardView();
   if (state.view === 'settings') return renderSettingsViewIfStale();
 
   if (!settings.repoPath) {

@@ -143,6 +143,20 @@ module.exports = function scenesFor(ctx) {
       await page.evaluate(() => setView('inbox'));
       await settle();
     },
+    // 全部のリポジトリを1枚で見るボード（今のリポジトリ＋ほかのタブのカード。優先度と順番待ちも出す）
+    'all-board': async () => {
+      const own = list().map((x, i) => (i === 1 ? { ...x, priority: 'high' } : i === 3 ? { ...x, priority: 'low' } : x));
+      const now = Date.now();
+      const others = [
+        ...adminCards.map((x, i) => (i === 0 ? { ...x, priority: 'high' } : x)),
+        { ...adminCards[1], id: 'admin-q1', title: fx.t.tChart + ' (2)', status: 'queued', queuedAt: now - 60000, priority: 'high', permissions: [], startedAt: 0 },
+        { ...adminCards[1], id: 'api-q1', repoPath: paths.API, title: fx.t.tRoles + ' API', status: 'queued', queuedAt: now - 120000, permissions: [], startedAt: 0 },
+        { ...adminCards[2], id: 'api-r1', repoPath: paths.API, title: fx.t.tDates + ' API', status: 'review', priority: 'high' },
+      ];
+      await show({ cards: own, tabCards: others, runningAll: [...own, ...others].filter((x) => x.status === 'running' && x.kind !== 'chat').length });
+      await page.evaluate(() => setView('all'));
+      await settle();
+    },
     timeline: async () => {
       // 状態が変わった時刻の記録（時間は今からの「時間」。p は run / queue / approval / review / done）
       const now = Date.now();
@@ -160,6 +174,22 @@ module.exports = function scenesFor(ctx) {
       const cards = list().map((x) => (tl[x.id] ? { ...x, timeline: tl[x.id], agent: agents[x.id] || x.agent, startedAt: tl[x.id][0].at } : x));
       await show({ cards });
       await page.evaluate(() => setView('timeline'));
+      await settle();
+    },
+    // タイムラインで全部のリポジトリを、リポジトリごとにまとめて出す
+    'timeline-all': async () => {
+      const now = Date.now();
+      const h = (x) => now - x * 3600000;
+      const steps = (...a) => a.map(([p, x]) => ({ p, at: h(x) }));
+      const withTl = (x, tl) => ({ ...x, timeline: tl, startedAt: tl[0].at });
+      const own = list().map((x) => (x.id === 'enter' ? withTl(x, steps(['run', 14], ['review', 12], ['run', 9.5], ['review', 8.2])) : x.id === 'readme' ? withTl(x, steps(['run', 11], ['approval', 10.2], ['run', 6], ['approval', 4.5])) : x));
+      const others = [withTl(adminCards[0], steps(['run', 9], ['approval', 7], ['run', 5], ['approval', 0.5])), withTl({ ...adminCards[2], repoPath: paths.API, id: 'api-r1' }, steps(['queue', 6], ['run', 5], ['review', 2]))];
+      await show({ cards: own, tabCards: others });
+      await page.evaluate(() => {
+        localStorage.setItem('agent-kanban.timeline.scope', 'all');
+        localStorage.setItem('agent-kanban.timeline.group', 'repo');
+        setView('timeline');
+      });
       await settle();
     },
   };
