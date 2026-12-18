@@ -40,7 +40,14 @@ async function snapshot(dir) {
   try {
     // 本物の index を写して使う（ファイルの更新日時の記録が使えるので、変わっていないファイルを読み直さずに済む）
     try {
-      fs.copyFileSync(fsPathOf(dir, real), tmpFs);
+      const realFs = fsPathOf(dir, real);
+      fs.copyFileSync(realFs, tmpFs);
+      // 写しの更新日時を本物にそろえる。そろえないと、写しが新しく見えて git の「同じ秒に書き換えたファイルは中身を読み直す」
+      // 仕組み（racy git）が効かず、同じ大きさのまま直したファイルを変わっていないと見てしまう
+      // （少しでも古く見える分には読み直しが増えるだけなので、秒未満は切り捨てる）
+      const st = fs.statSync(realFs);
+      const t = Math.floor(st.mtimeMs / 1000);
+      fs.utimesSync(tmpFs, t, t);
     } catch {
       /* index がまだない: 空から作る */
     }
