@@ -243,3 +243,83 @@ test('設定: 進捗のアニメーションを選べて、ランダムが既定
   }
   I18n.setLanguage('ja');
 });
+
+// ---- 受け渡しのアニメ（バトン・差し戻し） ----
+const snap = (o = {}) => ({ id: 'c1', index: 0, hist: 0, lastResult: null, agent: 'claude', persona: '', sendBacks: 0, kind: 'robot', color: '#fff', ...o });
+
+test('handoffBetween: Pipeline が次の工程に進むとバトン、エージェントが替わってもバトン', () => {
+  const A = require('../renderer/agent-sprite.js');
+  assert.strictEqual(A.handoffBetween(snap(), snap({ index: 1, hist: 1, lastResult: 'pass', kind: 'cat' })).type, 'baton');
+  const h = A.handoffBetween(snap(), snap({ agent: 'codex', kind: 'cat', color: '#000' }));
+  assert.deepStrictEqual([h.type, h.fromKind, h.toKind, h.toColor], ['baton', 'robot', 'cat', '#000']);
+  assert.strictEqual(A.handoffBetween(snap(), snap({ persona: 'p1' })).type, 'baton');
+});
+
+test('handoffBetween: 判定 fail・前の工程に戻る・追加の指示での差し戻しは紙を持って戻る', () => {
+  const A = require('../renderer/agent-sprite.js');
+  assert.strictEqual(A.handoffBetween(snap({ index: 2, hist: 2 }), snap({ index: 1, hist: 3, lastResult: 'fail' })).type, 'sendback');
+  assert.strictEqual(A.handoffBetween(snap({ index: 1, hist: 1 }), snap({ index: 1, hist: 2, lastResult: 'fail' })).type, 'sendback');
+  assert.strictEqual(A.handoffBetween(snap({ sendBacks: 0 }), snap({ sendBacks: 1 })).type, 'sendback');
+  // 差し戻しとエージェントの交代が同時なら、差し戻しを優先する
+  assert.strictEqual(A.handoffBetween(snap(), snap({ sendBacks: 1, agent: 'codex' })).type, 'sendback');
+});
+
+test('handoffBetween: 前の状態がない・変わっていない・別のカードのときは出さない', () => {
+  const A = require('../renderer/agent-sprite.js');
+  assert.strictEqual(A.handoffBetween(null, snap()), null);
+  assert.strictEqual(A.handoffBetween(snap(), null), null);
+  assert.strictEqual(A.handoffBetween(snap(), snap()), null);
+  assert.strictEqual(A.handoffBetween(snap(), snap({ id: 'c2', index: 3 })), null);
+  // 工程の記録が増えただけ（最後の工程の完了など）では出さない
+  assert.strictEqual(A.handoffBetween(snap({ index: 2, hist: 2 }), snap({ index: 2, hist: 3, lastResult: 'pass' })), null);
+});
+
+test('handoffSnapshot: カードの relay・agent・persona・sendBacks から作る', () => {
+  const A = require('../renderer/agent-sprite.js');
+  const s = A.handoffSnapshot({ id: 'x', agent: 'codex', persona: { id: 'p' }, sendBacks: 2, relay: { index: 1, history: [{ result: 'pass' }, { result: 'fail' }] } }, { kind: 'cat', color: '#abc' });
+  assert.deepStrictEqual(s, { id: 'x', index: 1, hist: 2, lastResult: 'fail', agent: 'codex', persona: 'p', sendBacks: 2, kind: 'cat', color: '#abc' });
+  const plain = A.handoffSnapshot({ id: 'y' }, null);
+  assert.strictEqual(plain.index, null);
+  assert.strictEqual(plain.hist, 0);
+});
+
+test('handoffPose: 範囲外は null、バトンは渡す側から受ける側へ動き、差し戻しは右から戻って止まる', () => {
+  const A = require('../renderer/agent-sprite.js');
+  const N = A.HANDOFF_FRAMES;
+  assert.strictEqual(A.handoffPose('baton', -1), null);
+  assert.strictEqual(A.handoffPose('baton', N), null);
+  assert.strictEqual(A.handoffPose('sendback', N), null);
+  const first = A.handoffPose('baton', 0);
+  assert.strictEqual(first.to, null); // 受ける側はまだ見えない
+  assert.strictEqual(first.from, 1);
+  const last = A.handoffPose('baton', N - 1);
+  assert.strictEqual(last.from, null);
+  assert.strictEqual(last.to, 1); // 最後は普段の位置
+  const mid = A.handoffPose('baton', 9);
+  assert.ok(mid.from === 1 && mid.to === 13);
+  assert.strictEqual(A.handoffPose('sendback', 0).to, 24);
+  assert.strictEqual(A.handoffPose('sendback', 10).to, 1);
+  assert.ok(A.handoffPose('sendback', 5).walking && A.handoffPose('sendback', 5).paper);
+  for (let k = 0; k < N; k++) for (const t of ['baton', 'sendback']) assert.ok(A.handoffPose(t, k), `${t} ${k}`);
+});
+
+test('受け渡しの絵: バトンも差し戻しも、全コマ描ける（エラーにならない）', () => {
+  const A = require('../renderer/agent-sprite.js');
+  const src = read('renderer/agent-sprite.js');
+  const body = src.slice(src.indexOf('  const HEX ='), src.indexOf('  // ---------- 動かす ----------'));
+  const api = new Function(`${body}; return { drawMini };`)();
+  const ctx = {
+    fillRect() {}, clearRect() {}, fillText() {}, measureText: (s) => ({ width: String(s).length * 6 }),
+    createLinearGradient: () => ({ addColorStop() {} }),
+    set fillStyle(v) {}, set globalAlpha(v) {}, set font(v) {}, set textBaseline(v) {},
+  };
+  const th = { panel: '#161922', panel2: '#1d212c', line: '#2a2f3c', text: '#e6e8ee', muted: '#8b92a5', accent: '#6d8bff', ok: '#3ccf8e', warn: '#ffb547', err: '#ff6b6b', run: '#4fb8ff' };
+  const progress = A.progressOf([]);
+  for (const type of ['baton', 'sendback']) {
+    for (let k = 0; k < A.HANDOFF_FRAMES; k++) {
+      const m = { x: null, lastDone: null, lastMood: null, parts: [] };
+      const info = { mood: 'work', tool: 'edit', label: 'x', detail: '', progress, kind: 'robot', color: '#4fb8ff', scene: 'quest', still: false, handoff: { type, k, fromKind: 'robot', fromColor: '#4fb8ff', toKind: 'cat', toColor: '#ffb547' } };
+      api.drawMini(ctx, 300, 36, info, m, k, th);
+    }
+  }
+});

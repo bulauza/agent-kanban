@@ -20,6 +20,8 @@
   "遊びの要素を表示する（ヘッダーの今日の完了数・連続日数、実績、ロボットのレベルと飾り）": {"en":"Show fun extras (today's done count and streak in the header, achievements, the robot's level and decorations)","es":"Mostrar extras divertidos (tareas hechas hoy y racha en la cabecera, logros, nivel y adornos del robot)","fr":"Afficher les bonus ludiques (tâches du jour et série dans l'en-tête, succès, niveau et décorations du robot)","zh":"显示趣味元素（顶栏的今日完成数和连续天数、成就、机器人的等级和装饰）"},
   "実績を見る": {"en":"View achievements","es":"Ver logros","fr":"Voir les succès","zh":"查看成就"},
   "オフにしても、完了・マージの記録は続けます（この PC にだけ残します）。": {"en":"Even when hidden, completions and merges are still recorded (only on this PC).","es":"Aunque estén ocultos, se siguen registrando las tareas hechas y fusionadas (solo en este PC).","fr":"Même masqués, les tâches terminées et les fusions continuent d'être enregistrées (uniquement sur ce PC).","zh":"即使隐藏，也会继续记录完成和合并（只保存在这台电脑上）。"},
+  "差し戻されて戻ってきました": {"en":"Sent back — returning with notes","es":"Devuelta: vuelve con notas","fr":"Renvoyée : revient avec des notes","zh":"被打回，带着意见回来了"},
+  "バトンを渡しました": {"en":"Passed the baton","es":"Pasó el testigo","fr":"A passé le relais","zh":"已交接"},
   "帽子": {"en":"Hat","es":"Sombrero","fr":"Chapeau","zh":"帽子"},
   "道具": {"en":"Tool","es":"Herramienta","fr":"Outil","zh":"工具"},
   "身につけています": {"en":"Wearing","es":"Equipado","fr":"Porté","zh":"已装备"},

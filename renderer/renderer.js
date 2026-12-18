@@ -1020,6 +1020,9 @@ function spriteInfo(c) {
   else label = tr('開始を待っています');
   const detail = progress.now ? `▶ ${progress.now}` : c.lastMessage && mood !== 'done' ? plainText(c.lastMessage) : '';
   const { kind, color } = AgentSprite.characterFor({ agent: agentOf(c), persona: c.persona, character: c.character });
+  // 受け渡しのアニメのあいだは、ひとことを入れ替える
+  const hand = AgentSprite.handoffActive(c.id) ? handoffTypes.get(c.id) : null;
+  if (hand) label = hand === 'sendback' ? tr('差し戻されて戻ってきました') : tr('バトンを渡しました');
   const scene = AgentSprite.sceneFor(state.board.settings && state.board.settings.progressScene, c.id);
   return { mood, tool, label, detail, progress, kind, color, scene };
 }
@@ -9519,6 +9522,7 @@ api.onBoard((board) => {
   const prevMap = state.board && state.board.repoMap;
   const prevRepo = state.board?.settings?.repoPath;
   state.board = board;
+  handoffFx(before, board);
   repoMapDialogRedraw?.(board.repoMap);
   // 裏で作っていた地図ができたら知らせる（初めて開いたリポジトリでは、開いたときに作り始める）
   if (!POPOUT_ID && prevMap && prevMap.running && board.repoMap && !board.repoMap.running && prevRepo === board.settings?.repoPath) {
@@ -9571,6 +9575,21 @@ api.onBoard((board) => {
     }
   }
 });
+// ---- 受け渡しのアニメ（判定は AgentSprite.handoffBetween。前のボードと今のボードをくらべて、変わったカードだけ 1 回出す） ----
+const handoffTypes = new Map(); // カードの id → 今出している受け渡しの種類（ひとことの文に使う）
+const handoffWho = (c) => AgentSprite.characterFor({ agent: agentOf(c), persona: c.persona, character: c.character });
+function handoffFx(before, board) {
+  if (Fx.level() === 'off') return;
+  const old = new Map(((before && before.cards) || []).map((c) => [c.id, c]));
+  for (const c of (board && board.cards) || []) {
+    const was = old.get(c.id);
+    if (!was || isChat(c)) continue;
+    const h = AgentSprite.handoffBetween(AgentSprite.handoffSnapshot(was, handoffWho(was)), AgentSprite.handoffSnapshot(c, handoffWho(c)));
+    if (!h) continue;
+    handoffTypes.set(c.id, h.type);
+    AgentSprite.handoff(c.id, h);
+  }
+}
 // ---- 節目のお祝い（判定は renderer/milestones.js。ボードの前の状態と今の状態をくらべて、まとめて 1 回だけ出す） ----
 function celebrationToast(s) {
   const msg =
