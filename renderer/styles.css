@@ -391,9 +391,9 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
 .board.cv-sidebar { grid-template-columns: minmax(170px, 210px) repeat(var(--cols, 4), minmax(150px, 1fr)); }
 .board.cv-lanes { display: flex; flex-direction: column; gap: 10px; }
 .cycle-bar { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
-.cycle-bar.lanes-bar { justify-content: flex-end; }
+.cycle-bar.lanes-bar { justify-content: flex-end; gap: 6px; }
 .cy-tabs { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; flex: 1; }
-.cy-tools { display: flex; align-items: center; gap: 10px; }
+.cy-tools { display: flex; align-items: center; gap: 6px; }
 .cy-item { display: inline-flex; align-items: center; gap: 6px; max-width: 260px; background: var(--panel); border: 1px solid var(--line); color: var(--text); border-radius: 999px; padding: 4px 10px; font: inherit; font-size: 12px; cursor: pointer; }
 .cy-item:hover { border-color: color-mix(in srgb, var(--accent) 50%, var(--line)); }
 .cy-item.active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--panel)); font-weight: 600; }
@@ -404,8 +404,12 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
 .cy-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .cy-period { color: var(--muted); font-size: 11px; white-space: nowrap; }
 .cy-count { color: var(--muted); font-weight: 400; }
-.cy-show-done { font-size: 12px; line-height: 1; color: var(--muted); margin: 0; gap: 6px; white-space: nowrap; align-self: center; }
-.cy-show-done input { width: auto; margin: 0; padding: 0; flex: none; }
+.cy-new { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 4px 12px; font-size: 12px; border-radius: 999px; border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); color: var(--accent); white-space: nowrap; }
+.cy-new svg { width: 14px; height: 14px; flex: none; }
+.cy-toggle-done { white-space: nowrap; min-height: 28px; }
+.cy-toggle-done:not(.active) { color: var(--muted); }
+.cycle-side .cy-new, .cycle-side .cy-toggle-done { width: 100%; justify-content: center; }
+.cycle-side .cy-toggle-done { display: flex; }
 .cy-current { flex-basis: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 12px; min-width: 0; }
 .cy-current-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .cy-current-acts { margin-left: auto; display: flex; gap: 4px; }
@@ -424,7 +428,7 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
 .cycle-side .cy-item { border-radius: 8px; max-width: none; width: 100%; display: grid; grid-template-columns: 1fr auto; text-align: left; }
 .cycle-side .cy-item.cy-active::before, .cycle-side .cy-item.cy-ended::before { display: none; }
 .cycle-side .cy-period { grid-column: 1 / -1; grid-row: 2; }
-.cy-side-tools { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.cy-side-tools { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
 .cycle-side .cy-current { padding: 8px; }
 .cycle-side .cy-current-acts { margin-left: 0; flex-wrap: wrap; }
 .cycle-chip { display: inline-block; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius: 999px; padding: 0 7px; }
@@ -1874,7 +1878,7 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 .search-box h2 .ic, .search-group h3 .ic { margin-right: 6px; vertical-align: -2px; }
 .search-bar { display: flex; gap: 8px; margin-bottom: 10px; }
 .search-bar input { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2); color: inherit; font-size: 14px; }
-.search-bar .search-scope { flex: none; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2); color: inherit; }
+.search-bar .search-scope { flex: none; width: auto; max-width: 45%; text-overflow: ellipsis; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel-2); color: inherit; }
 .search-results { max-height: calc(100vh - 220px); overflow-y: auto; }
 .search-empty { padding: 12px 4px; }
 .search-group { margin: 6px 0 12px; }
