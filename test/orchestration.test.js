@@ -334,8 +334,9 @@ test('Pipeline: Codex で実装 → Claude でレビューと、同じ worktree 
   const [c] = agents.createTask({ title: 'relay', prompt: 'Pipelineのタスク', agent: 'relay' });
   assert.strictEqual(c.agent, 'codex');
   agents.start(c.id);
-  const wt = await waitFor(() => c.worktreePath);
-  await waitFor(() => c.status === 'review' && c.relay.index === 2);
+  // 3つの工程を順に動かすので、全部のテストを並べて動かす重いときでも落ちないよう長めに待つ
+  const wt = await waitFor(() => c.worktreePath, 30000);
+  await waitFor(() => c.status === 'review' && c.relay.index === 2, 30000);
   assert.strictEqual(c.agent, 'claude');
   assert.strictEqual(c.worktreePath, wt, '同じ worktree のまま');
   assert.deepStrictEqual(c.relay.history.map((h) => h.agent), ['codex', 'gemini']);
@@ -358,7 +359,7 @@ test('Pipeline: Codex で実装 → Claude でレビューと、同じ worktree 
   assert.deepStrictEqual(c.sessions.map((x) => x.agent), ['codex', 'gemini', 'claude']);
   // Pipelineが終わったあとの追加指示は、最後の工程のエージェント（Claude）が続ける
   agents.send(c.id, '追加');
-  await waitFor(() => c.status === 'review' && c.logs.filter((l) => l.kind === 'result').length === 4);
+  await waitFor(() => c.status === 'review' && c.logs.filter((l) => l.kind === 'result').length === 4, 30000);
   assert.strictEqual(c.relay.index, 2);
 });
 
