@@ -180,3 +180,10 @@ test('ギャラリーの言葉は4言語すべてにあり、差し込み名が�
     I18n.setLanguage('ja');
   }
 });
+
+test('ギャラリーのボタンは上のバーにあり、その他のメニューには無い（検索のとなり）', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'renderer/index.html'), 'utf8');
+  const more = html.slice(html.indexOf('<div id="moreMenu"'), html.indexOf('</div>', html.indexOf('<div id="moreMenu"')));
+  assert.ok(!more.includes('id="galleryBtn"'));
+  assert.match(html, /id="searchBtn"[^>]*>.*<\/button>\n\s*<button id="galleryBtn" class="btn ghost" title="[^"]+"><span data-icon="image"><\/span><span class="btn-label">成果物のギャラリー<\/span><\/button>/);
+});
