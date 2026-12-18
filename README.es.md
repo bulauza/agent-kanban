@@ -48,7 +48,7 @@ Aplicación de escritorio (Electron, Mac / Windows / Linux) que ejecuta en paral
 - **Tú decides** — revisa el diff antes de fusionar o abrir un PR. Con Claude Code, Codex y Cursor, también apruebas las acciones en la tarjeta.
 - **Menos esperas por personas** — las aprobaciones y preguntas de todos los repositorios en una sola pantalla, con atajos de teclado, y una cronología que muestra dónde esperaron las tareas.
 - **Una tarea, un worktree** — cada tarea tiene su propio worktree de git y su rama, así que no chocan entre sí ni con tu árbol de trabajo.
-- **Varios repositorios a la vez** — abre hasta 3 repositorios en pestañas; cambiar de pestaña no detiene nada.
+- **Varios repositorios a la vez** — abre hasta 5 repositorios en pestañas; cambiar de pestaña no detiene nada. «Todos» muestra en un solo tablero las tarjetas de todos los repositorios abiertos, con un color por repositorio.
 - **Las CLI que ya usas** — Claude Code, Codex CLI, Antigravity CLI, Gemini CLI, Cursor CLI, OpenCode, Copilot CLI, Amp, Pi y Droid, con tu sesión y tu configuración actuales.
 - **Control remoto Mac ⇄ Windows** — ejecuta los agentes en un PC y maneja el mismo tablero desde el otro: aprueba, responde preguntas, envía instrucciones y fusiona.
 - **Todo en local** — el estado del tablero se queda en tu máquina. No hay un servidor externo. Con los servicios que conectes, tu máquina se comunica directamente.
@@ -150,7 +150,7 @@ Cuando una tarea es grande, el agente puede proponer dividirla en subtareas. Sal
 
 ### Ejecutar varios repositorios en paralelo
 
-Los repositorios se abren en pestañas (hasta 3). Cambiar de pestaña no detiene las tareas de los otros repositorios. Una pestaña que no está seleccionada muestra **cuántas tareas están en marcha** (azul) y **cuántas esperan tu respuesta** (aprobación, una pregunta, etc., en naranja), así que las pestañas bastan para ver qué repositorio te necesita. El límite de tareas simultáneas (el ajuste de cuántas ejecutar a la vez) se comparte entre todos los repositorios.
+Los repositorios se abren en pestañas (hasta 5). Cambiar de pestaña no detiene las tareas de los otros repositorios. Una pestaña que no está seleccionada muestra **cuántas tareas están en marcha** (azul) y **cuántas esperan tu respuesta** (aprobación, una pregunta, etc., en naranja), así que las pestañas bastan para ver qué repositorio te necesita. El límite de tareas simultáneas (el ajuste de cuántas ejecutar a la vez) se comparte entre todos los repositorios. Con dos o más pestañas, **Todos**, a la izquierda de las pestañas, muestra las tarjetas de todos los repositorios abiertos en un solo tablero (Todo, En ejecución, Revisión, Hecho), cada una con el color de su repositorio. Primero aparecen las que te esperan y luego las de mayor prioridad; puedes cambiar la prioridad en la tarjeta, y las tareas en cola muestran su turno entre todos los repositorios. Al hacer clic en una tarjeta se abre en la pestaña de su repositorio. La línea de tiempo también puede mostrar todos los repositorios.
 
 ![Cambiar de pestaña de repositorio mientras las tareas de las demás siguen en marcha](docs/images/es/feature-repos.gif)
 

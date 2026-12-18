@@ -24,7 +24,8 @@
   const HOUR = 60 * 60 * 1000;
   const RANGES = { '24h': 24 * HOUR, '3d': 72 * HOUR, '7d': 168 * HOUR };
   const DEFAULT_RANGE = '24h';
-  const GROUPS = ['task', 'agent'];
+  // repo: リポジトリごと（全部のリポジトリを出しているときだけ画面に出す）
+  const GROUPS = ['task', 'agent', 'repo'];
 
   const num = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0);
   const isChat = (c) => !!c && c.kind === 'chat';
@@ -151,8 +152,8 @@
    * @param {object[]} cards
    * @param {{ range?: string, group?: string, now?: number, agentOf?: (c) => string }} opts
    * @returns {{ from, to, rows: object[], groups: object[], totals: object }}
-   *   rows:   [{ id, title, status, agent, segs, marker, totals }]（期間に何もないタスクは入れない）
-   *   groups: group が agent のとき [{ agent, rows, totals }]（人待ちの長い順）。task のときは []
+   *   rows:   [{ id, title, status, agent, repo, segs, marker, totals }]（期間に何もないタスクは入れない）
+   *   groups: group が agent / repo のとき [{ key, agent | repo, rows, totals }]（人待ちの長い順）。task のときは []
    */
   function build(cards, opts = {}) {
     const now = num(opts.now) || Date.now();
@@ -167,20 +168,23 @@
       let marker = markerOf(c);
       if (marker && (marker.at < from || marker.at > to)) marker = null;
       if (!segs.length && !marker) continue;
-      rows.push({ id: c.id, title: c.title || '', status: c.status || '', agent: agentOf(c), segs, marker, totals: totals(segs), firstAt: segs.length ? segs[0].from : marker.at });
+      rows.push({ id: c.id, title: c.title || '', status: c.status || '', agent: agentOf(c), repo: c.repoPath || '', segs, marker, totals: totals(segs), firstAt: segs.length ? segs[0].from : marker.at });
     }
     // 始まった順（古いものが上）。同じなら名前順
     rows.sort((a, b) => a.firstAt - b.firstAt || String(a.title).localeCompare(String(b.title)));
     const all = totals(rows.flatMap((r) => r.segs));
     const groups = [];
-    if (normalizeGroup(opts.group) === 'agent') {
+    const group = normalizeGroup(opts.group);
+    if (group !== 'task') {
+      const keyOf = group === 'repo' ? (r) => r.repo : (r) => r.agent;
       const by = new Map();
       for (const r of rows) {
-        if (!by.has(r.agent)) by.set(r.agent, []);
-        by.get(r.agent).push(r);
+        const k = keyOf(r);
+        if (!by.has(k)) by.set(k, []);
+        by.get(k).push(r);
       }
-      for (const [agent, list] of by) groups.push({ agent, rows: list, totals: totals(list.flatMap((r) => r.segs)) });
-      groups.sort((a, b) => b.totals.wait - a.totals.wait || String(a.agent).localeCompare(String(b.agent)));
+      for (const [key, list] of by) groups.push({ key, ...(group === 'repo' ? { repo: key } : { agent: key }), rows: list, totals: totals(list.flatMap((r) => r.segs)) });
+      groups.sort((a, b) => b.totals.wait - a.totals.wait || String(a.key).localeCompare(String(b.key)));
     }
     return { from, to, rows, groups, totals: all };
   }

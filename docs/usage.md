@@ -11,13 +11,18 @@ The first time you start the app (before any repository has been opened), a "Wel
 - Speech bubbles then walk you through **create a task → approve → review the diff → merge**. The task's instructions are filled in for you. If no approval is requested (for example, with a permission mode that allows everything), that step is skipped. "✕" on the bubble stops the practice. You can delete the practice folder any time
 
 ## Move between repositories with tabs
-The repository area at the top left is a set of tabs, and you can keep **up to 3** repositories open.
+The repository area at the top left is a set of tabs, and you can keep **up to 5** repositories open.
 
 - Click a tab to switch to that repository's board
-- The "+" on the right opens a repository in a new tab (choose from recently opened, a folder, a clone, or a new repository). If 3 are open, close a tab first
+- The "+" on the right opens a repository in a new tab (choose from recently opened, a folder, a clone, or a new repository). If 5 are open, close a tab first
 - Click the current tab again to replace its repository with another
 - Close a tab with its "×". Closing or switching does not stop tasks running in that repository. Other tabs show the number of running tasks (blue) and tasks waiting for you (yellow)
 - The base branch setting is remembered per repository and comes back when you switch tabs. Open tabs are still there at the next launch
+- With two or more tabs, **All** appears at the left of the tabs (you can also open it from "All repositories" in the menu). It shows the cards of every open repository on one board (Todo, Running, Review, Done)
+  - The bar on the left of each card and its label use the repository's color (the same color is used on the tabs, in Approvals & questions, and on the timeline). Click a label at the top to hide or show that repository
+  - In each column, cards waiting for you come first, then higher priority, then newer. You can change priority on the card. Queued cards show their place in line across all repositories (the limit on tasks running at once is shared by all repositories)
+  - The Done column shows the 30 newest. Click a card to switch to its repository's tab and open its details
+  - On the timeline, choose "All repositories" to list tasks from every repository and group them "By repository"
 
 ## Use a folder not managed by git (video production and so on)
 For work that is not code (making videos or documents, for example), you can open a folder that is not managed by git as it is.
