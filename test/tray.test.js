@@ -227,7 +227,7 @@ test('小窓の画面: スクリプトは外のファイルだけ（CSP）で、
   assert.match(html, /script-src 'self'/);
   assert.ok(!/<script>(?!<)/.test(html), 'インラインのスクリプトがない');
   const order = [...html.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepStrictEqual(order, ['i18n.js', 'locales/inbox.js', 'locales/tray.js', '../src/inbox.js', '../src/tray-model.js', '../mobile/assets/board-model.js', 'tray-view.js']);
+  assert.deepStrictEqual(order, ['i18n.js', 'locales/inbox.js', 'locales/tray.js', 'icons.js', '../src/inbox.js', '../src/tray-model.js', '../mobile/assets/board-model.js', 'tray-view.js']);
   const view = read('renderer/tray-view.js');
   assert.ok(!/innerHTML/.test(view), '題名・コマンドを HTML として扱わない');
   const pkg = require('../package.json');
@@ -254,6 +254,9 @@ test('小窓の画面を読み込むと、数と項目を並べ、答えると�
     append(...ns) {
       this.children.push(...ns);
     }
+    prepend(...ns) {
+      this.children.unshift(...ns);
+    }
     replaceChildren(...ns) {
       this.children = ns;
     }
@@ -262,7 +265,7 @@ test('小窓の画面を読み込むと、数と項目を並べ、答えると�
     }
   }
   const ids = {};
-  for (const id of ['trRunning', 'trWaiting', 'trList', 'trEmpty', 'trOpenMain', 'trToast']) ids[id] = new Node('div');
+  for (const id of ['trRunning', 'trWaiting', 'trRunStat', 'trWaitStat', 'trRunLabel', 'trWaitLabel', 'trSub', 'trLogo', 'trList', 'trEmpty', 'trEmptyIcon', 'trEmptyTitle', 'trEmptyText', 'trOpenMain', 'trToast']) ids[id] = new Node('div');
   const calls = [];
   let pushState = null;
   const cards = sampleCards();
@@ -291,10 +294,12 @@ test('小窓の画面を読み込むと、数と項目を並べ、答えると�
   sandbox.globalThis = sandbox;
   sandbox.self = sandbox;
   vm.createContext(sandbox);
-  for (const f of ['renderer/i18n.js', 'renderer/locales/inbox.js', 'renderer/locales/tray.js', 'src/inbox.js', 'src/tray-model.js', 'mobile/assets/board-model.js', 'renderer/tray-view.js']) vm.runInContext(read(f), sandbox, { filename: f });
+  for (const f of ['renderer/i18n.js', 'renderer/locales/inbox.js', 'renderer/locales/tray.js', 'renderer/icons.js', 'src/inbox.js', 'src/tray-model.js', 'mobile/assets/board-model.js', 'renderer/tray-view.js']) vm.runInContext(read(f), sandbox, { filename: f });
   await new Promise((r) => setImmediate(r));
-  assert.strictEqual(ids.trRunning.textContent, '実行中 2');
-  assert.strictEqual(ids.trWaiting.textContent, '自分待ち 3');
+  assert.strictEqual(ids.trRunning.textContent, '2');
+  assert.strictEqual(ids.trWaiting.textContent, '3');
+  assert.strictEqual(ids.trWaitLabel.textContent, '自分待ち');
+  assert.ok(ids.trWaitStat.classList.set.has('on'), '自分待ちがあると目立たせる');
   const list = ids.trList.children;
   assert.deepStrictEqual(list.map((n) => n.dataset.key), ['q:q1', 's:c', 'p:p1']);
   const buttons = (n) => n.all().filter((x) => x.tagName === 'BUTTON');
@@ -302,6 +307,8 @@ test('小窓の画面を読み込むと、数と項目を並べ、答えると�
 
   // 承認: 許可
   await byText(list[2], '許可').onclick();
+  assert.ok(list[2].classList.set.has('leaving'), '縮めて消す');
+  await new Promise((r) => setTimeout(r, 260));
   assert.deepStrictEqual(calls.pop(), ['perm', 'a', 'p1', 'allow', '']);
   assert.deepStrictEqual(ids.trList.children.map((n) => n.dataset.key), ['q:q1', 's:c'], '片付けたものは先に消す');
 
@@ -327,9 +334,10 @@ test('小窓の画面を読み込むと、数と項目を並べ、答えると�
 
   // 本体から新しい中身が来たら、数を書き直し、0 件なら「待っているものはありません」
   pushState({ counts: { running: 0, waiting: 0 }, items: [] });
-  assert.strictEqual(ids.trWaiting.textContent, '自分待ち 0');
+  assert.strictEqual(ids.trWaiting.textContent, '0');
+  assert.ok(!ids.trWaitStat.classList.set.has('on'));
   assert.ok(!ids.trEmpty.classList.set.has('hidden'));
-  assert.strictEqual(ids.trEmpty.textContent, '待っているものはありません');
+  assert.strictEqual(ids.trEmptyTitle.textContent, 'すべて片付きました');
 });
 
 test('言葉: 小窓・トレイ・設定の文言は、小窓が読む辞書だけで4言語とも訳がある。ほかの辞書の訳は上書きしない', () => {

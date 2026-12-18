@@ -9,7 +9,7 @@ const Model = require('./tray-model');
 const Inbox = require('./inbox');
 const { tr } = require('../renderer/i18n.js');
 
-const POPUP = { width: 360, height: 480 };
+const POPUP = { width: 380, height: 540 };
 
 class TrayController {
   /**
@@ -138,7 +138,8 @@ class TrayController {
       skipTaskbar: true,
       alwaysOnTop: true,
       title: 'Worktree Kanban',
-      backgroundColor: '#0f1115',
+      // Mac はメニューバーのほかの小窓と同じすりガラス。ほかの OS は色で塗る（透かすと後ろが読みにくい）
+      ...(this.platform === 'darwin' ? { vibrancy: 'popover', visualEffectState: 'active', backgroundColor: '#00000000', roundedCorners: true } : { backgroundColor: '#0d1022' }),
       webPreferences: {
         preload: path.join(__dirname, '..', 'preload-tray.js'),
         contextIsolation: true,

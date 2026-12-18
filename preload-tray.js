@@ -10,6 +10,7 @@ async function call(channel, arg) {
 
 contextBridge.exposeInMainWorld('api', {
   language: ipcRenderer.sendSync('app:language'),
+  platform: process.platform, // Mac はすりガラスの背景にする
   state: () => call('tray:state'),
   onState: (cb) => ipcRenderer.on('tray:changed', (_e, d) => cb(d)),
   answerPermission: (id, reqId, decision, message) => call('tray:permission', { id, reqId, decision, message }),

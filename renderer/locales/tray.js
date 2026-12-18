@@ -1,12 +1,18 @@
 // メニューバー（タスクトレイ）の小窓（renderer/tray-view.js・src/tray.js・src/tray-model.js）と、その設定の文言。原文（日本語）がキー
 // 小窓は辞書を少ししか読まないので、ほかの画面と同じ言葉もここに持つ。同じ言葉は、ほかの辞書と同じ訳にする（node ではすべての辞書を読むので、違うと上書きしあう）
 (typeof module === 'object' && module.exports ? require('../i18n.js') : I18n).add({
+  "承認待ち": {"en":"Waiting for approval","es":"Esperando aprobación","fr":"En attente d’approbation","zh":"等待批准"},
+  "質問": {"en":"Question","es":"Pregunta","fr":"Question","zh":"提问"},
+  "仕様の確認": {"en":"Spec check","es":"Revisión de la especificación","fr":"Vérification du cahier","zh":"确认规格"},
+  "実行中": {"en":"Running","es":"En ejecución","fr":"En cours","zh":"运行中"},
+  "（複数選べます）": {"en":" (multiple choice)","es":" (varias opciones)","fr":" (plusieurs choix)","zh":"（可多选）"},
+  "自分待ち": {"en":"Waiting on you","es":"Te esperan","fr":"Vous attendent","zh":"等你处理"},
+  "すべて片付きました": {"en":"All caught up","es":"Todo al día","fr":"Tout est à jour","zh":"全部处理完了"},
+  "エージェントが承認や答えを待つと、ここに並びます。": {"en":"When an agent waits for an approval or an answer, it shows up here.","es":"Cuando un agente espera una aprobación o una respuesta, aparece aquí.","fr":"Quand un agent attend une approbation ou une réponse, elle s’affiche ici.","zh":"当代理等待批准或回答时，会显示在这里。"},
+  "全部のリポジトリの承認と質問": {"en":"Approvals & questions from all repositories","es":"Aprobaciones y preguntas de todos los repositorios","fr":"Approbations et questions de tous les dépôts","zh":"所有仓库的批准与问题"},
   "メインの画面でこのタスクを開く": {"en":"Open this task in the main window","es":"Abrir esta tarea en la ventana principal","fr":"Ouvrir cette tâche dans la fenêtre principale","zh":"在主窗口中打开此任务"},
   "メインで開く": {"en":"Open in main","es":"Abrir en la principal","fr":"Ouvrir dans la principale","zh":"在主窗口打开"},
   "承認待ち: {toolName}": {"en":"Waiting for approval: {toolName}","es":"Esperando aprobación: {toolName}","fr":"En attente d’approbation : {toolName}","zh":"等待批准：{toolName}"},
-  "実行中 {n}": {"en":"Running {n}","es":"En curso {n}","fr":"En cours {n}","zh":"运行中 {n}"},
-  "自分待ち {n}": {"en":"Waiting on you {n}","es":"Te esperan {n}","fr":"Vous attendent {n}","zh":"等你处理 {n}"},
-  "待っているものはありません": {"en":"Nothing is waiting on you","es":"No hay nada esperándote","fr":"Rien ne vous attend","zh":"没有等你处理的事项"},
   "Worktree Kanban を開く": {"en":"Open Worktree Kanban","es":"Abrir Worktree Kanban","fr":"Ouvrir Worktree Kanban","zh":"打开 Worktree Kanban"},
   "Worktree Kanban を終了": {"en":"Quit Worktree Kanban","es":"Salir de Worktree Kanban","fr":"Quitter Worktree Kanban","zh":"退出 Worktree Kanban"},
   "承認と質問を開く": {"en":"Open approvals & questions","es":"Abrir aprobaciones y preguntas","fr":"Ouvrir les approbations et questions","zh":"打开批准与问题"},
