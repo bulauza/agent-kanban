@@ -1,4 +1,4 @@
-// 成果物のギャラリー（その他 → 成果物のギャラリー、renderer/gallery-view.js・src/gallery.js）。原文（日本語）がキー。
+// 成果物のギャラリー（上のバーの「成果物のギャラリー」ボタン、renderer/gallery-view.js・src/gallery.js）。原文（日本語）がキー。
 (typeof module === 'object' && module.exports ? require('../i18n.js') : I18n).add({
   "成果物のギャラリー": {"en":"Output gallery","es":"Galería de resultados","fr":"Galerie des productions","zh":"成果库"},
   "タスクをまたいで、できた画像・動画・GIF と撮った画面を一覧にします（日付・タスク・種類で絞り込めます）": {"en":"Lists the images, videos, GIFs and screenshots produced across tasks (filter by date, task and type)","es":"Muestra las imágenes, vídeos, GIF y capturas generados en todas las tareas (filtra por fecha, tarea y tipo)","fr":"Liste les images, vidéos, GIF et captures produits dans toutes les tâches (filtre par date, tâche et type)","zh":"跨任务列出生成的图片、视频、GIF 和截图（可按日期、任务、类型筛选）"},
