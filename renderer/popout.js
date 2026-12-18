@@ -40,11 +40,14 @@
     return `<button class="icon d-popout" id="popoutDetail" type="button" title="${tr('このタスクを別のウィンドウで開きます（2つ目の画面で大きく見られます）')}" aria-label="${tr('別のウィンドウで開く')}">${icon('popout')}</button>`;
   }
 
+  // ボードのカードに付ける印（別のウィンドウで出しているタスク）
+  const cardMarkHtml = (icon) => `<span class="popout-chip" title="${tr('別のウィンドウで開いています。押すと、そのウィンドウを前に出します')}">${icon('popout')}</span>`;
+
   // ✕ の説明（別ウィンドウでは、ウィンドウそのものを閉じる）
   const closeTitle = (popout) => (popout ? tr('このウィンドウを閉じる') : tr('閉じる'));
 
   // ウィンドウの題名
   const windowTitle = (c) => (c && c.title ? `${c.title} — Worktree Kanban` : 'Worktree Kanban');
 
-  return { POPOUT_PARAM, validId, popoutQuery, parsePopout, mergePopoutCards, titleButtonHtml, closeTitle, windowTitle };
+  return { POPOUT_PARAM, validId, popoutQuery, parsePopout, mergePopoutCards, titleButtonHtml, cardMarkHtml, closeTitle, windowTitle };
 });

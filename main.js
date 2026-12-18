@@ -226,7 +226,8 @@ function createWindow() {
   guardAppContents(win.webContents);
   // マイクは、アプリの画面（指示の音声入力）が音だけを求めたときだけ許す（カメラ・画面の共有は許さない）
   win.webContents.session.setPermissionRequestHandler((wc, permission, cb, details) => {
-    if (permission === 'media') return cb(isAppContents(wc) && micOnlyRequest(details));
+    if (permission === 'media' && popouts.has(wc)) return cb(micOnlyRequest(details)); // タスクの別ウィンドウ
+    if (permission === 'media') return cb(wc === win?.webContents && micOnlyRequest(details));
     cb(permission === 'clipboard-sanitized-write');
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
@@ -1266,7 +1267,9 @@ app.whenReady().then(async () => {
         if (win.isMinimized()) win.restore();
         win.show();
         win.focus();
-        sendMain('card:focus', id); // popout:changed（onChange）のあとに届くので、メインの画面は別ウィンドウで開き直さない
+        // popout:changed（onChange）のあとに届くので、メインの画面は別ウィンドウで開き直さない。ほかのリポジトリのタスクなら、画面がそのタブに切り替える
+        const c = store.cards.find((x) => x.id === id);
+        sendMain('popout:back', { id, repoPath: c ? c.repoPath : '' });
       }
       return !!id;
     }),

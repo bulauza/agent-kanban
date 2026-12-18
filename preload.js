@@ -230,6 +230,7 @@ contextBridge.exposeInMainWorld('api', {
   setPopoutCard: (id) => call('popout:setCard', id),
   closePopout: (opts) => call('popout:close', opts || {}),
   onPopouts: (cb) => ipcRenderer.on('popout:changed', (_e, ids) => cb(ids)),
+  onPopoutBack: (cb) => ipcRenderer.on('popout:back', (_e, d) => cb(d)),
   remoteStatus: () => call('remote:status'),
   remoteHostInfo: () => call('remote:hostInfo'),
   remoteKeyStatus: (p) => call('remote:keyStatus', p || {}),

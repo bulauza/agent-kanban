@@ -179,10 +179,10 @@ test('main.js: 終了処理でタイマーが止まり、終了をキャンセ�
 test('main.js: 通知のクリックはカードがあるときだけ card:focus を送り、消えたフォルダは開かない', () => {
   const src = read('main.js');
   const click = src.slice(src.indexOf("dn.on('click'"), src.indexOf('dn.show()'));
-  assert.match(click, /if \(plan\.focusId\) send\('card:focus', plan\.focusId\)/);
+  assert.match(click, /if \(plan\.focusId\) sendMain\('card:focus', plan\.focusId\)/);
   assert.match(click, /fs\.existsSync\(plan\.openRepo\)/);
   // カードが画面に届いてから開く
-  assert.ok(click.indexOf("send('board:changed'") < click.indexOf("send('card:focus'"));
+  assert.ok(click.indexOf("send('board:changed'") < click.indexOf("sendMain('card:focus'"));
 });
 
 test('preload: 4つの操作を公開し、2引数でも { id, ... } の1引数でも同じ形でハンドラへ渡す', () => {
