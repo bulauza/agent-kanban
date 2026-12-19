@@ -4975,6 +4975,15 @@ function updateBtwTab(c) {
       : tr('{v} では、承認のやりとりができる起動のしかたで動いているときは、実行中のエージェントに渡します（Codex は作業を止めずに、ACP の CLI は今の作業を止めて続きから）。それ以外は、今の作業のあと追加指示として送ります', { v: (agentLabel(a)) });
 }
 
+function btwHelp(c) {
+  if (c.rpcKind === 'codex') return tr('Codex は今の作業を止めずにメッセージを受け取ります。');
+  if (c.rpcKind === 'acp') return tr('エージェントは今の作業を一度止め、メッセージを受け取ってから作業を再開します。');
+  const nonClaude = agentOf(c) !== 'claude';
+  return nonClaude
+    ? tr('{v} では、作業の途中にはメッセージを差し込めません。実行中に送ると今の作業は続け、終わったあとに「追加指示」として送ります。待機中なら、開始するときの指示に付け足します。', { v: (agentLabel(agentOf(c))) })
+    : tr('エージェントの作業を止めずに、メッセージを送れます（例:「テストも書いて」「その API は使わないで」）。Claude Code は今の作業の途中で読み、そのまま反映します。');
+}
+
 // btw のタブの下に出す案内（実行中か・質問の返事を待っているかで変わる）
 function btwHint(c) {
   const live = c.status === 'running' || c.status === 'queued';
@@ -4985,7 +4994,7 @@ function btwHint(c) {
       ? (c.status === 'todo' ? tr('開始すると送れるようになります') : tr('作業が終わったあとは、下の「追加指示」を使ってください'))
       : c.status === 'queued'
         ? tr('待機中なので、開始するときの指示に付け足します')
-        : nonClaude
+        : nonClaude && !c.rpcKind
           ? tr('今の作業は続け、終わったあとに追加指示として送ります')
           : tr('送ると、すぐに実行中のエージェントに届きます');
 }
@@ -5026,10 +5035,7 @@ async function renderDetailBody() {
     BrowserView.render(c);
   } else if (state.tab === 'btw') {
     const live = c.status === 'running' || c.status === 'queued';
-    const nonClaude = agentOf(c) !== 'claude';
-    const help = nonClaude
-      ? tr('{v} では、作業の途中にはメッセージを差し込めません。実行中に送ると今の作業は続け、終わったあとに「追加指示」として送ります。待機中なら、開始するときの指示に付け足します。', { v: (agentLabel(agentOf(c))) })
-      : tr('エージェントの作業を止めずに、メッセージを送れます（例:「テストも書いて」「その API は使わないで」）。Claude Code は今の作業の途中で読み、そのまま反映します。');
+    const help = btwHelp(c);
     const hint = btwHint(c);
     body.innerHTML = tr('<div class="pad btw">\n      <p class="muted small">{help}</p>\n      <div id="btwList" class="btw-list">{v}</div>\n      <div class="composer">\n        <textarea id="btwInput" rows="3" placeholder="{v2}" {v3}></textarea>\n        <button class="composer-send" id="btwSend" title="送信（Ctrl/⌘ + Enter）" aria-label="送信" {v3}>{v4}</button>\n      </div>\n      <div class="btw-actions"><span class="muted small">{hint}</span></div>\n    </div>', { help, v: (btwListHtml(c)), v2: (live ? tr('btw: …（Ctrl/⌘ + Enter で送信）') : tr('エージェントが実行中のときに送れます')), v3: (live ? '' : 'disabled'), v4: (icon('send')), hint });
     const send = async () => {
@@ -7587,7 +7593,9 @@ function renderSettingsView() {
         </div>
         <label class="check" id="sIssueCommentsRow"><input type="checkbox" id="sIssueComments" ${s.issueComments !== false ? 'checked' : ''} /> ${I18n.forHost(tr('タスクの開始・PR の作成・完了を Issue にコメントする'), s.codeHost)}</label>
         <div id="sGithubPanel"><div id="ghPanel" class="gh-panel">${tr('gh（GitHub CLI）を確認しています…')}</div></div></div>`,
-    permission: `<label class="field">${tr('<span>権限モード</span>')}
+    permission: `<label class="check"><input type="checkbox" id="sExecutionBackend" ${s.executionBackend === 'devcontainer' ? 'checked' : ''} /> ${tr('このプロジェクトで Dev Container を使う（実験的・Codex のみ）')}</label>
+      <small>${tr('信頼できるリポジトリでのみ有効にしてください。コンテナが隔離境界となり、内部では Codex のサンドボックスが無効になります。plan は使用できず、acceptEdits では承認の確認が減る場合があります。コンテナ内のコードはプロジェクトのログイン用ボリュームにアクセスできます。セットアップ・後片付け・実行スクリプトと補助 AI 呼び出しはホストで動きます。')}</small>
+      <label class="field">${tr('<span>権限モード</span>')}
         <select id="sMode">${PERMISSION_MODES.map(([v, l]) => `<option value="${v}" ${v === s.permissionMode ? 'selected' : ''}>${esc(tr(l))}</option>`).join('')}</select>
         <small>${tr('自動で許可されない操作は、カードに「承認待ち」として表示されます。')} ${tr('「すべて自動で許可する」を選んでも、Issue から作ったタスクと Slack から頼んだタスク（そのサブタスクも）は、ファイル編集は自動・コマンドは承認で動かします。外の人が書いた指示から、承認なしでコマンドが動くのを防ぐためです。')}</small></label>
       <label class="field">${tr('<span>Claude Code に最初から許可しておくツール（カンマか改行で区切る）</span>')}
@@ -8290,8 +8298,6 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
         teardownScript: $('sTeardownScript').value,
         runScript: $('sRunScript').value,
         // 変えたときだけ送る（古い版のホストは知らない設定を受け取らないので、変えていなければエラーにしない）
-        ...(String($('sPortStart').value) !== String(s.portStart || 20000) ? { portStart: $('sPortStart').value } : {}),
-        ...(String($('sPortCount').value) !== String(s.portCount || 10) ? { portCount: $('sPortCount').value } : {}),
         ...($('sVisualCompare').checked !== (s.visualCompare === true) ? { visualCompare: $('sVisualCompare').checked } : {}),
         ...(Number($('sVcDesignMax').value) !== Number(s.visualCompareDesignMax || 10) ? { visualCompareDesignMax: Number($('sVcDesignMax').value) } : {}),
         ...($('sAgentVerify').checked !== (s.agentVerify === true) ? { agentVerify: $('sAgentVerify').checked } : {}),
@@ -8305,6 +8311,10 @@ ${tr('読めなかったファイル: {v1}', { v1: (parsed.skipped.join(tr('、'
             .filter(([, v, old]) => v !== old)
             .map(([k, v]) => [k, v]),
         ),
+        ...(String($('sPortStart').value) !== String(s.portStart || 20000) ? { portStart: $('sPortStart').value } : {}),
+        ...(String($('sPortCount').value) !== String(s.portCount || 10) ? { portCount: $('sPortCount').value } : {}),
+        ...($('sExecutionBackend').checked !== (s.executionBackend === 'devcontainer')
+          ? { executionBackend: $('sExecutionBackend').checked ? 'devcontainer' : 'host' } : {}),
         permissionMode: $('sMode').value,
         allowedTools: $('sAllowed').value,
         maxParallel: $('sMax').value,
@@ -9636,6 +9646,8 @@ api.onBoard((board) => {
         const live = c.status === 'running' || c.status === 'queued';
         if ($('btwInput') && $('btwInput').disabled === live) renderDetailBody();
         else {
+          const help = $('detailBody').querySelector('.btw > p');
+          if (help) help.textContent = btwHelp(c);
           const hint = $('detailBody').querySelector('.btw-actions span');
           if (hint) hint.textContent = btwHint(c); // 質問の返事を待っているかで変わる
         }

@@ -22,6 +22,7 @@ const writeFile = (repo, obj) => {
 
 test('共有する項目は、プロジェクトごとの設定のすべて（origin から決める codeHost と前の版の項目を除く）とポート', () => {
   for (const k of ['setupScript', 'teardownScript', 'runScript', 'baseBranch', 'integration', 'relayFlows', 'customAgents', 'competes', 'portStart', 'portCount']) assert.ok(SHARED_KEYS.includes(k), k);
+  assert.ok(!SHARED_KEYS.includes('executionBackend'));
   assert.ok(!SHARED_KEYS.includes('codeHost'));
   assert.ok(!SHARED_KEYS.includes('competeCustomAgents'));
   assert.ok(SHARED_KEYS.every((k) => REPO_SETTING_KEYS.includes(k)));
@@ -43,6 +44,10 @@ test('parseShared: settings の中の、知っている項目で型の合うも�
 test('readShared / writeShared: ファイルがない・壊れている・書き出して読み戻す', () => {
   const repo = tmpDir();
   assert.deepStrictEqual(Shared.readShared(repo, SHARED_SPEC).exists, false);
+  writeFile(repo, { settings: { executionBackend: 'devcontainer' } });
+  const settings = fresh({ repoPath: repo });
+  applySharedSettings(settings, repo, Shared.readShared(repo, SHARED_SPEC));
+  assert.strictEqual(settings.executionBackend, 'host');
   writeFile(repo, '{ broken');
   const bad = Shared.readShared(repo, SHARED_SPEC);
   assert.strictEqual(bad.exists, true);
@@ -55,6 +60,7 @@ test('readShared / writeShared: ファイルがない・壊れている・書き
   const doc = JSON.parse(text);
   assert.strictEqual(doc.version, 1);
   assert.strictEqual(doc.settings.setupScript, 'npm ci');
+  assert.strictEqual(doc.settings.executionBackend, undefined);
   assert.strictEqual(doc.settings.codeHost, undefined, 'origin から決める項目は書かない');
   const back = Shared.readShared(repo, SHARED_SPEC);
   assert.strictEqual(back.error, '');

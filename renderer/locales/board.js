@@ -340,6 +340,8 @@
   "並列の枝を待機中": { en: "Waiting for parallel branches", es: "Esperando ramas paralelas", fr: "En attente des branches parallèles", zh: "等待并行分支" },
   "中断": { en: "Interrupted", es: "Interrumpido", fr: "Interrompu", zh: "已中断" },
   "中身は変わらず、名前だけ変わりました": { en: "Only the name changed; the contents are the same", es: "Solo cambió el nombre; el contenido es el mismo", fr: "Seul le nom a changé ; le contenu est identique", zh: "内容没变，只改了名称" },
+  "Codex は今の作業を止めずにメッセージを受け取ります。": { en: "Codex receives your message without interrupting its work.", es: "Codex recibe tu mensaje sin interrumpir su trabajo.", fr: "Codex reçoit votre message sans interrompre son travail.", zh: "Codex 会在不中断当前工作的情况下接收消息。" },
+  "エージェントは今の作業を一度止め、メッセージを受け取ってから作業を再開します。": { en: "The agent pauses its work, receives your message, then resumes where it left off.", es: "El agente pausa el trabajo, recibe tu mensaje y continúa donde lo dejó.", fr: "L’agent suspend son travail, reçoit votre message et reprend là où il s’était arrêté.", zh: "智能体会暂停当前工作，收到消息后从暂停处继续。" },
   "今の作業は続け、終わったあとに追加指示として送ります": { en: "The current work continues, then this is sent as a follow-up", es: "El trabajo actual sigue y esto se envía después como instrucción añadida", fr: "Le travail en cours continue, puis ceci part comme instruction ajoutée", zh: "当前工作会继续，结束后再作为追加指示发送" },
   "TODO リストを必ず作る": { en: "Always make a TODO list", es: "Crear siempre una lista de TODO", fr: "Toujours créer une liste de TODO", zh: "必须创建 TODO 列表" },
   "仕様の確認": { en: "Spec check", es: "Revisión de la especificación", fr: "Vérification du cahier", zh: "确认规格" },

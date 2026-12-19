@@ -140,6 +140,29 @@ See [usage.md](usage.md#update-issue-status-automatically) and [integrations.md]
 | Permission mode | `acceptEdits` (file edits are automatic, commands need approval) is recommended. With `default`, every action is approved on the card. Even with `bypassPermissions` (allow everything), tasks created from Issues and tasks requested from Slack (and their subtasks) run with `acceptEdits`. Issue bodies and Slack messages can be written by outsiders, so they never run commands without approval |
 | Tools to allow Claude Code from the start | Passed to `--allowedTools`. Example: `Bash(npm test:*), WebSearch` |
 
+### Dev Container
+
+Enable this experiment under **Permissions** for one project. Host execution is the default. Team settings cannot change it. Only regular Codex tasks with a Git worktree can run. Other agents, chats, post-completion conversations, non-Git folders, attachments, Compose and `bypassPermissions` produce errors. Failures never trigger a host retry.
+
+The container is the isolation boundary. Inside the container, the app turns off the Codex sandbox (`danger-full-access`). It cannot enforce read-only access, so `plan`, read-only tasks and read-only pipeline stages are unavailable. Use host execution with `plan` for planning, and Dev Container execution for implementation. Approval policies stay at `untrusted` for `default` and `on-request` for `acceptEdits`, but `acceptEdits` may prompt less often. Container code, including lifecycle scripts, can read and modify the project’s login and session volume. Host sandbox settings stay unchanged.
+
+You can ignore the startup warning `Codex could not find bubblewrap on PATH.` because Dev Container execution disables the built-in Codex sandbox.
+
+**Use trusted projects only.** Each run gets a fresh container to separate dependencies. There is no guarantee of isolation from untrusted code. Setup, teardown, run scripts, auxiliary AI calls (`askOnce`) and commits still run on the host. Limited preflight checks of the base and merged configurations reject `initializeCommand`, privileged mode, docker.sock, host networking, security overrides, added capabilities, device flags and sharing host PID, IPC, UTS or user namespaces. Review the worktree configuration, mounts, images, Features and lifecycle commands before every run, including changes made by agents.
+
+Put Docker and the Dev Containers CLI on PATH. Use a worktree devcontainer.json with Git and Codex installed in the image. The app never copies host credentials. For first login, run the following from the project root with YOUR_TRUSTED_IMAGE replaced by your image. Use the same user as the container and ensure it can write the volume. The hash input must exactly match the app’s stored repoPath. Substitute that string for process.cwd() if different, especially for WSL paths.
+
+```sh
+# Run from the project root
+volume=$(node -e 'console.log("kanban-codex-" + require("node:crypto").createHash("sha256").update(process.cwd()).digest("hex").slice(0,24))')
+docker run --rm -it --mount "type=volume,source=$volume,target=/kanban-codex" \
+  -e CODEX_HOME=/kanban-codex --entrypoint codex YOUR_TRUSTED_IMAGE login --device-auth
+```
+
+All runs in the project share this persistent login and session volume. Concurrent writes and resuming host sessions are unverified. The app skips host probes and starts app-server directly for default and acceptEdits. An incompatible server fails the run.
+
+The CLI worktree helper expects relative pointers. To handle absolute pointers, a temporary override binds the common Git directory read-only and sets GIT_DIR and GIT_WORK_TREE. For the standard workspace layout, a read-only `.git` file points Codex at the mounted worktree metadata. Custom `workspaceFolder` or `workspaceMount` settings skip this overlay, so Codex may still fail to resolve host paths. Other branches’ metadata is visible. Staging, committing and other Git writes may fail. Real Docker behavior, custom mounts, file ownership, bidirectional RPC and WSL (tools run in the worktree distro) are unverified. A forced exit can leave containers labeled agent-kanban.run.
+
 ## Task defaults
 
 | Item | Description |

@@ -6,6 +6,7 @@ const path = require('path');
 const crypto = require('crypto');
 const git = require('./git');
 const wsl = require('./wsl');
+const DevContainer = require('./devcontainer');
 const { resolveCommand, isWin } = require('./env');
 const github = require('./github');
 const trackers = require('./trackers');
@@ -22,7 +23,7 @@ const { findSimilarTasks } = require('./similar');
 const Estimate = require('./estimate');
 const os = require('os');
 const { agentLabel, agentShort } = providers;
-const { isNoGitRepo, cleanRelayFlow, pipelineOf } = require('./store');
+const { isNoGitRepo, cleanRelayFlow, pipelineOf, validateBackend } = require('./store');
 const FlowModel = require('../renderer/flow-model');
 const CycleModel = require('../renderer/cycle-model');
 const Subtasks = require('./subtasks');
@@ -975,6 +976,7 @@ class AgentManager extends EventEmitter {
     this.store = store;
     this.opts = opts;
     this.trackers = (opts && opts.trackers) || new trackers.Trackers({ store });
+    this.executions = new Map();
     this.procs = new Map(); // cardId -> child process
     this.humanMarks = new Map(); // cardId -> worktree の中身を記録している途中の Promise（human-edits.js）
     this.scriptRuns = new Map(); // cardId -> 最後に動かしたスクリプト（セットアップ・片付け・実行）
@@ -1037,7 +1039,7 @@ class AgentManager extends EventEmitter {
         c.status = 'done';
         c.error = tr('前回の返事は、アプリの終了で途中で中断されました。もう一度送ってください');
       }
-      if (c.status === 'queued') {
+      if (c.status === 'queued' || (c.status === 'running' && c.pendingPrompt)) {
         // まだ claude に渡していない指示なので、そのまま渡し直せばよい
         c.interrupted = { at: now, kind: 'queued', prompt: c.pendingPrompt || this.firstPrompt(c), attachments: (c.pendingPrompt ? c.pendingAttachments : c.attachments) || undefined };
         c.status = hasWorkplace(c) ? 'review' : 'todo';
@@ -1118,6 +1120,7 @@ class AgentManager extends EventEmitter {
   async shutdown(timeoutMs = 10000) {
     this.shuttingDown = true;
     this.unwatchPullRequests();
+    const containers = [...this.executions.values()].map((execution) => execution.stop());
     this.unwatchBaseSync();
     this.unwatchOverlaps();
     clearTimeout(this.overlapSoon);
@@ -1133,7 +1136,7 @@ class AgentManager extends EventEmitter {
       this.denyAllPending(id, tr('アプリを終了します'));
       killTree(child);
     }
-    const done = Promise.all([...runs.map((r) => r.done), ...scripts]);
+    const done = Promise.all([...runs.map((r) => r.done), ...scripts, ...containers]);
     await Promise.race([done, new Promise((r) => setTimeout(r, timeoutMs).unref())]);
     this.store.flush();
   }
@@ -1154,7 +1157,9 @@ class AgentManager extends EventEmitter {
         }
         // 説明ツアーを作っている途中でアプリを閉じたものは、作っていないことにする
         if (rest.diffTour && rest.diffTour.state === 'running' && !this.touring?.has(c.id)) rest.diffTour = { ...rest.diffTour, state: 'error', error: tr('アプリを閉じたので、途中で止まりました') };
-        return { ...rest, rewind: Checkpoints.publicView(c, this.rewindContext(c)) };
+        const run = this.runs?.get(c.id);
+        const rpcKind = run && !run.finished ? run.rpcKind ?? null : null;
+        return { ...rest, rpcKind, rewind: Checkpoints.publicView(c, this.rewindContext(c)) };
       });
   }
 
@@ -4513,6 +4518,15 @@ class AgentManager extends EventEmitter {
       return;
     }
     const child = this.procs.get(id);
+    const execution = this.executions.get(id);
+    if (execution) {
+      execution.stop();
+      if (!child) {
+        const setup = this.scriptRuns.get(id);
+        if (setup?.running && setup.auto) setup.handle.stop();
+        return;
+      }
+    }
     // チャットの「!」で動かしているコマンド（エージェントが動いていないとき）
     const shell = this.shellRuns.get(id);
     if (shell && !child) {
@@ -4534,6 +4548,11 @@ class AgentManager extends EventEmitter {
   }
 
   stopAll() {
+    for (const [id, execution] of this.executions) {
+      execution.stop();
+      const setup = this.scriptRuns.get(id);
+      if (setup?.running && setup.auto) setup.handle.stop();
+    }
     for (const shell of this.shellRuns.values()) shell.stop();
     for (const [id, child] of this.procs) {
       const c = this.store.card(id);
@@ -5142,7 +5161,8 @@ class AgentManager extends EventEmitter {
 
   // エージェントの CLI を起動する（Claude Code / Codex / Antigravity / Gemini / Cursor / OpenCode / Copilot / Amp / Pi / Droid）。child.agentCmd に起動したコマンドの名前を入れる
   // cmd: CLI とは別のコマンド（ACP のアダプタなど）を動かすとき
-  async spawnAgent(agent, cwd, args, extraEnv = {}, { cmd: override } = {}) {
+  async spawnAgent(agent, cwd, args, extraEnv = {}, { cmd: override, execution } = {}) {
+    if (execution) return execution.spawn(args, extraEnv);
     const s = this.store.settings;
     const w = wsl.parseWslPath(cwd);
     if (w) {
@@ -5497,6 +5517,39 @@ class AgentManager extends EventEmitter {
   }
 
   async launch(c) {
+    const rs = this.store.repoSettings(c.repoPath);
+    if (validateBackend(rs.executionBackend) === 'host') return this.launchTask(c, rs);
+    if (agentOf(c) !== 'codex') throw DevContainer.unsupported(agentLabel(agentOf(c)));
+    providers.codexPolicy(c.readOnly ? 'plan' : this.cardPermissionMode(c) || rs.permissionMode, true);
+    if (isChat(c) || c.afterDone || isNoGit(c)) throw new Error(tr('Dev Container には通常の Git worktree タスクが必要です'));
+    if (c.pendingAttachments?.length || c.attachments?.length || this.attachDirOf(c)) throw new Error(tr('Dev Container では添付ファイルを使用できません'));
+
+    const execution = new DevContainer.Execution(c.repoPath);
+    this.executions.set(c.id, execution);
+    try {
+      await this.launchTask(c, rs, execution);
+    } catch (err) {
+      await this.disposeExecution(c, execution);
+      if (this.shuttingDown || !this.store.card(c.id)) return;
+      if (!execution.cancelled) throw err;
+      c.status = hasWorkplace(c) ? 'review' : 'todo';
+      this.log(c, 'system', tr('停止されました'));
+      this.changed(c);
+      this.pump();
+    }
+  }
+
+  async disposeExecution(c, execution) {
+    try {
+      await execution.dispose();
+    } catch (err) {
+      this.log(c, 'error', execution.label + ' ' + err.message);
+    } finally {
+      this.executions.delete(c.id);
+    }
+  }
+
+  async launchTask(c, rs, execution) {
     // 起動が worktree 作成で失敗しても、戻す用の指示を次の実行へ持ち越さない
     const recorded = c && Object.prototype.hasOwnProperty.call(c, 'rewindPrompt')
       ? { prompt: c.rewindPrompt || '', handoff: !!c.rewindHandoff }
@@ -5521,7 +5574,10 @@ class AgentManager extends EventEmitter {
     // 起動直前の状態を記録する。pendingPrompt を消す前、会話の引き継ぎを変える前
     await this.recordCheckpoint(c, recorded);
     const s = this.store.settings;
-    const rs = this.store.repoSettings(c.repoPath); // 権限モード・許可しておくツールは、そのタスクのプロジェクトの設定
+    if (execution) {
+      if (execution.cancelled) throw new Error(tr('停止されました'));
+      await execution.prepare(cwd);
+    }
     const agent = agentOf(c);
     const label = agentLabel(agent);
     // タスクごとに権限モードを決めていれば（CLI・MCP の --permission-mode）、プロジェクトの設定より優先する
@@ -5591,7 +5647,7 @@ class AgentManager extends EventEmitter {
       let sessionId = c.sessionId ? assertSessionId(c.sessionId) : null;
       rpcKind = providers.rpcKindOf(agent, mode, { sessionId, sessionVia: c.sessionVia });
       if (rpcKind) {
-        rpcVariant = await this.rpcReady(rpcKind, agent, cwd);
+        rpcVariant = execution ? 0 : await this.rpcReady(rpcKind, agent, cwd);
         if (rpcVariant == null) {
           rpcKind = null;
           this.log(c, 'system', providers.rpcCommand(agent) ? tr('{cmd} が見つからないか使えないので、{label} をいつもの起動のしかたで動かします（承認・btw・金額は使えません）', { cmd: providers.rpcCommand(agent), label }) : tr('この版の {label} は承認のやりとりに対応していないので、CLI 側の許可で動かします', { label }));
@@ -5607,40 +5663,49 @@ class AgentManager extends EventEmitter {
         const model = modelOf(c, s);
         rpcModel = rpcKind === 'acp' && providers.rpcSessionModel(agent) ? model : null;
         args = providers.rpcArgs(agent, { mode, model: rpcModel ? null : model, includeDirs: attachDir ? [attachDir] : [], variant: rpcVariant });
-      } else args = providers.buildArgs(agent, { mode, model: modelOf(c, s), sessionId, prompt: spoken, includeDirs: attachDir ? [attachDir] : [] });
+      } else args = providers.buildArgs(agent, { mode, devcontainer: !!execution, model: modelOf(c, s), sessionId, prompt: spoken, includeDirs: attachDir ? [attachDir] : [] });
     }
 
-    const sentAtts = c.pendingAttachments || null;
-    c.pendingPrompt = null;
-    c.pendingAttachments = null;
-    c.lastPromptSent = prompt;
-    c.lastAttachmentsSent = sentAtts;
-    for (const m of c.btw || []) if (m.state === 'queued') m.state = 'delivered';
     if (agent !== 'claude') this.log(c, 'system', c.sessionId ? tr('{label} で動かします（会話 {id} の続き）', { label, id: c.sessionId.slice(0, 8) }) : tr('{label} で動かします', { label }));
     // 承認待ちの MCP ツール呼び出しがタイムアウトしないようにする
     // CLI 側の許可を環境変数で渡す CLI（OpenCode）もある
     // （OpenCode は ACP でも同じ。「確認」にしたものはカードに出る）
     const permEnv = agent === 'claude' ? {} : providers.agentEnv(agent, mode);
     const rpcCmd = rpcKind === 'acp' ? providers.rpcCommand(agent, rpcVariant) : null;
-    const child = await this.spawnAgent(agent, cwd, args, { MCP_TOOL_TIMEOUT: '86400000', ...this.portEnv(c), ...permEnv }, { cmd: rpcCmd });
+    const child = await this.spawnAgent(agent, cwd, args, { MCP_TOOL_TIMEOUT: '86400000', ...this.portEnv(c), ...permEnv }, { cmd: rpcCmd, execution });
+    const sentAtts = c.pendingAttachments || null;
+    c.pendingPrompt = null;
+    c.pendingAttachments = null;
+    c.lastPromptSent = prompt;
+    c.lastAttachmentsSent = sentAtts;
+    for (const m of c.btw || []) if (m.state === 'queued') m.state = 'delivered';
     const cmd = child.agentCmd;
     this.procs.set(c.id, child);
     // sent: stdin に書いたメッセージ（acked = claude が受け取ったことをリプレイで確認済み）
     // costUsd: この起動で足した金額（ACP の usage_update から）
     const run = { agent, resultError: null, finished: false, child, sent: [], stdinClosed: false, idleTimer: null, costUsd: 0, bgTasks: [], turnOver: false };
     if (rpcKind) {
+      // No host probe for containers. A CLI that never answers must not hold the queue.
+      if (execution) {
+        run.initTimer = setTimeout(() => {
+          run.resultError = tr('Codex の会話を始められませんでした');
+          killTree(child);
+        }, 60000).unref();
+      }
       run.rpcKind = rpcKind;
       run.rpc = AgentRpc.createRpcSession(rpcKind, {
         mode,
         model: modelOf(c, s),
         sessionModel: rpcModel,
         sessionId: c.sessionId || null,
-        cwd: wsl.parseWslPath(cwd)?.linux || cwd,
+        devcontainer: !!execution,
+        cwd: execution?.workspace || wsl.parseWslPath(cwd)?.linux || cwd,
         prompt: spoken,
         version: APP_VERSION,
         summarize: summarizeInput,
         write: (text) => child.stdin.write(text),
         emit: (actions) => {
+          if (actions.some((a) => a.type === 'session')) clearTimeout(run.initTimer);
           if (!run.finished) for (const a of actions) this.applyAction(c, a, run);
         },
         permit: (req) => this.requestPermission({ cardId: c.id, ...req }),
@@ -5653,6 +5718,7 @@ class AgentManager extends EventEmitter {
     run.done = new Promise((r) => (run.markDone = r));
     this.runs = this.runs || new Map();
     this.runs.set(c.id, run);
+    if (run.rpcKind) this.emit('changed', c.id); // btw の案内を実際の起動経路に合わせる
 
     let buf = '';
     child.stdout.setEncoding('utf8');
@@ -5684,7 +5750,9 @@ class AgentManager extends EventEmitter {
     const finish = async (code, spawnError) => {
       if (run.finished) return;
       run.finished = true;
+      clearTimeout(run.initTimer);
       try {
+        if (execution) await this.disposeExecution(c, execution);
         await finishRun(code, spawnError);
       } finally {
         run.markDone();
@@ -5903,7 +5971,7 @@ class AgentManager extends EventEmitter {
       if (c.subtasks && c.subtasks.phase === 'run') this.advanceSubtasks(c.id);
       this.pump();
     };
-    child.on('error', (err) => finish(null, err));
+    child.on('error', (err) => finish(null, execution ? new Error(cmd + ': ' + err.message) : err));
     child.on('close', (code) => finish(code, null));
   }
 
@@ -8349,11 +8417,17 @@ class AgentManager extends EventEmitter {
     const parent = this.relayParentOf(c);
     const subParent = this.subtaskParentOf(c);
     const child = this.procs.get(id);
+    const execution = this.executions.get(id);
+    execution?.stop();
     this.store.removeCard(id);
     this.denyAllPending(id, tr('破棄されました'));
     if (child) {
       killTree(child);
-      await new Promise((r) => (child.exitCode !== null ? r() : child.once('close', r)));
+      await new Promise((r) => (child.exitCode !== null || child.signalCode ? r() : child.once('close', r)));
+    }
+    if (execution) {
+      await this.stopRunningScript(id);
+      await execution.done;
     }
     if (c.worktreePath) await this.removeWorktreeOf(c, c.repoPath);
     else await this.stopRunningScript(id);
@@ -8362,6 +8436,7 @@ class AgentManager extends EventEmitter {
     fs.rmSync(path.join(this.opts.mcpDir, `${id}.json`), { force: true });
     attachments.removeCardAttachments(this.attachRoot, id);
     this.changed(null);
+    if (execution) this.pump();
     this.soonCheckOverlaps(); // このタスクを待っていたタスクを続ける・重なりの表示を消す
     for (const k of kids) if (this.store.card(k)) await this.discard(k);
     if (parent) this.tryJoin(parent.id);
