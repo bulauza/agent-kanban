@@ -149,7 +149,7 @@ function seedRecentRepoPaths(settings, cards) {
   return cleanRecentRepoPaths(seeded);
 }
 
-const MAX_REPO_TABS = 3; // 画面上部のタブで同時に開いておけるリポジトリの数
+const MAX_REPO_TABS = 5; // 画面上部のタブで同時に開いておけるリポジトリの数（全部のリポジトリのボードでまとめて見られるので、3 から広げた）
 
 // タブで開いているリポジトリ一覧を整える（空・重複を捨てる。今のリポジトリは必ず入れて、上限まで）
 function cleanRepoTabs(list, current, max = MAX_REPO_TABS) {
@@ -279,6 +279,7 @@ const DEFAULT_SETTINGS = {
   ciAutoFix: true, // PR の CI が失敗したら、エージェントに直してもらって push する
   budgetUsd: 0, // タスクの金額の上限（USD・プロジェクトごと）。タスクの金額がこれに届いたら止めて確認する。0 なら上限なし。タスクごとに上書きできる
   budgetMinutes: 0, // タスクの時間の目安（分・プロジェクトごと）。タスクが動いた時間の合計がこれを超えたら知らせる。0 なら知らせない。タスクごとに上書きできる
+  autopilot: false, // 完了まで自動で進める: 仕様の確認だけ人とやり取りし、開発が始まってからは承認・質問で止まらず、テスト・別のエージェントのレビュー・PR・CI を通して自動でマージする（プロジェクトごと）
   reviewAutoFix: false, // PR にレビューコメントが付いたら、エージェントに直してもらって push し、返信して解決する
   requireTodos: false, // エージェントに、作業を始めるときに必ず TODO リストを作ってもらう（「あと約○分」の見込みを出しやすくする。プロジェクトごと）
   adr: true, // タスクがレビュー待ちになったら、エージェントに設計の判断の記録（ADR）の下書きを書いてもらい、承認したものを adrDir に書いてタスクのブランチにコミットする。新しいタスクの最初の指示に ADR の一覧を添える
@@ -299,6 +300,7 @@ const DEFAULT_SETTINGS = {
   weeklyResetTime: '00:00', // 週間上限がリセットされる時刻（HH:MM・ローカル時刻）。weeklyResetDay を決めたときに使う
   language: I18n.DEFAULT_LANGUAGE, // 画面の言葉。初めて入れたときは英語。language のない既存の board.json は読み込み時に ja にする
   digestEnabled: false, // 日・週のまとめ（src/digest.js）を使う。アプリ全体の設定。オフのあいだはメニューに出さず、まとめのスケジュールも見送る
+  trayEnabled: true, // メニューバー（タスクトレイ）に常駐して、走っている数・自分待ちの数と、承認・質問に答える小窓を出す（このマシンだけの設定。src/tray.js）
   autoUpdate: false, // 新しい版が出たら、実行中・待機中のタスクがないときに自動で入れ替えて起動し直す
   updatePending: null, // 更新のために終了したときの { from, to, at }（次の起動で、更新できたかを知らせる）
   // ---- エージェント ----
@@ -392,7 +394,7 @@ const MAX_NOTIFICATIONS = 200;
 
 // ---------- プロジェクト（リポジトリ）ごとの設定 ----------
 // リポジトリに関わる設定だけをプロジェクトごとに持つ。コマンドのパス・モデル・同時に動かす数・自動更新などはアプリ全体で1つ
-const REPO_SETTING_KEYS = ['executionBackend', 'baseBranch', 'integration', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'issueProvider', 'issueComments', 'codeHost', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'permissionMode', 'allowedTools', 'defaultSkill', 'specCheck', 'planGate', 'autoModel', 'learnNotes', 'repoMap', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'subtaskMerge', 'sprintBranch', 'pushAfterMerge', 'relayFlow', 'relayFlows', 'relayFlowId', 'customAgents', 'competeCustomAgents', 'competes', 'defaultAgent', 'setupScript', 'teardownScript', 'runScript', 'portStart', 'portCount', 'budgetUsd', 'budgetMinutes', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'visualCompareDesignMax', 'agentVerify', 'adr', 'adrDir'];
+const REPO_SETTING_KEYS = ['executionBackend', 'baseBranch', 'integration', 'branchNamingRule', 'commitTemplate', 'commitRule', 'prTemplate', 'prRule', 'issueProvider', 'issueComments', 'codeHost', 'issueStatusSync', 'statusFieldName', 'statusMapping', 'permissionMode', 'allowedTools', 'defaultSkill', 'specCheck', 'planGate', 'autoModel', 'learnNotes', 'repoMap', 'requireTodos', 'ciAutoFix', 'reviewAutoFix', 'autopilot', 'subtaskMerge', 'sprintBranch', 'pushAfterMerge', 'relayFlow', 'relayFlows', 'relayFlowId', 'customAgents', 'competeCustomAgents', 'competes', 'defaultAgent', 'setupScript', 'teardownScript', 'runScript', 'portStart', 'portCount', 'budgetUsd', 'budgetMinutes', 'visualCompare', 'visualComparePages', 'visualCompareLoginPath', 'visualCompareUsername', 'visualCompareDesignMax', 'agentVerify', 'adr', 'adrDir'];
 const MAX_REPO_SETTINGS = 200;
 
 // 初めて開いたプロジェクトの設定（初期値。取り込み方は PR を作成。GitHub でないリポジトリは開いたときに直接マージにする）
@@ -984,6 +986,16 @@ class Store {
       this.save();
     }
     return { snaps: r.snaps, unlocked: r.unlocked };
+  }
+
+  /** 練習（初めて使う人の案内）を最後までやった。実績「はじめの一歩」を取る。もう取っていれば何もしない */
+  completePractice(now = Date.now()) {
+    const r = Play.completePractice(this.data.play, now);
+    if (r.changed) {
+      this.data.play = r.play;
+      this.save();
+    }
+    return { changed: r.changed, unlocked: r.unlocked };
   }
 
   // 削除したタスクで使った金額も合計に残すため、リポジトリごとに足し込んでおく
