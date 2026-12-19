@@ -1806,6 +1806,9 @@ body.term-resizing { cursor: ns-resize; user-select: none; }
 .d-learn .ln-text { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: inherit; }
 
 /* 成果物のギャラリー（renderer/gallery-view.js） */
+.gl-inline { position: relative; min-height: 60vh; }
+.gl-inline .gl-grid { max-height: none; overflow: visible; }
+.gl-inline .gl-viewer { position: fixed; inset: auto; top: 8vh; bottom: 8vh; left: 10vw; right: 10vw; border: 1px solid var(--line); box-shadow: 0 10px 40px rgba(0, 0, 0, 0.4); }
 .modal-box.gallery-box { width: 1080px; position: relative; }
 .gl-tools { gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
 .gl-tools select, .gl-tools input { max-width: 100%; }

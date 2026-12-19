@@ -177,7 +177,7 @@ contextBridge.exposeInMainWorld('api', {
   // 古い worktree の片付け: 一覧と大きさ（node_modules を含む）／選んだものをまとめて消す
   worktreeUsage: (opts) => call('worktrees:usage', opts || {}),
   // 成果物のギャラリー: 一覧（中身なし）／1 つ分の中身（base64。大きすぎれば tooBig）／ファイルをフォルダで表示
-  galleryList: () => call('gallery:list'),
+  galleryList: (cardId) => call('gallery:list', cardId),
   galleryRead: (id) => call('gallery:read', id),
   galleryReveal: (id) => call('gallery:reveal', id),
   cleanupWorktrees: (paths, opts) => call('worktrees:cleanup', { ...(opts || {}), paths }),
