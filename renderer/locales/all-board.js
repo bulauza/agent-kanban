@@ -1,5 +1,7 @@
 // 全部のリポジトリを1枚で見るボード（renderer/all-board-view.js）と、タイムラインの「全部のリポジトリ」の文言。原文（日本語）がキー
 (typeof module === 'object' && module.exports ? require('../i18n.js') : I18n).add({
+  "リポジトリ": {"en":"Repository","es":"Repositorio","fr":"Dépôt","zh":"仓库"},
+  "タスクを作るリポジトリを選びます": {"en":"Choose the repository to create the task in","es":"Elige el repositorio donde crear la tarea","fr":"Choisissez le dépôt où créer la tâche","zh":"选择要创建任务的仓库"},
   "全部のリポジトリ": {"en":"All repositories","es":"Todos los repositorios","fr":"Tous les dépôts","zh":"所有仓库"},
   "タブで開いている全部のリポジトリのカードを、1枚のボードにまとめて見ます": {"en":"See the cards of every repository open in a tab on one board","es":"Ver en un solo tablero las tarjetas de todos los repositorios abiertos en pestañas","fr":"Voir sur un seul tableau les cartes de tous les dépôts ouverts dans un onglet","zh":"在一个看板上查看所有已在标签中打开的仓库的卡片"},
   "全部のリポジトリのカードを、1枚のボードで見ます": {"en":"See the cards of all repositories on one board","es":"Ver las tarjetas de todos los repositorios en un solo tablero","fr":"Voir les cartes de tous les dépôts sur un seul tableau","zh":"在一个看板上查看所有仓库的卡片"},

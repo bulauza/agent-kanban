@@ -28,7 +28,6 @@
         </nav>
       </div>
       <div class="brand"><span class="logo" data-icon="logo"></span><span class="brand-text"><span class="brand-name">Worktree Kanban</span><span id="appVersion" class="brand-ver"></span><button id="updateBadge" class="update-badge hidden" type="button" title="設定の「アプリの更新」を開きます"></button></span></div>
-      <div id="repoTabs" class="repo-tabs" role="tablist" aria-label="開いているリポジトリ"></div>
       <div class="spacer"></div>
       <span id="remoteInfo" class="pill remote-pill hidden" title="遠隔操作の状態"></span>
       <button id="playInfo" class="pill play-pill hidden" type="button"></button>
@@ -44,6 +43,9 @@
       <div class="more-wrap">
         <button id="moreBtn" class="btn ghost more-btn" type="button" title="その他" aria-label="その他" aria-haspopup="menu" aria-expanded="false" aria-controls="moreMenu"><span data-icon="more"></span></button>
         <div id="moreMenu" class="nav-menu more-menu hidden" role="menu" aria-label="その他">
+          <button id="galleryMore" class="nav-item more-dup" role="menuitem"><span data-icon="image"></span><span>成果物のギャラリー</span></button>
+          <button id="rcMore" class="nav-item more-dup" role="menuitem"><span data-icon="monitor"></span><span>RC設定</span></button>
+          <button id="termMore" class="nav-item more-dup" role="menuitem"><span data-icon="terminal"></span><span>ターミナル</span></button>
           <button id="mobileBtn" class="nav-item" role="menuitem" title="スマホから使う: 外からスマホのブラウザでボードを見て、指示・承認・回答をします"><span data-icon="phone"></span><span>スマホ</span></button>
           <button id="repoMapBtn" class="nav-item" role="menuitem" title="このリポジトリの構成・主なモジュール・動かし方・テストのやり方をまとめた地図を見ます（エージェントにも前提として渡します）"><span data-icon="file"></span><span>リポジトリの地図</span></button>
           <button id="worktreesBtn" class="nav-item" role="menuitem" title="完了・放置した worktree を、大きさ（node_modules を含む）と一緒に一覧して、まとめて消します"><span data-icon="folder"></span><span>worktree の片付け</span></button>
@@ -57,6 +59,9 @@
         <div id="notifPanel" class="notif-panel hidden" role="dialog" aria-label="通知"></div>
       </div>
     </header>
+    <div class="tabbar">
+        <div id="repoTabs" class="repo-tabs" role="tablist" aria-label="開いているリポジトリ"></div>
+    </div>
     <div id="envBanner" class="env-banner hidden"></div>
     <div id="interruptBanner" class="int-banner hidden"></div>
     <div id="awayBanner" class="int-banner away-banner hidden" role="status"></div>

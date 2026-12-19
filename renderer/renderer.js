@@ -1278,7 +1278,11 @@ function renderRemoteInfo() {
   renderRepoTabs();
   const el = $('remoteInfo');
   const rs = state.board.remoteSession;
-  el.classList.remove('resume', 'error');
+  el.classList.remove('resume', 'error', 'icon-only');
+  el.removeAttribute('tabindex');
+  el.removeAttribute('role');
+  el.removeAttribute('aria-label');
+  el.onkeydown = null;
   const target = (c) => (c.mode === 'direct' ? `${c.host}:${c.port}` : `SSH ${c.sshHost}`);
   if (rs?.role === 'local' && rs.client?.reconnecting) {
     // 前回の接続を裏で再開している
@@ -1308,8 +1312,15 @@ function renderRemoteInfo() {
   el.classList.toggle('host', rs.role === 'host');
   if (rs.role === 'client') {
     const c = rs.client;
-    el.textContent = c.mode === 'direct' ? tr('遠隔操作中 → {host}:{port}', { host: (c.host), port: (c.port) }) : tr('遠隔操作中 → SSH {sshHost}', { sshHost: (c.sshHost) });
-    el.title = c.view === 'local' ? tr('このマシンのタブを表示しています（ホストのタブは左上から切り替えられます）。クリックで RC設定を開きます') : tr('ホストのボードを表示・操作しています。クリックで RC設定を開きます');
+    // 画面を広く使うため、アイコンだけにする。つないでいる先（IP）はツールチップ（フォーカスでも）に出す
+    const label = c.mode === 'direct' ? tr('遠隔操作中 → {host}:{port}', { host: (c.host), port: (c.port) }) : tr('遠隔操作中 → SSH {sshHost}', { sshHost: (c.sshHost) });
+    el.innerHTML = icon('monitor');
+    el.classList.add('icon-only');
+    el.tabIndex = 0;
+    el.setAttribute('role', 'button');
+    el.setAttribute('aria-label', label);
+    el.onkeydown = (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), openRemoteSettings());
+    el.title = `${label}\n${c.view === 'local' ? tr('このマシンのタブを表示しています（ホストのタブは左上から切り替えられます）。クリックで RC設定を開きます') : tr('ホストのボードを表示・操作しています。クリックで RC設定を開きます')}`;
   } else {
     const code = rs.host.pairCode ? tr(' ・ コード {pairCode}', { pairCode: (rs.host.pairCode) }) : '';
     el.textContent = tr('ホスト待ち受け :{port}{code}', { port: (rs.host.port), code });
@@ -5564,11 +5575,17 @@ function newTask(opts = {}) {
   if (!state.board.settings.repoPath) return chooseRepo();
   const from = opts.fromChat;
   const fromDone = from && !isChat(from);
+  // 全部のリポジトリのボードを見ているときは、どのリポジトリに作るかを選べるようにする
+  const repoChoices = state.view === 'all' && !from ? viewTabs() : [];
+  const repoFieldHtml = repoChoices.length > 1
+    ? `<label class="field"><span>${tr('リポジトリ')}</span><select id="nRepo">${repoChoices.map((t) => `<option value="${esc(t.path)}"${t.path === state.board.settings.repoPath ? ' selected' : ''}>${esc(repoFolderName(t.path))}</option>`).join('')}</select><small>${tr('タスクを作るリポジトリを選びます')}</small></label>`
+    : '';
   openModal(
     `<h2>${fromDone ? tr('修正タスク') : tr('新しいタスク')}</h2>
      ${from ? '' : taskModeTabsHtml('text')}
      ${fromDone ? `<p class="muted small">${tr('完了したタスク「{title}」の修正として、新しいタスクを始めます（元のタスクのやりとりをエージェントが引き継ぎます。元のタスクはそのまま残ります）。', { title: esc(from.title) })}</p>`
      : from ? `<p class="muted small">${tr('会話「{title}」の続きとして、タスクを始めます（会話の内容をエージェントが引き継ぎます。会話そのものはそのまま残ります）。', { title: esc(from.title) })}</p>` : ''}
+     ${repoFieldHtml}
      <label class="field"><span>${tr('タイトル（省略すると指示の1行目）')}</span><input id="nTitle" placeholder="${esc(tr('例: ログイン画面にパスワード表示ボタンを追加'))}" /></label>
      ${agentFieldHtml('n', from && from.persona && findCustomAgent(from.persona.id) && !from.relay ? CUSTOM_PREFIX + from.persona.id : from && enabledAgents().includes(agentOf(from)) ? agentOf(from) : undefined)}
      <label class="field"><span>${tr('優先度')}</span><select id="nPriority">${priorityOptionsHtml(fromDone ? from.priority : '')}</select><small>${tr('同時に動かす数の上限に達しているときは、優先度の高いタスクから始めます')}</small></label>
@@ -5615,6 +5632,13 @@ function newTask(opts = {}) {
       bindVoiceInput({ slot: $('nVoice'), input: $('nPrompt') });
       const submit = async (later = false) => {
         const files = att.list();
+        const repo = $('nRepo') && $('nRepo').value;
+        if (repo && repo !== state.board.settings.repoPath) {
+          // 選んだリポジトリのタブに切り替えてから作る（「すべて」の画面のまま）
+          const t = repoChoices.find((x) => x.path === repo);
+          if ((await run(() => api.switchRepoTab(repo, remoteClient() ? { remote: !!(t && t.remote) } : {}))) === undefined) return;
+          state.board = await api.getBoard();
+        }
         const id = await runBusy(tr('タスクを作成しています…'), () => api.createCard({ title: $('nTitle').value, prompt: assist.expand($('nPrompt').value), autoStart: !later && $('nStart').checked, session: readSessionField('n'), skill: skillsOnFor(skillAgentOf($('nAgent').value)) ? skill : null, agent: $('nAgent').value, model: readModelField('n', $('nAgent').value), fromChat: from ? from.id : undefined, attachments: files.length ? files : undefined, readOnly: $('nReadOnly').checked || undefined, planReview: ($('nPlanReview') && $('nPlanReview').checked) || undefined, cycleIds: CycleView.readField('n'), priority: $('nPriority').value }));
         if (!id) return;
         opts.onCreated?.(id);
@@ -9286,6 +9310,9 @@ $('rcBtn').onclick = openRemoteSettings;
 $('mobileBtn').onclick = openMobileSettings;
 // アプリの中のターミナル（renderer/terminal-view.js）。画面下のパネルと、タスク詳細の「ターミナル」タブ
 $('termBtn').onclick = () => TerminalView.togglePanel();
+$('galleryMore').onclick = () => $('galleryBtn').click();
+$('rcMore').onclick = () => $('rcBtn').click();
+$('termMore').onclick = () => $('termBtn').click();
 
 // まとめて探す検索（上部の「検索」ボタン・⌘K / Ctrl+K）。カードは、別のリポジトリのものならタブを切り替えてから開く
 SearchView.init({

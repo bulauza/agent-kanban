@@ -258,7 +258,12 @@ input[type=checkbox], input[type=radio], input[type=range] { accent-color: var(-
 /* 幅が足りなくても折り返さずに1行に収める（小さい要素から先に縮めたり隠したりする） */
 .topbar > * { flex: none; }
 .topbar > .spacer { flex: 1 1 0; min-width: 0; }
-.topbar > .repo-tabs { flex: 0 1 auto; min-width: 90px; }
+.tabbar { display: flex; align-items: center; padding: 5px 12px; border-bottom: 1px solid var(--line-soft); background: color-mix(in srgb, var(--bg-1) 70%, transparent); }
+.tabbar > .repo-tabs { flex: 1 1 auto; min-width: 0; }
+.pill.icon-only { padding: 3px 8px; display: inline-flex; align-items: center; cursor: pointer; }
+.pill.icon-only .ic { margin-right: 0; }
+.pill.icon-only:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.more-dup { display: none; }
 .topbar .btn { display: inline-flex; align-items: center; }
 .brand { font-weight: 700; font-size: 14px; letter-spacing: -0.01em; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .brand-text { display: flex; flex-direction: column; line-height: 1.15; }
@@ -1297,6 +1302,9 @@ body.resizing-row { cursor: row-resize; user-select: none; }
   .pill.remote-pill { max-width: 200px; }
 }
 @media (max-width: 1140px) {
+  #galleryBtn, #rcBtn, #termBtn { display: none; }
+  .more-dup { display: flex; }
+  .play-pill { display: none; }
   .brand-text { display: none; }
   .topbar > .repo { max-width: 220px; }
   .pill.remote-pill { max-width: 150px; }
