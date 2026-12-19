@@ -4994,6 +4994,7 @@ async function renderDetailBody() {
   const c = card(state.selected);
   if (!c) return;
   const body = $('detailBody');
+  GalleryView.unmount(); // 「ギャラリー」タブの読み込んだ中身を片付ける（タブを出すときに作り直す）
   // ターミナルは本文の高さいっぱいに出し、本文自体はスクロールさせない
   body.classList.toggle('term-mode', state.tab === 'terminal');
   if (state.tab === 'info') {
@@ -5018,6 +5019,8 @@ async function renderDetailBody() {
     await CompareView.render(c, body);
   } else if (state.tab === 'verify') {
     await VerifyView.render(c, body);
+  } else if (state.tab === 'gallery') {
+    GalleryView.mount(body, c.id);
   } else if (state.tab === 'browser') {
     BrowserView.show(true);
     BrowserView.render(c);

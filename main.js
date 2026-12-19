@@ -2266,7 +2266,7 @@ app.whenReady().then(async () => {
   {
     const gallery = require('./src/gallery');
     const vcDir = () => (visualCompare ? visualCompare.dir : '');
-    handle('gallery:list', () => gallery.list(store.cards));
+    handle('gallery:list', (cardId) => gallery.list(cardId ? store.cards.filter((c) => c && c.id === String(cardId)) : store.cards));
     handle('gallery:read', (id) => gallery.read(store.cards, vcDir(), String(id || '')));
     handle('gallery:reveal', (id) => shell.showItemInFolder(gallery.filePath(store.cards, vcDir(), String(id || ''))));
   }

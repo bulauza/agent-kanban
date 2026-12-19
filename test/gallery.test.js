@@ -161,7 +161,7 @@ test('画面の絞り込み: 期間・タスク・種類・ファイル名', () 
 });
 
 test('ギャラリーの言葉は4言語すべてにあり、差し込み名が一致する', () => {
-  const keys = new Set(['成果物のギャラリー', 'タスクをまたいで、できた画像・動画・GIF と撮った画面を一覧にします（日付・タスク・種類で絞り込めます）']);
+  const keys = new Set(['成果物のギャラリー', 'ギャラリー', 'このタスクが作った画像・GIF・動画と、撮った画面を一覧にします', 'タスクをまたいで、できた画像・動画・GIF と撮った画面を一覧にします（日付・タスク・種類で絞り込めます）']);
   for (const f of ['renderer/gallery-view.js', 'src/gallery.js']) {
     const src = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
     for (const m of src.matchAll(/\btr\(\s*'((?:\\'|[^'])*)'/g)) keys.add(Function(`return '${m[1]}'`)());
@@ -186,4 +186,27 @@ test('ギャラリーのボタンは上のバーにあり、その他のメニ�
   const more = html.slice(html.indexOf('<div id="moreMenu"'), html.indexOf('</div>', html.indexOf('<div id="moreMenu"')));
   assert.ok(!more.includes('id="galleryBtn"'));
   assert.match(html, /id="searchBtn"[^>]*>.*<\/button>\n\s*<button id="galleryBtn" class="btn ghost" title="[^"]+"><span data-icon="image"><\/span><span class="btn-label">成果物のギャラリー<\/span><\/button>/);
+});
+
+test('タスクの「ギャラリー」タブ: タブがあり、そのタスクだけを読み、描画と配線がつながっている', () => {
+  const root = path.join(__dirname, '..');
+  const html = fs.readFileSync(path.join(root, 'renderer/index.html'), 'utf8');
+  assert.match(html, /<button data-tab="gallery" class="tab" id="galleryTab"[^>]*>ギャラリー<\/button>/);
+  const r = fs.readFileSync(path.join(root, 'renderer/renderer.js'), 'utf8');
+  assert.match(r, /state\.tab === 'gallery'\) \{\n\s*GalleryView\.mount\(body, c\.id\)/);
+  assert.match(fs.readFileSync(path.join(root, 'main.js'), 'utf8'), /'gallery:list', \(cardId\)/);
+  assert.match(fs.readFileSync(path.join(root, 'preload.js'), 'utf8'), /galleryList: \(cardId\) => call\('gallery:list', cardId\)/);
+  assert.strictEqual(typeof GalleryView.mount, 'function');
+  assert.strictEqual(typeof GalleryView.unmount, 'function');
+});
+
+test('1 つのタスクだけを渡すと、ほかのタスクの成果物は出ない', async () => {
+  const { wt, base } = repoWithTask();
+  const repo = path.dirname(wt) + '/repo';
+  const mk = (id) => ({ id, title: id, repoPath: repo, worktreePath: wt, branch: 'agent/t1', baseCommit: base, createdAt: 1000, logs: [] });
+  const one = await gallery.list([mk('only')]);
+  assert.ok(one.items.length > 0);
+  assert.ok(one.items.every((x) => x.cardId === 'only'));
+  const none = await gallery.list([]);
+  assert.deepStrictEqual(none.items, []);
 });
